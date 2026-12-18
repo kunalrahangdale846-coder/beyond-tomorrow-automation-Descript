@@ -11,27 +11,88 @@ import requests
 import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 
+# ============================================================
+# BEYOND TOMORROW - CINEMATIC SCIENCE SHORTS RENDERER
+# ============================================================
+
 W, H = 1080, 1920
+FPS = 30
 VOICE = "en-US-AriaNeural"
+VOICE_RATE = "+8%"
+TRANSITION = 0.45
 
 OUT = Path("output")
 ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_ASSETS = Path("ai_assets")
+AUDIO_DIR = Path("audio")
+SFX_DIR = AUDIO_DIR / "sfx"
 
 for folder in [OUT, ASSETS, CLIPS]:
     folder.mkdir(parents=True, exist_ok=True)
 
 SESSION = requests.Session()
 SESSION.headers.update({
-    "User-Agent": "BeyondTomorrowVideoBot/1.0 (educational video project)"
+    "User-Agent": "BeyondTomorrowVideoBot/1.0 (educational project)"
 })
 
 CREDITS = []
 
 
+# ============================================================
+# UTILITIES
+# ============================================================
+
 def run(cmd):
     subprocess.run(cmd, check=True)
+
+
+def add_credit(kind, filename, source, license_info,
+               creator="Unknown", source_url="Not supplied"):
+    CREDITS.append({
+        "type": kind,
+        "filename": str(filename),
+        "source": source,
+        "creator": creator,
+        "license": license_info,
+        "source_url": source_url
+    })
+
+
+def write_credits():
+    lines = [
+        "BEYOND TOMORROW - MEDIA ASSET CREDITS",
+        "=" * 55,
+        "",
+        "Review all third-party licence conditions before publishing.",
+        "NASA assets may contain third-party material.",
+        "AI-generated and original graphics are identified separately.",
+        ""
+    ]
+
+    for item in CREDITS:
+        lines.extend([
+            f"Type: {item['type']}",
+            f"File: {item['filename']}",
+            f"Source: {item['source']}",
+            f"Creator: {item['creator']}",
+            f"Licence: {item['license']}",
+            f"Source URL: {item['source_url']}",
+            "-" * 55
+        ])
+
+    if not CREDITS:
+        lines.append("No media assets were registered.")
+
+    (OUT / "asset_credits.txt").write_text(
+        "\n".join(lines),
+        encoding="utf-8"
+    )
+
+    (OUT / "asset_credits.json").write_text(
+        json.dumps(CREDITS, indent=2, ensure_ascii=False),
+        encoding="utf-8"
+    )
 
 
 def font(size, bold=False):
@@ -62,7 +123,7 @@ def duration(path):
 
 def clean_query(text):
     words = re.findall(r"[A-Za-z0-9]+", text)
-    return " ".join(words[:9])
+    return " ".join(words[:10])
 
 
 def download(url, destination, max_bytes=40_000_000):
@@ -70,31 +131,38 @@ def download(url, destination, max_bytes=40_000_000):
     response.raise_for_status()
 
     total = 0
-    with open(destination, "wb") as f:
+
+    with open(destination, "wb") as file:
         for chunk in response.iter_content(1024 * 256):
             if not chunk:
                 continue
+
             total += len(chunk)
+
             if total > max_bytes:
                 raise ValueError("Asset exceeds download limit")
-            f.write(chunk)
+
+            file.write(chunk)
 
     return destination
 
 
-def nasa_video(query, number):
-    """Try to find a relevant NASA video."""
+# ============================================================
+# NASA VIDEO SOURCING
+# ============================================================
 
+def nasa_video(query, number):
     try:
         response = SESSION.get(
             "https://images-api.nasa.gov/search",
             params={
                 "q": query,
                 "media_type": "video",
-                "page_size": 5
+                "page_size": 8
             },
             timeout=25
         )
+
         response.raise_for_status()
 
         items = response.json().get(
@@ -102,7 +170,7 @@ def nasa_video(query, number):
         ).get("items", [])
 
         for item in items:
-            data = item.get("data", [{}])[0]
+            metadata = item.get("data", [{}])[0]
             asset_url = item.get("href")
 
             if not asset_url:
@@ -116,30 +184,31 @@ def nasa_video(query, number):
             urls = asset_response.json()
 
             mp4s = [
-                u for u in urls
-                if isinstance(u, str)
-                and u.lower().split("?")[0].endswith(".mp4")
-                and "orig" not in u.lower()
+                url for url in urls
+                if isinstance(url, str)
+                and url.lower().split("?")[0].endswith(".mp4")
+                and "orig" not in url.lower()
             ]
 
             if not mp4s:
                 continue
 
-            # Prefer a smaller, web-friendly file.
-            video_url = mp4s[0]
             path = ASSETS / f"nasa_{number:02}.mp4"
 
             try:
-                download(video_url, path)
+                download(mp4s[0], path)
             except Exception:
                 continue
 
-            CREDITS.append(
-                "NASA video: "
-                + data.get("title", "Untitled")
-                + " | NASA ID: "
-                + data.get("nasa_id", "Unknown")
-                + " | https://images.nasa.gov/"
+            nasa_id = metadata.get("nasa_id", "Unknown")
+
+            add_credit(
+                "NASA video",
+                path.name,
+                "NASA Image and Video Library",
+                "NASA media - verify third-party restrictions",
+                metadata.get("center", "NASA"),
+                f"https://images.nasa.gov/details/{nasa_id}"
             )
 
             return path
@@ -150,9 +219,11 @@ def nasa_video(query, number):
     return None
 
 
-def commons_image(query, number):
-    """Find a reusable Wikimedia Commons image."""
+# ============================================================
+# WIKIMEDIA COMMONS IMAGE SOURCING
+# ============================================================
 
+def commons_image(query, number):
     try:
         response = SESSION.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -162,13 +233,14 @@ def commons_image(query, number):
                 "generator": "search",
                 "gsrnamespace": 6,
                 "gsrsearch": "filetype:bitmap " + query,
-                "gsrlimit": 8,
+                "gsrlimit": 10,
                 "prop": "imageinfo",
                 "iiprop": "url|extmetadata",
                 "iiurlwidth": 1080
             },
             timeout=25
         )
+
         response.raise_for_status()
 
         pages = response.json().get(
@@ -181,17 +253,19 @@ def commons_image(query, number):
 
             license_name = metadata.get(
                 "LicenseShortName", {}
-            ).get("value", "").lower()
+            ).get("value", "")
+
+            normalized = license_name.lower()
 
             allowed = (
-    "cc0" in license_name
-    or "public domain" in license_name
-    or (
-        license_name.startswith("cc by")
-        and "nc" not in license_name
-        and "nd" not in license_name
-    )
-)
+                "cc0" in normalized
+                or "public domain" in normalized
+                or (
+                    normalized.startswith("cc by")
+                    and "nc" not in normalized
+                    and "nd" not in normalized
+                )
+            )
 
             if not allowed:
                 continue
@@ -206,9 +280,8 @@ def commons_image(query, number):
             try:
                 download(url, path, max_bytes=15_000_000)
 
-                # Verify the downloaded file is a valid image.
-                with Image.open(path) as img:
-                    img.verify()
+                with Image.open(path) as image:
+                    image.verify()
 
             except Exception:
                 continue
@@ -221,77 +294,156 @@ def commons_image(query, number):
                 "LicenseUrl", {}
             ).get("value", "")
 
-            CREDITS.append(
-                f"Image: {page.get('title')} | "
-                f"Author: {artist} | "
-                f"License: {license_name} | "
-                f"{license_url} | "
-                f"https://commons.wikimedia.org/wiki/"
-                + quote(page.get("title", "").replace(" ", "_"))
+            page_title = page.get("title", "")
+
+            page_url = (
+                "https://commons.wikimedia.org/wiki/"
+                + quote(page_title.replace(" ", "_"))
+            )
+
+            add_credit(
+                "Wikimedia image",
+                path.name,
+                "Wikimedia Commons",
+                f"{license_name} - {license_url}",
+                artist,
+                page_url
             )
 
             return path
 
     except Exception as error:
-        print("Commons search unavailable:", error)
+        print("Wikimedia search unavailable:", error)
 
     return None
 
 
+# ============================================================
+# ORIGINAL SCIENCE VISUALS
+# ============================================================
+
 def make_fallback_image(scene, number):
-    """Create an original science graphic if no asset is found."""
-
-    image = Image.new("RGB", (W, H), (5, 10, 32))
-    draw = ImageDraw.Draw(image)
-
     random.seed(number)
 
-    # Abstract orbital and scientific patterns.
-    for _ in range(14):
-        x = random.randint(-200, W)
-        y = random.randint(100, 1250)
-        r = random.randint(70, 280)
+    image = Image.new("RGB", (W, H))
+    pixels = image.load()
+
+    # Smooth vertical background gradient.
+    for y in range(H):
+        ratio = y / H
+
+        color = (
+            int(3 + ratio * 5),
+            int(9 + ratio * 12),
+            int(28 + ratio * 30)
+        )
+
+        for x in range(W):
+            pixels[x, y] = color
+
+    draw = ImageDraw.Draw(image)
+
+    # Stars.
+    for _ in range(160):
+        x = random.randint(0, W - 1)
+        y = random.randint(0, H - 1)
+        r = random.choice([1, 2, 3])
 
         draw.ellipse(
             (x-r, y-r, x+r, y+r),
-            outline=(20, 75, 145),
+            fill=(95, 165, 240)
+        )
+
+    # Scientific orbital rings.
+    for index in range(9):
+        radius = 100 + index * 55
+
+        draw.ellipse(
+            (
+                W // 2 - radius,
+                480 - radius,
+                W // 2 + radius,
+                480 + radius
+            ),
+            outline=(20, 100, 190),
             width=3
         )
 
-    for _ in range(60):
-        x = random.randint(0, W)
-        y = random.randint(0, H)
+    # Glowing central object.
+    for radius in range(140, 15, -8):
+        color = (
+            5,
+            35 + radius // 5,
+            100 + radius // 3
+        )
+
         draw.ellipse(
-            (x, y, x+4, y+4),
-            fill=(80, 150, 230)
+            (
+                W // 2 - radius,
+                480 - radius,
+                W // 2 + radius,
+                480 + radius
+            ),
+            fill=color
         )
 
     draw.text(
         (65, 100),
-        "SCIENCE VISUALIZATION",
-        font=font(34, True),
-        fill=(90, 195, 255)
+        "BEYOND TOMORROW",
+        font=font(39, True),
+        fill=(75, 200, 255)
     )
 
+    caption = scene.get("caption", "SCIENCE EXPLAINED")
+
     draw.text(
-        (65, 190),
-        scene.get("caption", ""),
+        (65, 1120),
+        caption[:45],
         font=font(48, True),
         fill="white"
     )
 
-    path = ASSETS / f"fallback_{number:02}.jpg"
-    image.save(path)
+    draw.text(
+        (65, 1210),
+        "SCIENTIFIC VISUALIZATION",
+        font=font(25, True),
+        fill=(90, 190, 255)
+    )
+
+    path = ASSETS / f"original_graphic_{number:02}.jpg"
+    image.save(path, quality=94)
+
+    add_credit(
+        "Original programmatic graphic",
+        path.name,
+        "Beyond Tomorrow video generator",
+        "Original generated graphic",
+        "Beyond Tomorrow",
+        "Not applicable"
+    )
+
     return path
 
 
-def get_visual(scene, number):
-    """AI illustration first, then real footage, then real image."""
+# ============================================================
+# VISUAL SELECTION
+# ============================================================
 
+def get_visual(scene, number):
     ai_path = AI_ASSETS / f"scene_{number:02}.png"
 
     if ai_path.exists():
-        print("Using supplied AI image:", ai_path)
+        print("Using AI image:", ai_path)
+
+        add_credit(
+            "User-supplied AI image",
+            ai_path.name,
+            "Local ai_assets folder",
+            "Verify image provider terms",
+            "AI-generated / user supplied",
+            "Not supplied"
+        )
+
         return ai_path, "image"
 
     query = clean_query(
@@ -300,85 +452,107 @@ def get_visual(scene, number):
         + scene.get("caption", "")
     )
 
-    print("Searching real footage:", query)
+    print("Searching NASA:", query)
 
     video = nasa_video(query, number)
 
     if video:
         return video, "video"
 
-    print("Searching Wikimedia image:", query)
+    print("Searching Wikimedia:", query)
 
     image = commons_image(query, number)
 
     if image:
         return image, "image"
 
-    print("Using original fallback graphic")
+    print("Creating original science visualization")
 
     return make_fallback_image(scene, number), "image"
 
 
-def make_caption(scene, number, total):
-    image = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+# ============================================================
+# ANIMATED CAPTION DESIGN
+# ============================================================
 
-    # Channel header.
-    draw.text(
-        (65, 75),
-        "BEYOND TOMORROW",
-        font=font(37, True),
-        fill=(90, 205, 255, 255)
-    )
-
-    draw.text(
-        (68, 130),
-        f"SCIENCE EXPLAINED  |  {number:02}/{total:02}",
-        font=font(23),
-        fill=(230, 240, 255, 255)
-    )
-
-    # Caption background.
-    draw.rounded_rectangle(
-        (45, 1240, 1035, 1690),
-        radius=35,
-        fill=(2, 9, 25, 205),
-        outline=(60, 170, 255, 230),
-        width=4
-    )
-
-    caption = scene.get("caption", "")
-    selected_font = font(66, True)
-
-    words = caption.split()
+def wrap_text(draw, text, selected_font, max_width):
+    words = text.split()
     lines = []
     current = ""
 
     for word in words:
         test = (current + " " + word).strip()
 
-        if draw.textbbox(
+        width = draw.textbbox(
             (0, 0), test, font=selected_font
-        )[2] < 860:
+        )[2]
+
+        if width <= max_width:
             current = test
         else:
             if current:
                 lines.append(current)
+
             current = word
 
     if current:
         lines.append(current)
 
-    y = 1330
+    return lines
+
+
+def make_caption(scene, number, total):
+    image = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    # Header.
+    draw.rounded_rectangle(
+        (45, 65, 510, 155),
+        radius=25,
+        fill=(2, 10, 28, 210)
+    )
+
+    draw.text(
+        (70, 85),
+        "BEYOND TOMORROW",
+        font=font(32, True),
+        fill=(75, 205, 255, 255)
+    )
+
+    draw.text(
+        (70, 170),
+        f"SCIENCE EXPLAINED  |  {number:02}/{total:02}",
+        font=font(22, True),
+        fill=(235, 245, 255, 255)
+    )
+
+    # Main caption panel.
+    draw.rounded_rectangle(
+        (45, 1250, 1035, 1690),
+        radius=38,
+        fill=(2, 8, 24, 220),
+        outline=(35, 150, 245, 230),
+        width=4
+    )
+
+    caption = scene.get("caption", "DISCOVER THE FUTURE")
+    selected_font = font(63, True)
+
+    lines = wrap_text(
+        draw, caption, selected_font, 860
+    )
+
+    y = 1325
 
     for line in lines[:3]:
         bbox = draw.textbbox(
             (0, 0), line, font=selected_font
         )
+
         width = bbox[2] - bbox[0]
 
         draw.text(
-            ((W-width)/2, y),
+            ((W - width) / 2, y),
             line,
             font=selected_font,
             fill=(255, 255, 255, 255),
@@ -386,12 +560,46 @@ def make_caption(scene, number, total):
             stroke_fill=(0, 0, 0, 255)
         )
 
-        y += 95
+        y += 90
+
+    # Highlighted key idea.
+    words = re.findall(r"[A-Za-z0-9]+", caption)
+
+    stopwords = {
+        "THE", "AND", "FOR", "ARE", "HOW",
+        "WHAT", "THIS", "THAT", "WITH"
+    }
+
+    important = [
+        word.upper() for word in words
+        if len(word) >= 4 and word.upper() not in stopwords
+    ]
+
+    if important:
+        keyword = important[0]
+
+        draw.rounded_rectangle(
+            (65, 1740, 500, 1820),
+            radius=22,
+            fill=(0, 85, 155, 230)
+        )
+
+        draw.text(
+            (90, 1758),
+            keyword,
+            font=font(31, True),
+            fill=(255, 220, 80, 255)
+        )
 
     path = ASSETS / f"caption_{number:02}.png"
     image.save(path)
+
     return path
 
+
+# ============================================================
+# EDGE TTS
+# ============================================================
 
 async def make_voice(scene, number):
     path = ASSETS / f"voice_{number:02}.mp3"
@@ -399,136 +607,240 @@ async def make_voice(scene, number):
     tts = edge_tts.Communicate(
         text=scene["narration"],
         voice=VOICE,
-        rate="+8%"
+        rate=VOICE_RATE
     )
 
     await tts.save(str(path))
+
     return path
 
 
+# ============================================================
+# CINEMATIC SCENE RENDERING
+# ============================================================
+
 def render_scene(visual, visual_type, audio, caption, number):
     output = CLIPS / f"clip_{number:02}.mp4"
+
     seconds = duration(audio) + 0.15
 
     if visual_type == "video":
-        video_input = [
-            "-stream_loop", "-1", "-i", str(visual)
+        visual_input = [
+            "-stream_loop", "-1",
+            "-i", str(visual)
         ]
     else:
-        video_input = [
-            "-loop", "1", "-framerate", "30",
+        visual_input = [
+            "-loop", "1",
+            "-framerate", str(FPS),
             "-i", str(visual)
         ]
 
+    sfx = SFX_DIR / f"scene_{number:02}.mp3"
+
     cmd = [
         "ffmpeg", "-y",
-        *video_input,
+        *visual_input,
         "-i", str(audio),
         "-loop", "1",
-        "-i", str(caption),
-        "-filter_complex",
-        (
-            "[0:v]"
-            "scale=1200:2134:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,"
-            "zoompan=z='min(zoom+0.00035,1.10)':"
-            "d=1:s=1080x1920:fps=30,"
-            "setsar=1[bg];"
-            "[bg][2:v]overlay=0:0:shortest=1[v]"
-        ),
+        "-framerate", str(FPS),
+        "-i", str(caption)
+    ]
+
+    if sfx.exists():
+        cmd.extend(["-i", str(sfx)])
+
+        add_credit(
+            "User-provided sound effect",
+            sfx.name,
+            "Local audio/sfx folder",
+            "Verify provider licence and attribution",
+            "User supplied",
+            "See accompanying licence information"
+        )
+
+    # Motion graphics:
+    # Moving scientific scanning line and orbit-like visual accent.
+    visual_filter = (
+        "[0:v]"
+        "scale=1200:2134:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,"
+        "zoompan="
+        "z='min(zoom+0.00045,1.12)':"
+        "d=1:s=1080x1920:fps=30,"
+        "setsar=1,"
+        "drawbox="
+        "x='mod(t*180,1250)-100':"
+        "y=390:w=180:h=3:"
+        "color=0x32BFFF@0.55:t=fill,"
+        "drawbox="
+        "x=0:y='mod(t*250,1920)':"
+        "w=1080:h=2:"
+        "color=0x218BFF@0.15:t=fill"
+        "[bg];"
+        "[2:v]"
+        "format=rgba,"
+        "fade=t=in:st=0:d=0.4:alpha=1"
+        "[cap];"
+        "[bg][cap]"
+        "overlay=0:0:shortest=1"
+        "[v]"
+    )
+
+    if sfx.exists():
+        visual_filter += (
+            ";[1:a][3:a]"
+            "amix=inputs=2:duration=first:"
+            "weights=1 0.18[a]"
+        )
+        audio_map = ["-map", "[a]"]
+    else:
+        audio_map = ["-map", "1:a"]
+
+    cmd.extend([
+        "-filter_complex", visual_filter,
         "-map", "[v]",
-        "-map", "1:a",
+        *audio_map,
         "-t", str(seconds),
-        "-r", "30",
+        "-r", str(FPS),
         "-c:v", "libx264",
         "-preset", "veryfast",
-        "-crf", "24",
+        "-crf", "21",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
-        "-b:a", "128k",
+        "-b:a", "160k",
         "-shortest",
         "-movflags", "+faststart",
         str(output)
-    ]
+    ])
 
     run(cmd)
+
     return output
 
 
-async def main():
-    script_path = OUT / "script.json"
+# ============================================================
+# FINAL VIDEO WITH CROSSFADE TRANSITIONS
+# ============================================================
 
-    if not script_path.exists():
-        raise FileNotFoundError(
-            "script.json missing. Run main.py first."
-        )
-
-    data = json.loads(
-        script_path.read_text(encoding="utf-8")
-    )
-
-    scenes = data.get("scenes", [])
-
-    if not scenes:
-        raise ValueError("No scenes in script.")
-
-    clips = []
-
-    for index, scene in enumerate(scenes, start=1):
-        print(f"\nProducing scene {index}/{len(scenes)}")
-
-        audio = await make_voice(scene, index)
-
-        visual, visual_type = get_visual(scene, index)
-
-        caption = make_caption(
-            scene, index, len(scenes)
-        )
-
-        clip = render_scene(
-            visual, visual_type, audio, caption, index
-        )
-
-        clips.append(clip)
-
-    concat_file = OUT / "clips.txt"
-
-    concat_file.write_text(
-        "".join(
-            f"file '{clip.resolve()}'\n"
-            for clip in clips
-        ),
-        encoding="utf-8"
-    )
-
+def assemble_video(clips):
     final_video = OUT / "beyond_tomorrow_short.mp4"
 
-    run([
-        "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", str(concat_file),
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "23",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        str(final_video)
-    ])
+    if not clips:
+        raise ValueError("No rendered clips found")
 
-    (OUT / "asset_credits.txt").write_text(
-        "\n".join(CREDITS)
-        if CREDITS else
-        "No external media assets used.",
-        encoding="utf-8"
+    if len(clips) == 1:
+        run([
+            "ffmpeg", "-y",
+            "-i", str(clips[0]),
+            "-c", "copy",
+            str(final_video)
+        ])
+        return final_video
+
+    durations = [duration(clip) for clip in clips]
+
+    transition = min(
+        TRANSITION,
+        min(durations) / 4
     )
 
-    print("\nVIDEO SUCCESSFULLY CREATED")
-    print("Video:", final_video)
-    print("Credits:", OUT / "asset_credits.txt")
+    cmd = ["ffmpeg", "-y"]
 
+    for clip in clips:
+        cmd.extend(["-i", str(clip)])
 
-if __name__ == "__main__":
-    asyncio.run(main())
+    music = AUDIO_DIR / "background_music.mp3"
+    has_music = music.exists()
+
+    if has_music:
+        cmd.extend([
+            "-stream_loop", "-1",
+            "-i", str(music)
+        ])
+
+        add_credit(
+            "User-provided background music",
+            music.name,
+            "Local audio folder",
+            "Verify licence and commercial YouTube permission",
+            "User supplied",
+            "See accompanying licence information"
+        )
+
+    filters = []
+
+    # Normalize every scene.
+    for index in range(len(clips)):
+        filters.append(
+            f"[{index}:v]"
+            "settb=AVTB,"
+            "setpts=PTS-STARTPTS,"
+            "fps=30,"
+            "format=yuv420p"
+            f"[v{index}]"
+        )
+
+        filters.append(
+            f"[{index}:a]"
+            "asetpts=PTS-STARTPTS"
+            f"[a{index}]"
+        )
+
+    # Chain video crossfades.
+    previous = "v0"
+    cumulative = durations[0] - transition
+
+    for index in range(1, len(clips)):
+        output_label = f"vx{index}"
+
+        filters.append(
+            f"[{previous}][v{index}]"
+            f"xfade=transition=fade:"
+            f"duration={transition}:"
+            f"offset={cumulative}"
+            f"[{output_label}]"
+        )
+
+        previous = output_label
+
+        if index < len(clips) - 1:
+            cumulative += durations[index] - transition
+
+    # Chain audio crossfades.
+    previous_audio = "a0"
+
+    for index in range(1, len(clips)):
+        output_label = f"ax{index}"
+
+        filters.append(
+            f"[{previous_audio}][a{index}]"
+            f"acrossfade=d={transition}:"
+            "c1=tri:c2=tri"
+            f"[{output_label}]"
+        )
+
+        previous_audio = output_label
+
+    if has_music:
+        music_index = len(clips)
+
+        filters.append(
+            f"[{music_index}:a]"
+            "volume=0.12[music]"
+        )
+
+        filters.append(
+            f"[{previous_audio}][music]"
+            "amix=inputs=2:duration=first:"
+            "weights=1 0.12,"
+            "alimiter=limit=0.95"
+            "[finalaudio]"
+        )
+
+        audio_output = "[finalaudio]"
+
+    else:
+        audio_output = f"[{previous_audio}]"
+
+    graph = ";"
