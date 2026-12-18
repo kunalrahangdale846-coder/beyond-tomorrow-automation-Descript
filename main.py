@@ -1,5 +1,6 @@
 
 import os
+import json
 from pathlib import Path
 from google import genai
 
@@ -7,7 +8,7 @@ API_KEY = os.environ.get("GEMINI_API_KEY")
 TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 
 if not API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is missing.")
+    raise RuntimeError("GEMINI_API_KEY is missing")
 
 if not TOPIC:
     TOPIC = "How quantum computers could change the future"
@@ -15,52 +16,82 @@ if not TOPIC:
 client = genai.Client(api_key=API_KEY)
 
 prompt = f"""
-You are the science and technology scriptwriter
-for a YouTube channel named Beyond Tomorrow.
+You are the original science writer for Beyond Tomorrow,
+a science and emerging technology YouTube channel.
 
-Create an original, engaging YouTube Shorts script
-about: {TOPIC}
+Create a highly engaging, scientifically responsible
+YouTube Short about: {TOPIC}
+
+Audience: General viewers, especially young adults.
+Style: Fast-paced science documentary.
+Target narration: 120-160 words.
+Number of scenes: 6 to 8.
 
 Requirements:
-1. Target length: 60-90 seconds.
-2. Start with a powerful curiosity-driven hook.
-3. Explain the science in simple English.
-4. Include accurate and carefully qualified facts.
-5. Do not invent statistics, discoveries or quotations.
-6. Distinguish established facts from predictions.
-7. Include scene-by-scene visual suggestions.
-8. Finish with a natural call to subscribe.
+- Begin with a curiosity-driven hook.
+- Explain one interesting scientific concept.
+- Use accurate, verifiable facts.
+- Never invent statistics or scientific discoveries.
+- Separate proven facts from predictions.
+- Give each scene a distinct visual direction.
+- Avoid repeating the same information.
+- End with a natural subscribe invitation.
+- Do not copy existing videos or scripts.
 
-Return:
-- Video title
-- Opening hook
-- Complete narration
-- Scene-by-scene visual instructions
-- Suggested on-screen captions
-- Three alternative titles
-- Sources or references to verify independently
+Return ONLY valid JSON in this exact structure:
 
-Do not copy existing YouTube scripts.
+{{
+  "title": "Video title",
+  "hook": "Opening hook",
+  "description": "YouTube description",
+  "scenes": [
+    {{
+      "narration": "Words spoken in this scene",
+      "caption": "Short on-screen caption",
+      "visual_direction": "Specific visual direction",
+      "fact_note": "Fact that needs verification"
+    }}
+  ],
+  "sources_to_verify": [
+    "Reliable scientific source or reference"
+  ]
+}}
 """
 
-print("Connecting to Gemini...")
+print("Generating structured science script...")
 
 response = client.models.generate_content(
     model="gemini-3.8-flash",
     contents=prompt
 )
 
-if not response.text:
-    raise RuntimeError("Gemini returned an empty response.")
+raw = response.text.strip()
 
-output_dir = Path("output")
-output_dir.mkdir(exist_ok=True)
+if raw.startswith("```"):
+    raw = raw.split("\n", 1)[1]
+    raw = raw.rsplit("```", 1)[0].strip()
 
-output_file = output_dir / "video_script.md"
-output_file.write_text(response.text, encoding="utf-8")
+data = json.loads(raw)
 
-print("SUCCESS: Script generated!")
-print(f"Saved to: {output_file}")
-print(response.text)
+if not isinstance(data.get("scenes"), list) or len(data["scenes"]) < 4:
+    raise RuntimeError("Invalid script: insufficient scenes")
+
+for scene in data["scenes"]:
+    for field in ("narration", "caption", "visual_direction"):
+        if not scene.get(field):
+            raise RuntimeError(f"Missing scene field: {field}")
+
+output = Path("output")
+output.mkdir(exist_ok=True)
+
+(output / "script.json").write_text(
+    json.dumps(data, indent=2, ensure_ascii=False),
+    encoding="utf-8"
+)
+
+print("SUCCESS: Structured script generated.")
+print("Title:", data.get("title"))
+print("Scenes:", len(data["scenes"]))
+print("Saved to output/script.json")
 
 client.close()
