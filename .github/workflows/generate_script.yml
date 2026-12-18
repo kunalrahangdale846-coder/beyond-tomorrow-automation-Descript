@@ -1,11 +1,11 @@
 
-name: Beyond Tomorrow - AI Video Generator
+name: Beyond Tomorrow - Video Production
 
 on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Enter your science video topic"
+        description: "Science video topic"
         required: false
         type: string
         default: "How quantum computers could change the future"
@@ -16,7 +16,7 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -27,20 +27,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate structured script
+      - name: Generate science script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
         run: python main.py
 
-      - name: Upload structured script
+      - name: Render narrated video
+        run: python render_video.py
+
+      - name: Upload finished video
         uses: actions/upload-artifact@v4
         with:
-          name: beyond-tomorrow-script
-          path: output/script.json
+          name: beyond-tomorrow-finished-video
+          path: output/beyond_tomorrow_short.mp4
           retention-days: 7
