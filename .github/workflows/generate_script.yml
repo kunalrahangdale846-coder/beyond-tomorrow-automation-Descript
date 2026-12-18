@@ -1,11 +1,11 @@
 
-name: Beyond Tomorrow - AI Script Generator
+name: Beyond Tomorrow - AI Video Generator
 
 on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Enter your video topic"
+        description: "Enter your science video topic"
         required: false
         type: string
         default: "How quantum computers could change the future"
@@ -32,15 +32,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate video script
+      - name: Generate structured script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
         run: python main.py
 
-      - name: Save generated script
+      - name: Upload structured script
         uses: actions/upload-artifact@v4
         with:
           name: beyond-tomorrow-script
-          path: output/video_script.md
+          path: output/script.json
           retention-days: 7
