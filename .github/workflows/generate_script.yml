@@ -1,0 +1,46 @@
+
+name: Beyond Tomorrow - AI Script Generator
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Enter your video topic"
+        required: false
+        type: string
+        default: "How quantum computers could change the future"
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate video script
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VIDEO_TOPIC: ${{ inputs.topic }}
+        run: python main.py
+
+      - name: Save generated script
+        uses: actions/upload-artifact@v4
+        with:
+          name: beyond-tomorrow-script
+          path: output/video_script.md
+          retention-days: 7
