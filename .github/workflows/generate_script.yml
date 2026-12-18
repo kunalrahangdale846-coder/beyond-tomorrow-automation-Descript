@@ -46,9 +46,13 @@ jobs:
       - name: Render narrated video
         run: python render_video.py
 
-      - name: Upload finished video
+
+      - name: Upload finished video and credits
         uses: actions/upload-artifact@v4
         with:
-          name: beyond-tomorrow-finished-video
-          path: output/beyond_tomorrow_short.mp4
+          name: beyond-tomorrow-cinematic-video
+          path: |
+            output/beyond_tomorrow_short.mp4
+            output/asset_credits.txt
           retention-days: 7
+
