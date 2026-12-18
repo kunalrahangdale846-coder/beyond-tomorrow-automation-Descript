@@ -52,7 +52,7 @@ jobs:
         with:
           name: beyond-tomorrow-cinematic-video
           path: |
-            output/beyond_tomorrow_short.mp4
-            output/asset_credits.txt
+             output/beyond_tomorrow_short.mp4
+             output/asset_credits.txt
+             output/asset_credits.json
           retention-days: 7
-
