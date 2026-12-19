@@ -1,4 +1,3 @@
-
 import os
 import json
 import time
@@ -8,260 +7,90 @@ from pathlib import Path
 from google import genai
 from google.genai import errors
 
-# -----------------------------------------
-# CONFIGURATION
-# -----------------------------------------
-
 API_KEY = os.environ.get("GEMINI_API_KEY")
-TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
+TOPIC = os.environ.get("VIDEO_TOPIC", "").strip() or "How quantum computers could change the future"
 
-PRIMARY_MODEL = "gemini-3.8-flash"
-
-FALLBACK_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
-]
+# Keep the model configurable because model availability can vary by API project.
+PRIMARY_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+FALLBACK_MODELS = ["gemini-2.0-flash", "gemini-2.5-flash-lite"]
 
 if not API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is missing")
-
-if not TOPIC:
-    TOPIC = "How quantum computers could change the future"
+    raise RuntimeError("GEMINI_API_KEY is missing from GitHub repository secrets.")
 
 client = genai.Client(api_key=API_KEY)
 
-# -----------------------------------------
-# SCRIPT PROMPT
-# -----------------------------------------
+PROMPT = f""" You are the science writer for Beyond Tomorrow, a science and emerging technology YouTube Shorts channel. Write an original, engaging, scientifically responsible vertical-video script about: {TOPIC} Return JSON only, with exactly this structure: {{ "title": "Short title", "hook": "Opening hook", "description": "YouTube description", "scenes": [ {{ "narration": "One short spoken passage", "caption": "Short on-screen caption, ideally 3-8 words", "visual_direction": "Concrete visual description suitable for footage or an image", "fact_note": "Claim that should be checked" }} ], "sources_to_verify": ["Reliable source or reference"] }} Requirements: - 6 to 8 scenes; total narration about 120-160 words. - A strong curiosity-driven opening and natural closing invitation. - Every scene must have a distinct visual direction. - Explain proven facts accurately and clearly distinguish predictions. - Do not invent statistics, citations, discoveries, or experimental results. - Do not claim a speculative technology already works. - Avoid unsupported superlatives and misleading clickbait. """
 
-prompt = f"""
-You are the original science writer for Beyond Tomorrow,
-a science and emerging technology YouTube channel.
-
-Create a highly engaging, scientifically responsible
-YouTube Short about: {TOPIC}
-
-Audience: General viewers, especially young adults.
-Style: Fast-paced science documentary.
-Target narration: 120-160 words.
-Number of scenes: 6 to 8.
-
-Requirements:
-- Begin with a curiosity-driven hook.
-- Explain one interesting scientific concept.
-- Use accurate, verifiable facts.
-- Never invent statistics or scientific discoveries.
-- Separate proven facts from predictions.
-- Give each scene a distinct visual direction.
-- Avoid repeating the same information.
-- End with a natural subscribe invitation.
-- Do not copy existing videos or scripts.
-
-Return ONLY valid JSON in this exact structure:
-
-{{
-  "title": "Video title",
-  "hook": "Opening hook",
-  "description": "YouTube description",
-  "scenes": [
-    {{
-      "narration": "Words spoken in this scene",
-      "caption": "Short on-screen caption",
-      "visual_direction": "Specific visual direction",
-      "fact_note": "Fact that needs verification"
-    }}
-  ],
-  "sources_to_verify": [
-    "Reliable scientific source or reference"
-  ]
-}}
-"""
-
-# -----------------------------------------
-# GEMINI RETRY SYSTEM
-# -----------------------------------------
-
-def generate_with_retry(model):
-
-    max_attempts = 4
-
-    for attempt in range(max_attempts):
-
+def generate(model):
+    for attempt in range(4):
         try:
-            print(
-                f"Trying model: {model} "
-                f"(attempt {attempt + 1}/{max_attempts})"
-            )
-
+            print(f"Gemini model {model}, attempt {attempt + 1}/4")
             response = client.models.generate_content(
                 model=model,
-                contents=prompt,
+                contents=PROMPT,
                 config={
                     "response_mime_type": "application/json",
-                    "temperature": 0.7,
-                }
+                    "temperature": 0.65,
+                },
             )
-
             if not response.text:
-                raise RuntimeError(
-                    "Gemini returned an empty response"
-                )
-
-            print(f"SUCCESS: Generated using {model}")
-            return response
-
-        except errors.APIError as error:
-
-            code = getattr(error, "code", None)
-
-            print(f"Gemini API error: {code} - {error}")
-
-            retryable = code in [429, 500, 502, 503, 504]
-
-            if not retryable or attempt == max_attempts - 1:
+                raise RuntimeError("Gemini returned an empty response.")
+            return response.text
+        except errors.APIError as exc:
+            code = getattr(exc, "code", None)
+            print(f"Gemini API error {code}: {exc}")
+            if code not in (429, 500, 502, 503, 504) or attempt == 3:
                 raise
+            delay = min(45, 2 ** (attempt + 1)) + random.uniform(0.5, 2.0)
+            print(f"Temporary API failure; waiting {delay:.1f}s.")
+            time.sleep(delay)
 
-            wait_time = min(60, 2 ** (attempt + 1))
-            wait_time += random.uniform(1, 3)
-
-            print(
-                f"Temporary failure. "
-                f"Retrying in {wait_time:.1f} seconds..."
-            )
-
-            time.sleep(wait_time)
-
-# -----------------------------------------
-# MODEL FALLBACK SYSTEM
-# -----------------------------------------
-
-def generate_script():
-
-    models = [PRIMARY_MODEL] + FALLBACK_MODELS
-
-    last_error = None
-
-    for model in models:
-
-        try:
-            return generate_with_retry(model)
-
-        except Exception as error:
-
-            last_error = error
-
-            print(
-                f"Model {model} failed: {error}"
-            )
-
-            print("Trying next available model...")
-
-    raise RuntimeError(
-        "All Gemini models failed. "
-        f"Last error: {last_error}"
-    )
-
-# -----------------------------------------
-# JSON CLEANING AND VALIDATION
-# -----------------------------------------
-
-def clean_json(raw):
-
+def parse_json(raw):
     raw = raw.strip()
-
     if raw.startswith("```"):
-
         raw = raw.split("\n", 1)[1]
-
         raw = raw.rsplit("```", 1)[0].strip()
+    return json.loads(raw)
 
-    return raw
-
-
-def validate_script(data):
-
-    required = [
-        "title",
-        "hook",
-        "description",
-        "scenes",
-        "sources_to_verify"
-    ]
-
-    for field in required:
-
-        if field not in data:
-            raise RuntimeError(
-                f"Missing required field: {field}"
-            )
-
+def validate(data):
+    for key in ("title", "hook", "description", "scenes", "sources_to_verify"):
+        if key not in data:
+            raise ValueError(f"Gemini response is missing '{key}'.")
     scenes = data["scenes"]
-
-    if not isinstance(scenes, list):
-        raise RuntimeError("Scenes must be a list")
-
-    if not 6 <= len(scenes) <= 8:
-        raise RuntimeError(
-            "Script must contain 6 to 8 scenes"
-        )
-
-    for index, scene in enumerate(scenes, start=1):
-
-        for field in (
-            "narration",
-            "caption",
-            "visual_direction",
-            "fact_note"
-        ):
-
-            if not scene.get(field):
-                raise RuntimeError(
-                    f"Scene {index} is missing {field}"
-                )
-
+    if not isinstance(scenes, list) or not 6 <= len(scenes) <= 8:
+        raise ValueError("Gemini must return 6 to 8 scenes.")
+    for i, scene in enumerate(scenes, 1):
+        for key in ("narration", "caption", "visual_direction", "fact_note"):
+            if not isinstance(scene.get(key), str) or not scene[key].strip():
+                raise ValueError(f"Scene {i} has missing/invalid '{key}'.")
     return data
 
-# -----------------------------------------
-# MAIN EXECUTION
-# -----------------------------------------
-
-try:
-
-    print("Beyond Tomorrow Script Generator")
+def main():
+    print("Beyond Tomorrow script generation")
     print("Topic:", TOPIC)
-
-    print("Generating structured science script...")
-
-    response = generate_script()
-
-    raw = clean_json(response.text)
-
-    data = json.loads(raw)
-
-    data = validate_script(data)
-
-    output = Path("output")
-    output.mkdir(exist_ok=True)
-
-    script_path = output / "script.json"
-
-    script_path.write_text(
-        json.dumps(
-            data,
-            indent=2,
-            ensure_ascii=False
-        ),
-        encoding="utf-8"
+    models = [PRIMARY_MODEL] + [m for m in FALLBACK_MODELS if m != PRIMARY_MODEL]
+    last_error = None
+    raw = None
+    for model in models:
+        try:
+            raw = generate(model)
+            print("Script generated with:", model)
+            break
+        except Exception as exc:
+            last_error = exc
+            print(f"Model {model} failed: {exc}")
+    if raw is None:
+        raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
+    data = validate(parse_json(raw))
+    out = Path("output")
+    out.mkdir(exist_ok=True)
+    (out / "script.json").write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    print(f"SUCCESS: saved {out / 'script.json'} with {len(data['scenes'])} scenes")
 
-    print("--------------------------------")
-    print("SUCCESS: Science script generated")
-    print("Model:", getattr(response, "model_version", "Gemini"))
-    print("Title:", data["title"])
-    print("Scenes:", len(data["scenes"]))
-    print("Saved:", script_path)
-    print("--------------------------------")
-
-finally:
-
-    client.close()
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        client.close()
