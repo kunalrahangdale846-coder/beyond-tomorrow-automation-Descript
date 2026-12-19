@@ -47,7 +47,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
-          SCRIPT_MODEL: gemini-2.5-flash
+          SCRIPT_MODEL: gemini-3.8-flash
         run: python main.py
 
       - name: Render hybrid documentary video
