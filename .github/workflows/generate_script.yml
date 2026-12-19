@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg and fonts
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
@@ -46,13 +46,24 @@ jobs:
       - name: Render narrated video
         run: python render_video.py
 
+      - name: Verify generated video
+        run: |
+          test -s output/beyond_tomorrow_short.mp4
+          test -s output/asset_credits.txt
+          test -s output/asset_credits.json
+          ffprobe -v error \
+            -show_entries format=duration \
+            -of default=noprint_wrappers=1 \
+            output/beyond_tomorrow_short.mp4
 
       - name: Upload finished video and credits
         uses: actions/upload-artifact@v4
         with:
           name: beyond-tomorrow-cinematic-video
           path: |
-             output/beyond_tomorrow_short.mp4
-             output/asset_credits.txt
-             output/asset_credits.json
+            output/beyond_tomorrow_short.mp4
+            output/asset_credits.txt
+            output/asset_credits.json
+            output/script.json
+          if-no-files-found: error
           retention-days: 7
