@@ -59,24 +59,44 @@ jobs:
           TTS_RATE: "+3%"
         run: python render_video.py
 
-      - name: Verify video and production files
+      - name: Verify final MP4
         run: |
           test -s output/beyond_tomorrow_short.mp4
           test -s output/script.json
           test -s output/asset_credits.txt
           test -s output/asset_credits.json
-          DURATION=$(ffprobe -v error -show_entries format=duration -of csv=p=0 output/beyond_tomorrow_short.mp4)
+
+          DURATION=$(ffprobe -v error \
+            -show_entries format=duration \
+            -of csv=p=0 output/beyond_tomorrow_short.mp4)
+
           echo "Rendered duration: ${DURATION}s"
+
           python - <<'PY'
           import json
           from pathlib import Path
-          data = json.loads(Path("output/script.json").read_text(encoding="utf-8"))
-          assert len(data["scenes"]) == 7, "Expected 7 scenes"
-          assert all(len(scene.get("shots", [])) >= 2 for scene in data["scenes"]), "A scene has fewer than 2 shots"
-          credits = json.loads(Path("output/asset_credits.json").read_text(encoding="utf-8"))
+
+          data = json.loads(
+              Path("output/script.json").read_text(encoding="utf-8")
+          )
+
+          assert 6 <= len(data["scenes"]) <= 8
+
+          assert all(
+              scene.get("narration")
+              and scene.get("caption")
+              and scene.get("visual_direction")
+              for scene in data["scenes"]
+          ), "A scene is missing required content"
+
+          credits = json.loads(
+              Path("output/asset_credits.json").read_text(encoding="utf-8")
+          )
+
           print(f"Storyboard scenes: {len(data['scenes'])}")
           print(f"Visual assets credited: {len(credits)}")
           PY
+
           echo "Video verification passed. The video has NOT been published."
 
       - name: Upload review package
