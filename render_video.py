@@ -481,23 +481,42 @@ def assemble(clips):
     run(command)
     return final
 
+
 def write_credits():
-    (OUT / "asset_credits.json").write_text(
-        json.dumps(CREDITS, indent=2, ensure_ascii=False), encoding="utf-8"
+    credits_json = OUT / "asset_credits.json"
+
+    credits_json.write_text(
+        json.dumps(CREDITS, indent=2, ensure_ascii=False),
+        encoding="utf-8"
     )
+
     lines = [
         "BEYOND TOMORROW — ASSET CREDITS",
         "=" * 55,
         "Check every source page and licence before publication.",
         "",
     ]
+
     if not CREDITS:
         lines.append("No external or supplied media assets were used.")
+
     for item in CREDITS:
-        lines += [
-            f"Type: {item['type']}", f"File: {item['filename']}",
-            f"Source: {item['source']}", f"Creator: {item['creator']}",
-            f"Licence: {item['license']}", f"Source URL: {item['source_url']}",
-            f"Notes: {item['notes']}", "-" * 55,
-        ]
-    (OUT / "asset_credits.txt
+        lines.extend([
+            f"Type: {item['type']}",
+            f"File: {item['filename']}",
+            f"Source: {item['source']}",
+            f"Creator: {item['creator']}",
+            f"Licence: {item['license']}",
+            f"Source URL: {item['source_url']}",
+            f"Notes: {item['notes']}",
+            "-" * 55,
+        ])
+
+    credits_text = OUT / "asset_credits.txt"
+
+    credits_text.write_text(
+        "\n".join(lines),
+        encoding="utf-8"
+    )
+
+    print("Asset credits successfully generated.")
