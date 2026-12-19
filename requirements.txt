@@ -1,6 +1,4 @@
-
-google-genai
-edge-tts
-Pillow
-requests
-moviepy
+google-genai>=1.0.0
+edge-tts>=6.1.0
+Pillow>=10.0.0
+requests>=2.31.0
