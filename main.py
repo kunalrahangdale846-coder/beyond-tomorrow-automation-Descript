@@ -12,8 +12,8 @@ API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 TOPIC = os.environ.get("VIDEO_TOPIC", "").strip() or "How quantum computers could change the future"
 MODELS = [
     os.environ.get("SCRIPT_MODEL", "").strip(),
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
 ]
 MODELS = list(dict.fromkeys(m for m in MODELS if m))
 TARGET_WORDS = (120, 150)
