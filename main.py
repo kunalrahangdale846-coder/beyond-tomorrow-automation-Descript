@@ -222,8 +222,8 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         if summary_words:
             summary = " ".join(summary_words).rstrip(".,;:")
             narrations[1] = (
-                f"A recent paper, {source_title}, reports: {summary}. "
-                "That is evidence, not a final answer."
+                f"A recent paper, {source_title}, notes: “{summary}…” "
+                "Treat it as evidence, not a final answer."
             )
 
     captions = [
