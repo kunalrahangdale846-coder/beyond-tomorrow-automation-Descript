@@ -1,6 +1,9 @@
 name: Beyond Tomorrow - Generate Review Video
 
 on:
+  push:
+    branches:
+      - fix/bounded-rendering-review-pipeline
   workflow_dispatch:
     inputs:
       topic:
