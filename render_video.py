@@ -456,7 +456,7 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.arc((cx-390, cy-320, cx+390, cy+320), 20, 160,
                  fill=(120, 220, 255, 220), width=7)
 
-    elif "telescope" in lower or "mirror" in lower or "observatory" in lower:
+    elif "telescope" in lower or "mirror" in lower or "observatory" in lower or "aperture" in lower:
         # A gold segmented mirror and spacecraft bus, distinct from the other motifs.
         positions = [
             (cx, cy), (cx-110, cy), (cx+110, cy),
@@ -517,7 +517,7 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.line((rx-260, ry-250, rx-260, ry+390), fill=(95, 135, 175, 210), width=12)
         draw.line((rx+260, ry-250, rx+260, ry+390), fill=(95, 135, 175, 210), width=12)
 
-    elif "data" in lower or "analysis" in lower or "map" in lower:
+    elif any(term in lower for term in ("data", "analysis", "map", "spectral", "energy", "distribution", "plot")):
         # Research-data motif: glowing grid, signal traces and measured points.
         for x in range(120, 1000, 110):
             draw.line((x, 360, x, 1040), fill=(40, 100, 155, 100), width=2)
@@ -533,6 +533,46 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                                fill=(9, 37, 72, 255), outline=(85, 185, 240, 255), width=3)
         draw.text((215, 315), "OBSERVATIONS  /  MODEL  /  TEST", font=font(24, True),
                   fill=(180, 225, 255, 255))
+
+    elif any(term in lower for term in ("cosmic", "web", "galaxy", "universe", "cluster")):
+        # Cosmic-web motif: glowing galaxy nodes joined by large-scale filaments.
+        points = []
+        for row in range(5):
+            for col in range(4):
+                x = 150 + col * 255 + random.randrange(-55, 56)
+                y = 420 + row * 135 + random.randrange(-45, 46)
+                points.append((x, y))
+        for index, (x, y) in enumerate(points):
+            neighbours = sorted(
+                ((x2-x)**2 + (y2-y)**2, x2, y2)
+                for j, (x2, y2) in enumerate(points) if j != index
+            )[:3]
+            for _, x2, y2 in neighbours:
+                draw.line((x, y, x2, y2), fill=(45, 130, 220, 125), width=4)
+        for x, y in points:
+            radius = random.randrange(9, 23)
+            draw.ellipse((x-radius*2, y-radius*2, x+radius*2, y+radius*2),
+                         fill=(45, 130, 210, 65))
+            draw.ellipse((x-radius, y-radius, x+radius, y+radius),
+                         fill=(175, 225, 255, 245), outline=(255, 255, 255, 255), width=2)
+        for _ in range(50):
+            x, y = random.randrange(100, 980), random.randrange(350, 1080)
+            draw.ellipse((x-2, y-2, x+2, y+2), fill=(160, 205, 255, 210))
+
+    elif any(term in lower for term in ("laboratory", "lab", "astrophysicist", "scientist", "control", "sensor", "research")):
+        # Research-room motif: instrument consoles, glowing monitors and a scientist silhouette.
+        draw.rectangle((80, 500, 1000, 1040), fill=(7, 22, 42, 255),
+                       outline=(75, 155, 205, 255), width=5)
+        for x in (125, 420, 715):
+            draw.rounded_rectangle((x, 555, x+250, 820), radius=18,
+                                   fill=(3, 14, 31, 255), outline=(80, 180, 235, 255), width=5)
+            draw.line((x+22, 750, x+70, 690, x+115, 715, x+165, 630, x+225, 665),
+                      fill=(80, 225, 255, 255), width=5)
+            draw.line((x+22, 780, x+225, 780), fill=(60, 115, 165, 180), width=2)
+        draw.ellipse((cx-55, 260, cx+55, 370), fill=(4, 10, 22, 255))
+        draw.polygon([(cx-95, 395), (cx+95, 395), (cx+150, 670), (cx-150, 670)],
+                     fill=(5, 13, 28, 255), outline=(100, 180, 220, 200))
+        draw.line((cx-150, 1040, cx+150, 1040), fill=(70, 180, 235, 230), width=4)
 
     else:
         # Nebula / deep-space motif: layered clouds, a spiral galaxy and bright stars.
