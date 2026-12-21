@@ -187,8 +187,8 @@ def validate_script(data: dict[str, Any]) -> int:
             if not isinstance(scene.get(key), str) or not scene[key].strip():
                 raise ValueError(f"Scene {scene_no} is missing {key}")
         shots = scene.get("shots")
-        if not isinstance(shots, list) or len(shots) != 2:
-            raise ValueError(f"Scene {scene_no} must contain exactly 2 shots")
+        if not isinstance(shots, list) or len(shots) != 3:
+            raise ValueError(f"Scene {scene_no} must contain exactly 3 shots")
         for shot_no, shot in enumerate(shots, 1):
             for key in ("visual_prompt", "search_query"):
                 if not isinstance(shot.get(key), str) or not shot[key].strip():
@@ -255,8 +255,13 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
             "natural cinematic lighting, vertical 9:16 composition, no text or logos."
         )
         shot_two = (
-            f"A distinctly different close-up or conceptual angle about {search_base}; "
-            "layered depth, strong focal subject, refined documentary colour grading, "
+            f"A medium action shot showing a real person, instrument or machine interacting with {search_base}; "
+            "documentary camera movement, natural practical lighting, visible depth and foreground, "
+            "vertical 9:16 composition, no text, labels or watermarks."
+        )
+        shot_three = (
+            f"An extreme close-up detail or alternate real-world angle of {search_base}; "
+            "macro textures, shallow depth of field, controlled camera move, physically plausible detail, "
             "vertical 9:16 composition, no text, labels or watermarks."
         )
         scenes.append({
@@ -265,8 +270,9 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
             "visual_direction": visual_directions[index],
             "fact_note": source_note,
             "shots": [
-                {"visual_prompt": shot_one, "search_query": f"{search_base} {['observatory','research instrument','scientific measurement','laboratory','data analysis','scientific uncertainty','space science'][index]}"},
-                {"visual_prompt": shot_two, "search_query": f"{search_base} {['wide documentary view','technical close up','scientist at work','research facility','evidence comparison','instrument detail','future science concept'][index]}"},
+                {"visual_prompt": shot_one, "search_query": f"{search_base} {['observatory video','research instrument footage','scientific measurement lab','laboratory footage','data analysis scientist','scientific uncertainty observatory','space science mission footage'][index]}"},
+                {"visual_prompt": shot_two, "search_query": f"{search_base} {['astronomer at telescope','quantum lab researcher','scientist at work','research facility video','researcher examining evidence','technician operating instrument','engineer working on space hardware'][index]}"},
+                {"visual_prompt": shot_three, "search_query": f"{search_base} {['telescope mirror close up','quantum processor close up','instrument detail footage','laboratory equipment macro','scientific instrument control panel','observatory optics close up','spacecraft hardware close up'][index]}"},
             ],
         })
 
@@ -303,7 +309,7 @@ Create one original, accurate, highly engaging vertical science documentary shor
 
 TOPIC: {topic}
 TARGET LENGTH: 125-155 spoken words, approximately one minute.
-STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
+STRUCTURE: exactly 7 scenes, exactly 3 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
 
 RESEARCH PACK (use this as the factual basis; do not invent papers or findings):
@@ -322,15 +328,21 @@ STORY RULES:
 - Count narration words carefully before returning JSON.
 - Never return a short or incomplete narration.
 - Captions must be 2-5 short words, not full sentences.
-- Make the two shots in each scene visually different: change framing, subject, setting,
-  camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
+- Make the three shots in each scene visually different: (1) wide establishing footage,
+  (2) medium action footage with a person, machine or mission in motion, and (3) a close-up detail.
+  Change framing, subject, setting, camera angle, scale or visual event. Do not repeat imagery.
+- Prefer search queries that can return real moving footage: scientists at work, laboratory procedures,
+  spacecraft operations, observatory activity, telescope hardware, rocket tests, mission control,
+  and real instruments. Avoid abstract words that cannot be filmed.
 - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
   documentary-quality, with subject, environment, lighting and camera framing.
-- Each search_query must use 3-6 concrete, photographable subjects: telescope hardware,
-  spacecraft, observatories, planets, researchers, instruments or real scientific locations.
-- Avoid abstract-only photo searches and avoid requesting labelled diagrams, screenshots,
-  charts, timelines or text-heavy infographics as archival-image targets.
-- Vary each pair of shots: one establishing view and one close-up/detail, not the same framing.
+- Each search_query must use 3-6 concrete, filmable subjects/actions: researchers working,
+  equipment operating, close-up instruments, spacecraft hardware, observatory operations,
+  rocket tests, telescope mirrors or real scientific locations.
+- Avoid abstract-only searches and avoid charts, timelines, labelled diagrams, screenshots
+  or text-heavy infographics as scene visuals. A static diagram is a last-resort explainer insert,
+  not a substitute for documentary footage.
+- Vary all three shots: wide establishing view, medium human/action view, and close-up detail.
 - AI image prompts must not request text, labels, logos, watermarks or subtitles.
 - For a real scientific process, avoid presenting a purely artistic visualization as real footage.
 - Write a short YouTube description and 8-12 useful search tags.
@@ -349,7 +361,8 @@ Return ONLY valid JSON with this exact shape:
       "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
       "shots": [
         {{"visual_prompt": "Detailed vertical 9:16 shot prompt with no text", "search_query": "Short query for genuine footage or image"}},
-        {{"visual_prompt": "A clearly different detailed vertical 9:16 shot prompt with no text", "search_query": "Different concise search query"}}
+        {{"visual_prompt": "A clearly different medium-action vertical 9:16 shot prompt with no text", "search_query": "A filmable action query"}},
+        {{"visual_prompt": "A third distinct close-up vertical 9:16 shot prompt with no text", "search_query": "A filmable detail query"}}
       ]
     }}
   ]
