@@ -518,7 +518,7 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.line((rx-260, ry-250, rx-260, ry+390), fill=(95, 135, 175, 210), width=12)
         draw.line((rx+260, ry-250, rx+260, ry+390), fill=(95, 135, 175, 210), width=12)
 
-    elif any(term in lower for term in ("data", "analysis", "map", "spectral", "energy", "distribution", "plot")):
+    elif any(term in lower for term in ("data", "analysis", "map", "spectral", "energy", "distribution", "plot", "baryon", "acoustic", "oscillation", "timeline", "evolution", "chart", "graph")):
         # Research-data motif: glowing grid, signal traces and measured points.
         for x in range(120, 1000, 110):
             draw.line((x, 360, x, 1040), fill=(40, 100, 155, 100), width=2)
@@ -658,7 +658,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
 
     # For inherently technical subjects, a clean branded explainer is often
     # more useful than a low-resolution labelled diagram from a photo archive.
-    technical_terms = ("plot", "diagram", "structure", "coronagraph", "schematic", "data")
+    technical_terms = ("plot", "diagram", "structure", "coronagraph", "schematic", "data", "baryon", "acoustic", "oscillation", "timeline", "evolution", "cosmic", "web", "filament", "chart", "graph")
     if any(term in query.lower() for term in technical_terms):
         path = create_fallback_visual(shot, scene_no, shot_no)
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
