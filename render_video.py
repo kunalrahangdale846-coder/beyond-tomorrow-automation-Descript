@@ -1052,6 +1052,50 @@ def create_contact_sheet() -> Path:
     return path
 
 
+
+def write_visual_quality_report() -> Path:
+    """Record whether the finished video is footage-led or still-heavy."""
+    video_extensions = {".mp4", ".mov", ".m4v", ".webm", ".ogv"}
+    image_extensions = {".png", ".jpg", ".jpeg", ".webp"}
+    video_files = [
+        p for p in ASSETS.iterdir()
+        if p.is_file() and p.suffix.lower() in video_extensions
+    ]
+    image_files = [
+        p for p in ASSETS.iterdir()
+        if p.is_file() and p.suffix.lower() in image_extensions
+        and not p.name.startswith(("caption_", "preview_frame_"))
+    ]
+    fallback_files = [p for p in image_files if p.name.startswith("original_scene_")]
+    footage_count = len(video_files)
+    status = "FOOTAGE_LED" if footage_count >= 7 else (
+        "MIXED_FOOTAGE" if footage_count >= 4 else "STILL_HEAVY"
+    )
+    report = {
+        "visual_style": "footage-first documentary",
+        "moving_footage_clips": footage_count,
+        "still_images": len(image_files),
+        "designed_fallback_graphics": len(fallback_files),
+        "shots_per_scene": 3,
+        "scene_count": 7,
+        "status": status,
+        "upload_ready": footage_count >= 7 and len(fallback_files) <= 4,
+        "note": (
+            "Upload-ready visual gate passed."
+            if footage_count >= 7 and len(fallback_files) <= 4
+            else "Review visual quality before upload: the video does not yet contain enough verified moving footage."
+        ),
+    }
+    destination = OUT / "visual_quality_report.json"
+    destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(
+        f"VISUAL QUALITY: {status} | moving clips={footage_count} | "
+        f"stills={len(image_files)} | fallback graphics={len(fallback_files)}",
+        flush=True,
+    )
+    return destination
+
+
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
     """Create a clean, legible 16:9 thumbnail using the best available real visual."""
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1157,8 +1201,8 @@ async def main() -> None:
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
-        if len(scene.get("shots", [])) != 2:
-            raise ValueError(f"Scene {scene_no} must contain 2 shots")
+        if len(scene.get("shots", [])) != 3:
+            raise ValueError(f"Scene {scene_no} must contain 3 shots")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
 
@@ -1166,17 +1210,19 @@ async def main() -> None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.
         for pattern in (
-            # First try scene one's own relevant image so an unrelated later asset
-            # cannot become the video thumbnail.
-            "ai_scene_01.png",
-            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
+            # Prefer footage from the opening scene for the thumbnail.
+            "nasa_scene_01_shot_01.mp4",
+            "commons_video_scene_01_shot_01.webm",
+            "commons_video_scene_01_shot_01.mp4",
+            "commons_video_scene_01_shot_01.ogv",
+            "ai_scene_01_shot_01.png",
+            "nasa_image_scene_01_shot_01.jpg",
+            "commons_scene_01_shot_01.jpg",
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
-            "commons_scene_01_shot_*.jpg",
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
             "preview_frame_nasa_scene_01_shot_*.jpg",
             "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
-            "original_scene_01_shot_*.jpg",
-            "original_scene_*.jpg",
+            "original_scene_01_shot_*.jpg", "original_scene_*.jpg",
         ):
             candidates = sorted(
                 ASSETS.glob(pattern),
@@ -1184,10 +1230,17 @@ async def main() -> None:
                 reverse=True,
             )
             if candidates:
-                first_visual = candidates[0]
+                selected = candidates[0]
+                if selected.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}:
+                    first_visual = extract_video_still(selected, "thumbnail_source")
+                else:
+                    first_visual = selected
                 break
         if first_visual is None:
-            video_candidates = sorted(ASSETS.glob("*.mp4"))
+            video_candidates = sorted(
+                p for p in ASSETS.iterdir()
+                if p.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}
+            )
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
@@ -1202,12 +1255,14 @@ async def main() -> None:
     thumbnail = create_thumbnail(script, first_visual)
     contact_sheet = create_contact_sheet()
     write_credits()
+    visual_report = write_visual_quality_report()
 
     if not final.exists() or final.stat().st_size < 1_000_000:
         raise RuntimeError("Final MP4 is missing or unexpectedly small")
     print(f"SUCCESS: {final} | {duration:.1f}s | {final.stat().st_size:,} bytes", flush=True)
     print(f"THUMBNAIL: {thumbnail}", flush=True)
     print(f"VISUAL CONTACT SHEET: {contact_sheet}", flush=True)
+    print(f"VISUAL QUALITY REPORT: {visual_report}", flush=True)
     print(f"CREDITED ASSETS: {len(CREDITS)}", flush=True)
 
 
