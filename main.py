@@ -244,52 +244,133 @@ Return ONLY valid JSON with this exact shape:
 """.strip()
 
 
+
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
     if not API_KEY:
-        raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
+        raise SystemExit("GEMINI_API_KEY is missing.")
+
     client = genai.Client(api_key=API_KEY)
-    prompt = make_prompt(topic, sources)
-    last_error: Exception | None = None
+    base_prompt = make_prompt(topic, sources)
+    last_error = None
+
     try:
         for model in SCRIPT_MODELS:
-            for attempt in range(1, 4):
+            for attempt in range(1, 6):
                 try:
-                    print(f"Generating storyboard with {model} (attempt {attempt}/3)", flush=True)
+                    print(
+                        f"Generating with {model}, attempt {attempt}/5",
+                        flush=True
+                    )
+
                     response = client.models.generate_content(
                         model=model,
-                        contents=prompt,
-                        config={"response_mime_type": "application/json"},
+                        contents=base_prompt,
+                        config={"response_mime_type": "application/json"}
                     )
-                    if not response or not getattr(response, "text", None):
-                        raise RuntimeError("Gemini returned an empty response")
+
+                    if not response or not response.text:
+                        raise RuntimeError("Gemini returned an empty response.")
+
                     data = extract_json(response.text)
-                    count = validate_script(data)
+
+                    try:
+                        count = validate_script(data)
+                    except ValueError as validation_error:
+                        print(
+                            f"Repairing invalid script: {validation_error}",
+                            flush=True
+                        )
+
+                        repair_prompt = f"""
+Rewrite the following science documentary script.
+
+TOPIC: {topic}
+
+STRICT REQUIREMENTS:
+- Exactly 7 scenes.
+- Exactly 2 distinct shots per scene.
+- Total narration: 130-150 words.
+- Each scene: approximately 19-22 spoken words.
+- Preserve the required JSON schema.
+- Every scene needs narration, caption, visual_direction,
+  fact_note and two shots.
+- Each shot needs visual_prompt and search_query.
+- Preserve scientific accuracy and uncertainty.
+- Do not invent research findings.
+- Return ONLY valid JSON.
+
+RESEARCH:
+{json.dumps(sources, ensure_ascii=False)}
+
+INVALID DRAFT:
+{json.dumps(data, ensure_ascii=False)}
+
+VALIDATION PROBLEM:
+{validation_error}
+"""
+
+                        repaired = client.models.generate_content(
+                            model=model,
+                            contents=repair_prompt,
+                            config={"response_mime_type": "application/json"}
+                        )
+
+                        if not repaired or not repaired.text:
+                            raise RuntimeError("Gemini returned an empty repair.")
+
+                        data = extract_json(repaired.text)
+                        count = validate_script(data)
+
                     data["generation_model"] = model
                     data["narration_word_count"] = count
                     data["research_sources"] = [
-                        {k: v for k, v in source.items() if k != "abstract"}
+                        {k: v for k, v in source.items()
+                         if k != "abstract"}
                         for source in sources
                     ]
+
+                    print(
+                        f"Script validated successfully: {count} words",
+                        flush=True
+                    )
                     return data, model
+
                 except errors.APIError as exc:
                     last_error = exc
                     code = getattr(exc, "code", None)
-                    print(f"Gemini API error ({code}): {exc}", flush=True)
+
+                    print(f"Gemini API error {code}: {exc}", flush=True)
+
                     if code == 404:
                         break
-                    if code not in (429, 500, 502, 503, 504) and attempt == 1:
+
+                    if code not in (429, 500, 502, 503, 504):
                         break
-                    if attempt < 3:
-                        time.sleep(min(20, 2 ** attempt) + random.uniform(0.3, 1.2))
+
+                    if attempt < 5:
+                        delay = [8, 16, 30, 45][attempt - 1]
+                        delay += random.uniform(1, 4)
+                        print(
+                            f"Temporary API failure. Waiting {delay:.1f}s.",
+                            flush=True
+                        )
+                        time.sleep(delay)
+
                 except (ValueError, RuntimeError) as exc:
                     last_error = exc
-                    print(f"Generated script failed validation: {exc}", flush=True)
-                    if attempt < 3:
-                        prompt += "\n\nIMPORTANT CORRECTION: The previous attempt failed validation. Follow every schema and word-count rule exactly."
-                        time.sleep(1.5)
-        raise RuntimeError(f"All Gemini script attempts failed. Last error: {last_error}")
+                    print(f"Script validation issue: {exc}", flush=True)
+
+                    if attempt < 5:
+                        time.sleep(3)
+
+        raise RuntimeError(
+            "All Gemini models failed after retry and repair attempts. "
+            f"Last error: {last_error}"
+        )
+
     finally:
         client.close()
+
 
 
 def main() -> None:
