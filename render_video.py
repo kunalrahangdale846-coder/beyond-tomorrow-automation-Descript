@@ -135,6 +135,16 @@ def relevance_score(query: str, metadata: dict) -> int:
     ]).lower()
     return sum(1 for token in tokens if token in searchable)
 
+def relevant_nasa_item(query: str, metadata: dict) -> bool:
+    """Require a title match or at least two independent metadata matches."""
+    tokens = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 3 and token not in {"space", "science", "view", "image", "video", "photo", "nasa"}
+    }
+    title = str(metadata.get("title", "")).lower()
+    title_matches = sum(1 for token in tokens if token in title)
+    return title_matches >= 1 or relevance_score(query, metadata) >= 2
+
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
@@ -151,7 +161,7 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             title = str(metadata.get("title", "")).lower()
             if any(term in title for term in ("new year", "public service", "promotional", "announcement")):
                 continue
-            if relevance_score(query, metadata) < 1:
+            if not relevant_nasa_item(query, metadata):
                 continue
             listing_url = item.get("href")
             if not listing_url:
@@ -200,7 +210,7 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
         items = response.json().get("collection", {}).get("items", [])
         for item in items[:4]:
             metadata = (item.get("data") or [{}])[0]
-            if relevance_score(query, metadata) < 1:
+            if not relevant_nasa_item(query, metadata):
                 continue
 
             links = [
@@ -227,6 +237,9 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 safe_download(url, path, max_bytes=16_000_000,
                               max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 480 or path.stat().st_size < 10_000:
+                        raise ValueError("Image is too small or visually unusable")
                     image.verify()
                 with Image.open(path) as image:
                     image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
@@ -280,6 +293,9 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 safe_download(url, path, max_bytes=12_000_000,
                               max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 480 or path.stat().st_size < 10_000:
+                        raise ValueError("Image is too small or visually unusable")
                     image.verify()
                 with Image.open(path) as image:
                     image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
