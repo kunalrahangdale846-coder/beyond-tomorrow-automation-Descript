@@ -277,6 +277,8 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
         if not image_bytes:
             raise RuntimeError("Gemini returned no image part")
+        if isinstance(image_bytes, str):
+            image_bytes = base64.b64decode(image_bytes)
 
         with Image.open(io.BytesIO(image_bytes)) as image:
             image.convert("RGB").save(path, "PNG")
