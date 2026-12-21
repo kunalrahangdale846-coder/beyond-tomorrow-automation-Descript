@@ -849,43 +849,74 @@ def create_contact_sheet() -> Path:
 
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
+    """Create a clean, legible 16:9 thumbnail using the best available real visual."""
     width, height = 1280, 720
-    with Image.open(first_visual) as im:
-        background = ImageOps.fit(im.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS)
-    background = ImageEnhance.Contrast(background).enhance(1.10)
-    background = ImageEnhance.Color(background).enhance(1.12).convert("RGBA")
+    with Image.open(first_visual) as source:
+        background = ImageOps.fit(
+            source.convert("RGB"), (width, height),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.52, 0.45),
+        )
+    background = ImageEnhance.Contrast(background).enhance(1.12)
+    background = ImageEnhance.Color(background).enhance(1.16).convert("RGBA")
+
+    # A left-to-right dark overlay keeps the headline legible without hiding the image.
     shade = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    shade_pixels = shade.load()
-    for x in range(width):
-        alpha = int(175 * (1 - x / width) + 20)
-        for y in range(height):
-            shade_pixels[x, y] = (2, 9, 22, alpha)
+    shade_draw = ImageDraw.Draw(shade)
+    for x in range(0, 900, 4):
+        alpha = int(205 * (1 - x / 900) + 18)
+        shade_draw.rectangle((x, 0, x+4, height), fill=(2, 8, 22, alpha))
     background = Image.alpha_composite(background, shade)
     draw = ImageDraw.Draw(background)
-    draw.rounded_rectangle((58, 48, 530, 112), radius=16, fill=(2, 13, 31, 210), outline=(62, 185, 250, 230), width=2)
-    draw.text((82, 63), "BEYOND TOMORROW  /  SCIENCE", font=font(25, True), fill=(105, 214, 255, 255))
-    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper()
-    title_face = font(68, True)
-    words = title.split()
+
+    draw.rounded_rectangle(
+        (58, 48, 535, 116), radius=18,
+        fill=(3, 16, 36, 225), outline=(75, 190, 250, 245), width=2,
+    )
+    draw.text(
+        (82, 67), "BEYOND TOMORROW  /  SCIENCE",
+        font=font(25, True), fill=(115, 220, 255, 255),
+    )
+
+    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
+    title_face_size = 62
     lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=title_face)[2] <= 690:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 260 if len(lines) < 3 else 205
+    while title_face_size >= 44:
+        title_face = font(title_face_size, True)
+        lines = []
+        current = ""
+        for word in title.split():
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=title_face)[2] <= 760:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        if len(lines) <= 3:
+            break
+        title_face_size -= 4
+
+    y = 225 if len(lines) <= 2 else 185
     for line in lines[:3]:
-        draw.text((72, y), line, font=title_face, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 235))
-        y += 84
-    draw.text((75, 625), "WATCH • QUESTION • DISCOVER", font=font(23, True), fill=(145, 220, 255, 255))
+        draw.text(
+            (72, y), line, font=font(title_face_size, True),
+            fill=(255, 255, 255, 255), stroke_width=2,
+            stroke_fill=(0, 0, 0, 230),
+        )
+        y += int(title_face_size * 1.22)
+
+    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    draw.text(
+        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
+        font=font(20, True), fill=(150, 225, 255, 255),
+    )
+    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
+
     path = OUT / "thumbnail.jpg"
-    background.convert("RGB").save(path, quality=92, optimize=True)
+    background.convert("RGB").save(path, quality=94, optimize=True)
     return path
 
 
@@ -920,22 +951,27 @@ async def main() -> None:
         if len(scene.get("shots", [])) != 2:
             raise ValueError(f"Scene {scene_no} must contain 2 shots")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
-        if first_visual is None:
-            # Actual shot visual will be assigned in get_visual; record after rendering below.
-            pass
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
-        if first_visual is None:
-            candidates = [p for p in ASSETS.glob("*scene_01_shot_01*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"}]
-            if not candidates:
-                candidates = [p for p in ASSETS.glob("ai_scene_01_shot_01.png")]
-            if candidates:
-                first_visual = candidates[0]
 
     if first_visual is None:
-        visual_candidates = [p for p in ASSETS.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and not p.name.startswith(("caption_", "voice_"))]
-        if visual_candidates:
-            first_visual = visual_candidates[0]
-        else:
+        # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
+        # when NASA or Commons imagery was successfully found.
+        for pattern in (
+            "ai_scene_*.png",
+            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
+            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
+            "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
+            "original_scene_*.jpg",
+        ):
+            candidates = sorted(
+                ASSETS.glob(pattern),
+                key=lambda item: item.stat().st_size,
+                reverse=True,
+            )
+            if candidates:
+                first_visual = candidates[0]
+                break
+        if first_visual is None:
             video_candidates = sorted(ASSETS.glob("*.mp4"))
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
