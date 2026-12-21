@@ -405,6 +405,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     """Create a varied, topic-specific science infographic when every image source fails."""
+    ASSETS.mkdir(parents=True, exist_ok=True)
     query = " ".join(str(shot.get("search_query", "SCIENCE EXPLAINED")).split()[:7]).upper()
     lower = query.lower()
     path = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
@@ -918,6 +919,7 @@ def create_contact_sheet() -> Path:
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
     """Create a clean, legible 16:9 thumbnail using the best available real visual."""
+    OUT.mkdir(parents=True, exist_ok=True)
     width, height = 1280, 720
     with Image.open(first_visual) as source:
         background = ImageOps.fit(
