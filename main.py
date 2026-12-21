@@ -56,7 +56,8 @@ def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, s
         raise RuntimeError("No recent science headlines were returned by Google News RSS. Enter a topic manually in the workflow input.")
 
     compact = json.dumps(headlines, ensure_ascii=False, indent=2)
-    prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims: """ + compact
+    prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims:
+""" + compact
     last_error: Exception | None = None
     for model in SCRIPT_MODELS:
         try:
@@ -191,7 +192,56 @@ def validate_script(data: dict[str, Any]) -> int:
 
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
-    return f""" You are the science documentary writer and storyboard director for Beyond Tomorrow. Create one original, accurate, highly engaging vertical science documentary short. TOPIC: {topic} TARGET LENGTH: 125-155 spoken words, approximately one minute. STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene. AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish. RESEARCH PACK (use this as the factual basis; do not invent papers or findings): {source_text} STORY RULES: - The first sentence must create curiosity in the first 1-2 seconds, without false clickbait. - Create a story arc: hook, central question, mechanism, evidence/example, consequence, caveat or uncertainty, memorable takeaway and subtle follow invitation. - Distinguish established evidence from theory, speculation and future possibility. - Do not state a paper proves more than its abstract supports. - Each factual scene must include a fact_note and the relevant source title/URL. - Do not invent statistics, dates, scientists, experiments or quotations. - Total spoken narration must be 125-155 words. - Captions must be 2-5 short words, not full sentences. - Make the two shots in each scene visually different: change framing, subject, setting, camera angle, scale or visual event. Do not repeat the same prompt with synonyms. - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible, documentary-quality, with subject, environment, lighting and camera framing. - AI image prompts must not request text, labels, logos, watermarks or subtitles. - For a real scientific process, avoid presenting a purely artistic visualization as real footage. - Write a short YouTube description and 8-12 useful search tags. Return ONLY valid JSON with this exact shape: {{ "title": "Concise curiosity-driven title, under 80 characters", "hook": "Opening line", "description": "Two or three accurate sentences for YouTube", "tags": ["science", "space", "..."], "scenes": [ {{ "narration": "Spoken words for this scene.", "caption": "SHORT CAPTION", "visual_direction": "Overall visual plan for this scene", "fact_note": "Specific claim and source title/URL; note uncertainty where relevant", "shots": [ {{"visual_prompt": "Detailed vertical 9:16 shot prompt with no text", "search_query": "Short query for genuine footage or image"}}, {{"visual_prompt": "A clearly different detailed vertical 9:16 shot prompt with no text", "search_query": "Different concise search query"}} ] }} ] }} """.strip()
+    return f"""
+You are the science documentary writer and storyboard director for Beyond Tomorrow.
+Create one original, accurate, highly engaging vertical science documentary short.
+
+TOPIC: {topic}
+TARGET LENGTH: 125-155 spoken words, approximately one minute.
+STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
+AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
+
+RESEARCH PACK (use this as the factual basis; do not invent papers or findings):
+{source_text}
+
+STORY RULES:
+- The first sentence must create curiosity in the first 1-2 seconds, without false clickbait.
+- Create a story arc: hook, central question, mechanism, evidence/example, consequence,
+  caveat or uncertainty, memorable takeaway and subtle follow invitation.
+- Distinguish established evidence from theory, speculation and future possibility.
+- Do not state a paper proves more than its abstract supports.
+- Each factual scene must include a fact_note and the relevant source title/URL.
+- Do not invent statistics, dates, scientists, experiments or quotations.
+- Total spoken narration must be 125-155 words.
+- Captions must be 2-5 short words, not full sentences.
+- Make the two shots in each scene visually different: change framing, subject, setting,
+  camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
+- Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
+  documentary-quality, with subject, environment, lighting and camera framing.
+- AI image prompts must not request text, labels, logos, watermarks or subtitles.
+- For a real scientific process, avoid presenting a purely artistic visualization as real footage.
+- Write a short YouTube description and 8-12 useful search tags.
+
+Return ONLY valid JSON with this exact shape:
+{{
+  "title": "Concise curiosity-driven title, under 80 characters",
+  "hook": "Opening line",
+  "description": "Two or three accurate sentences for YouTube",
+  "tags": ["science", "space", "..."],
+  "scenes": [
+    {{
+      "narration": "Spoken words for this scene.",
+      "caption": "SHORT CAPTION",
+      "visual_direction": "Overall visual plan for this scene",
+      "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
+      "shots": [
+        {{"visual_prompt": "Detailed vertical 9:16 shot prompt with no text", "search_query": "Short query for genuine footage or image"}},
+        {{"visual_prompt": "A clearly different detailed vertical 9:16 shot prompt with no text", "search_query": "Different concise search query"}}
+      ]
+    }}
+  ]
+}}
+""".strip()
 
 
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
