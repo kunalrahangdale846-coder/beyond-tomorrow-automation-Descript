@@ -37,10 +37,12 @@ jobs:
         timeout-minutes: 5
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg fonts-dejavu-core
+            sudo apt-get install -y ffmpeg fonts-dejavu-core || {
+              sudo apt-get update
+              sudo apt-get install -y ffmpeg fonts-dejavu-core
+            }
           else
-            echo "FFmpeg and DejaVu fonts already available; skipping apt update."
+            echo "FFmpeg and DejaVu fonts already available; skipping package installation."
           fi
           ffmpeg -version
           ffprobe -version
