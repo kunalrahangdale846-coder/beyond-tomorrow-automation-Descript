@@ -355,7 +355,7 @@ VALIDATION PROBLEM:
                     if code not in (429, 500, 502, 503, 504):
                         break
 
-                    if attempt < 5:
+                    if attempt < 2:
                         delay = [4, 8][attempt - 1]
                         delay += random.uniform(1, 4)
                         print(
@@ -368,7 +368,7 @@ VALIDATION PROBLEM:
                     last_error = exc
                     print(f"Script validation issue: {exc}", flush=True)
 
-                    if attempt < 5:
+                    if attempt < 2:
                         time.sleep(3)
 
         raise RuntimeError(
