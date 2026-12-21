@@ -994,6 +994,7 @@ def write_credits() -> None:
 
 
 async def main() -> None:
+    print("BEYOND TOMORROW RENDERER: relevance-filtered NASA/Commons imagery, topic-aware infographics, bounded requests", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
