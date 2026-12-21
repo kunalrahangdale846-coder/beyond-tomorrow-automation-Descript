@@ -70,11 +70,23 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          required = [Path('output/beyond_tomorrow_short.mp4'), Path('output/video_metadata.json')]
+          import json
+          required = [
+              Path('output/beyond_tomorrow_short.mp4'),
+              Path('output/video_metadata.json'),
+              Path('output/visual_quality_report.json'),
+          ]
           missing = [str(p) for p in required if not p.is_file() or p.stat().st_size == 0]
           if missing:
               raise SystemExit('Selected artifact is missing required upload files: ' + ', '.join(missing))
-          print('Review artifact is complete.')
+          quality = json.loads(Path('output/visual_quality_report.json').read_text(encoding='utf-8'))
+          if not quality.get('upload_ready'):
+              raise SystemExit(
+                  'Upload blocked: video does not pass the footage-led visual quality gate. '
+                  f"Status={quality.get('status')}; clips={quality.get('moving_footage_clips')}. "
+                  'Generate a new footage-rich review video and inspect it first.'
+              )
+          print('Review artifact is complete and passed the footage-led quality gate.')
           PY
           echo "Ready to upload reviewed video with privacy status: ${PRIVACY_STATUS}"
 

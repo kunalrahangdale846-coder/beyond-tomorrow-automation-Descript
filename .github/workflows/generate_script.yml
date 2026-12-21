@@ -21,7 +21,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -75,7 +75,7 @@ jobs:
               }]
           )
           assert len(sample["scenes"]) == 7
-          assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
+          assert all(len(scene["shots"]) == 3 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
 
@@ -108,7 +108,7 @@ jobs:
           PY
 
       - name: Research topic and generate script/storyboard
-        timeout-minutes: 20
+        timeout-minutes: 18
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
@@ -116,13 +116,13 @@ jobs:
         run: python -u main.py
 
       - name: Render 60-second hybrid documentary
-        timeout-minutes: 35
+        timeout-minutes: 40
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
           AI_IMAGE_MODEL: gemini-nano-banana-3
           TTS_VOICE: en-US-AriaNeural
-          TTS_RATE: '-2%'
+          TTS_RATE: '+4%'
         run: python -u render_video.py
 
       - name: Diagnose generated files
@@ -150,6 +150,7 @@ jobs:
               'output/asset_credits.json',
               'output/thumbnail.jpg',
               'output/visual_contact_sheet.jpg',
+              'output/visual_quality_report.json',
           ]
           missing = [p for p in required if not Path(p).is_file() or Path(p).stat().st_size == 0]
           if missing:
@@ -186,8 +187,8 @@ jobs:
           for index, scene in enumerate(scenes, 1):
               if not scene.get('narration') or not scene.get('caption'):
                   raise SystemExit(f'Scene {index} lacks narration/caption')
-              if len(scene.get('shots', [])) != 2:
-                  raise SystemExit(f'Scene {index} must have 2 shots')
+              if len(scene.get('shots', [])) != 3:
+                  raise SystemExit(f'Scene {index} must have 3 shots')
 
           assets = [p for p in Path('output/assets').iterdir()
                     if p.is_file()
@@ -198,6 +199,11 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+          visual_report = json.loads(Path('output/visual_quality_report.json').read_text(encoding='utf-8'))
+          print(f"Moving footage clips: {visual_report['moving_footage_clips']}")
+          print(f"Visual status: {visual_report['status']} | upload_ready={visual_report['upload_ready']}")
+          if not visual_report['upload_ready']:
+              print("QUALITY WARNING: review the video carefully; it is not cleared for YouTube upload.")
           print(f'Scenes: {len(scenes)} | downloaded/generated visual assets: {len(assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
@@ -214,6 +220,7 @@ jobs:
             output/asset_credits.json
             output/thumbnail.jpg
             output/visual_contact_sheet.jpg
+            output/visual_quality_report.json
             output/assets/**
           if-no-files-found: error
           compression-level: 0

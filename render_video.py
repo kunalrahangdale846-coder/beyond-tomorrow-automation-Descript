@@ -30,8 +30,8 @@ IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-nano-banana-3").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
-SHOT_TRANSITION = 0.30
-SCENE_TRANSITION = 0.35
+SHOT_TRANSITION = 0.18
+SCENE_TRANSITION = 0.22
 CREDITS: list[dict[str, str]] = []
 _CREDITED: set[tuple[str, str]] = set()
 _SESSION = requests.Session()
@@ -40,6 +40,7 @@ _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
+_SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 
 
@@ -260,6 +261,66 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     return None
 
 
+def commons_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Search Commons for a real, openly licensed moving clip (WebM/OGV/MP4)."""
+    try:
+        response = _SESSION.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query", "format": "json", "generator": "search",
+                "gsrnamespace": 6, "gsrsearch": "filetype:video " + query,
+                "gsrlimit": 8, "prop": "imageinfo",
+                "iiprop": "url|extmetadata", "iilimit": 1,
+            },
+            timeout=(6, 12),
+        )
+        response.raise_for_status()
+        pages = response.json().get("query", {}).get("pages", {})
+        for page in list(pages.values())[:8]:
+            title = str(page.get("title", ""))
+            info = (page.get("imageinfo") or [{}])[0]
+            meta = info.get("extmetadata", {})
+            license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
+            low = license_name.lower()
+            allowed = (
+                "public domain" in low or "cc0" in low or low.startswith("cc by")
+            ) and "nc" not in low and "nd" not in low
+            url = info.get("url")
+            extension = Path(urlparse(url or "").path).suffix.lower()
+            if not allowed or not url or extension not in {".mp4", ".webm", ".ogv", ".m4v", ".mov"}:
+                continue
+
+            tokens = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 3]
+            title_lower = title.lower()
+            if tokens and not any(token in title_lower for token in tokens):
+                continue
+
+            path = ASSETS / f"commons_video_scene_{scene_no:02}_shot_{shot_no:02}{extension}"
+            try:
+                safe_download(
+                    url, path, max_bytes=35_000_000,
+                    max_seconds=22, timeout=(6, 12),
+                )
+                duration = media_duration(path)
+                if duration < 1.5:
+                    raise ValueError("Video clip is too short")
+                creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
+                license_url = clean_html((meta.get("LicenseUrl") or {}).get("value", ""))
+                page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"))
+                add_credit(
+                    "Wikimedia Commons video", path.name, "Wikimedia Commons",
+                    creator, f"{license_name}; {license_url}", page_url,
+                    "Real moving footage. Review the source page and attribution requirements before publishing.",
+                )
+                print(f"COMMONS VIDEO READY: {path} | {title}", flush=True)
+                return path
+            except Exception as exc:
+                print(f"Commons video candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Wikimedia video search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
 def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     """One bounded Commons search for reusable images with attribution metadata."""
     try:
@@ -325,7 +386,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             print(f"Gemini image generation skipped for this run: {_AI_DISABLED_REASON}", flush=True)
         return None
 
-    path = ASSETS / f"ai_scene_{scene_no:02}.png"
+    path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
     if path.is_file() and path.stat().st_size > 1500:
         return path
 
@@ -668,52 +729,39 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
-    prompt = shot.get("visual_prompt", query)
-    print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
-
-    # One still per scene is sufficient for the second shot; FFmpeg applies a
-    # different camera move to it. This caps image-generation calls at seven.
-    if shot_no == 2 and scene_no in _SCENE_STILL_CACHE:
-        return _SCENE_STILL_CACHE[scene_no]
-
-    if shot_no == 1:
-        path = nasa_video(query, scene_no, shot_no)
-        if path:
-            return path, "video"
-
-    path = gemini_image(prompt, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    # Abstract technical concepts are illustrated with a clean, topic-specific
-    # graphic instead of an unrelated archive photograph or labelled diagram.
-    technical_terms = (
-        "plot", "diagram", "structure", "coronagraph", "schematic",
-        "baryon", "acoustic", "oscillation", "timeline", "evolution",
-        "cosmic", "web", "filament", "chart", "graph", "binary",
-        "circumbinary", "planetary", "dynamics", "simulation",
-        "ejection", "lagrange",
+    """Footage-first selection: NASA video, Commons video, then image sources."""
+    query = " ".join(
+        re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12]
     )
-    if any(term in query.lower() for term in technical_terms):
-        path = create_fallback_visual(shot, scene_no, shot_no)
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
+    prompt = shot.get("visual_prompt", query)
+    print(f"FOOTAGE-FIRST VISUAL scene={scene_no} shot={shot_no}: {query}", flush=True)
+
+    # Every storyboard shot gets its own search. No reusing one still for a whole scene.
+    path = nasa_video(query, scene_no, shot_no)
+    if path:
+        return path, "video"
+
+    path = commons_video(query, scene_no, shot_no)
+    if path:
+        return path, "video"
+
+    # Limit generated-image calls to one per scene to manage quota. Remaining shots
+    # must try separately sourced NASA/Commons assets rather than cloning that image.
+    if shot_no == 1:
+        path = gemini_image(prompt, scene_no, shot_no)
+        if path:
+            return path, "image"
 
     path = nasa_image(query, scene_no, shot_no)
     if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
     path = commons_image(query, scene_no, shot_no)
     if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
-    # Never abort a whole video because NASA, Gemini or Commons is unavailable.
+    # A designed graphic is a labelled fallback, never presented as camera footage.
     path = create_fallback_visual(shot, scene_no, shot_no)
-    _SCENE_STILL_CACHE[scene_no] = (path, "image")
     return path, "image"
 
 
@@ -727,35 +775,48 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
+    """Minimal transparent captions: preserve the actual footage instead of covering it."""
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-    # Brand strip
-    draw.rounded_rectangle((48, 54, 590, 145), radius=24, fill=(3, 12, 30, 198), outline=(68, 189, 255, 175), width=2)
-    draw.text((76, 78), "BEYOND TOMORROW", font=font(32, True), fill=(95, 210, 255, 255))
-    draw.text((75, 168), f"SCIENCE DOCUMENTARY  •  {scene_no:02}/{total:02}", font=font(22, True), fill=(240, 246, 255, 245))
 
-    # High-contrast bottom caption, sized for mobile readability.
-    draw.rounded_rectangle((48, 1325, 1032, 1715), radius=42, fill=(2, 8, 23, 220), outline=(55, 172, 245, 235), width=4)
-    caption = re.sub(r"\s+", " ", scene.get("caption", "SCIENCE EXPLAINED")).strip().upper()
-    face = font(66, True)
-    lines: list[str] = []
-    current = ""
-    for word in caption.split():
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=face)[2] <= 850:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 1430 if len(lines) <= 2 else 1370
-    for line in lines[:3]:
-        box = draw.textbbox((0, 0), line, font=face)
-        line_width = box[2] - box[0]
-        draw.text(((W - line_width) / 2, y), line, font=face, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
-        y += 92
+    # Small unobtrusive brand marker; deliberately no large panel or scene banner.
+    brand_font = font(23, True)
+    draw.text(
+        (58, 58), "BEYOND TOMORROW",
+        font=brand_font, fill=(130, 222, 255, 235),
+        stroke_width=3, stroke_fill=(0, 0, 0, 190),
+    )
+
+    caption = re.sub(r"\s+", " ", scene.get("caption", "")).strip()
+    caption = caption.upper()
+    face_size = 48
+    face = font(face_size, True)
+    while face_size > 34 and draw.textbbox((0, 0), caption, font=face)[2] > 930:
+        face_size -= 2
+        face = font(face_size, True)
+
+    bounds = draw.textbbox((0, 0), caption, font=face, stroke_width=3)
+    width = bounds[2] - bounds[0]
+    x = (W - width) // 2
+    y = 1570
+
+    # A soft text shadow and stroke maintain contrast without a caption box.
+    draw.text(
+        (x + 2, y + 4), caption, font=face,
+        fill=(0, 0, 0, 150), stroke_width=5, stroke_fill=(0, 0, 0, 160),
+    )
+    draw.text(
+        (x, y), caption, font=face,
+        fill=(255, 255, 255, 250), stroke_width=3, stroke_fill=(0, 0, 0, 225),
+    )
+
+    # A thin progress tick is positioned beneath the phrase, not behind the image.
+    bar_width = min(250, max(90, width // 2))
+    draw.rounded_rectangle(
+        ((W - bar_width)//2, y + 68, (W + bar_width)//2, y + 73),
+        radius=3, fill=(65, 195, 255, 220),
+    )
+
     path = ASSETS / f"caption_{scene_no:02}.png"
     canvas.save(path)
     return path
@@ -764,23 +825,34 @@ def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
 def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot_no: int) -> None:
     if kind == "video":
         source = ["-stream_loop", "-1", "-i", str(visual)]
+        # Preserve camera movement from the source footage. Only crop/grade/sharpen it.
+        vf = (
+            f"fps={FPS},scale=1200:2134:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H},eq=contrast=1.06:saturation=1.12:gamma=1.01,"
+            "unsharp=5:5:0.30:5:5:0.0,format=yuv420p"
+        )
     else:
         source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
-    # Alternating subtle camera motion keeps the adjacent shots visually distinct.
-    if shot_no % 2:
-        zoom = "min(zoom+0.00065,1.12)"
-        x_expr = "iw/2-(iw/zoom/2)"
-        y_expr = "ih/2-(ih/zoom/2)"
-    else:
-        zoom = "min(zoom+0.00048,1.10)"
-        x_expr = "iw/2-(iw/zoom/2)+10*sin(on/40)"
-        y_expr = "ih/2-(ih/zoom/2)-8*sin(on/55)"
-    vf = (
-        f"fps={FPS},scale=1200:2134:force_original_aspect_ratio=increase,"
-        f"crop={W}:{H},zoompan=z='{zoom}':x='{x_expr}':y='{y_expr}':"
-        f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.14:gamma=1.01,"
-        "unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
-    )
+        # A modest, alternating Ken Burns move is only a fallback for still-image inserts.
+        if shot_no % 3 == 1:
+            zoom = "min(zoom+0.00072,1.12)"
+            x_expr = "iw/2-(iw/zoom/2)"
+            y_expr = "ih/2-(ih/zoom/2)"
+        elif shot_no % 3 == 2:
+            zoom = "min(zoom+0.00062,1.10)"
+            x_expr = "iw/2-(iw/zoom/2)+14*sin(on/42)"
+            y_expr = "ih/2-(ih/zoom/2)-9*sin(on/58)"
+        else:
+            zoom = "min(zoom+0.00058,1.09)"
+            x_expr = "iw/2-(iw/zoom/2)-12*sin(on/48)"
+            y_expr = "ih/2-(ih/zoom/2)+8*sin(on/55)"
+        vf = (
+            f"fps={FPS},scale=1200:2134:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H},zoompan=z='{zoom}':x='{x_expr}':y='{y_expr}':"
+            f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.14:gamma=1.01,"
+            "unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
+        )
+
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *source,
         "-vf", vf, "-t", f"{seconds:.3f}", "-an", "-r", str(FPS),
@@ -793,32 +865,53 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
 async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
-    # Two equal-length shots with a short visual crossfade; total is voice duration.
-    shot_seconds = (voice_seconds + SHOT_TRANSITION) / 2
+    shots = scene.get("shots", [])
+    if len(shots) != 3:
+        raise ValueError(f"Scene {scene_no} must contain exactly 3 shots")
+
+    # Three distinct cuts give each spoken beat more visual energy.
+    shot_count = len(shots)
+    shot_seconds = (voice_seconds + (shot_count - 1) * SHOT_TRANSITION) / shot_count
     shot_files: list[Path] = []
-    for shot_no, shot in enumerate(scene["shots"], 1):
+
+    for shot_no, shot in enumerate(shots, 1):
         visual, kind = get_visual(shot, scene_no, shot_no)
         shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
         render_shot(visual, kind, shot_seconds, shot_path, shot_no)
         shot_files.append(shot_path)
 
     stitched = CLIPS / f"scene_visual_{scene_no:02}.mp4"
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    for shot_path in shot_files:
+        command += ["-i", str(shot_path)]
+
+    graph: list[str] = []
+    current_label = "0:v"
     offset = shot_seconds - SHOT_TRANSITION
-    run([
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(shot_files[0]), "-i", str(shot_files[1]),
-        "-filter_complex",
-        f"[0:v][1:v]xfade=transition=fade:duration={SHOT_TRANSITION}:offset={offset:.3f},format=yuv420p[v]",
-        "-map", "[v]", "-t", f"{voice_seconds:.3f}",
+    for index in range(1, shot_count):
+        next_label = f"vx{index}"
+        transition = "fade" if index == 1 else "smoothleft"
+        graph.append(
+            f"[{current_label}][{index}:v]xfade=transition={transition}:"
+            f"duration={SHOT_TRANSITION}:offset={offset:.3f}[{next_label}]"
+        )
+        current_label = next_label
+        if index < shot_count - 1:
+            offset += shot_seconds - SHOT_TRANSITION
+
+    command += [
+        "-filter_complex", ";".join(graph),
+        "-map", f"[{current_label}]", "-t", f"{voice_seconds:.3f}",
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
         "-pix_fmt", "yuv420p", str(stitched),
-    ])
+    ]
+    run(command)
 
     overlay = create_caption_overlay(scene, scene_no, total)
     result = CLIPS / f"scene_{scene_no:02}.mp4"
     filter_graph = (
         "[0:v]format=yuv420p[base];"
-        "[2:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[cap];"
+        "[2:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1[cap];"
         "[base][cap]overlay=0:0:shortest=1[v]"
     )
     run([
@@ -933,7 +1026,7 @@ def create_contact_sheet() -> Path:
         if path.name.startswith(("caption_", "voice_", "preview_frame_")):
             continue
         try:
-            if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+            if path.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}:
                 preview = extract_video_still(path, path.stem)
                 paths.append(preview)
             elif path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
@@ -957,6 +1050,50 @@ def create_contact_sheet() -> Path:
     path = OUT / "visual_contact_sheet.jpg"
     sheet.save(path, quality=91)
     return path
+
+
+
+def write_visual_quality_report() -> Path:
+    """Record whether the finished video is footage-led or still-heavy."""
+    video_extensions = {".mp4", ".mov", ".m4v", ".webm", ".ogv"}
+    image_extensions = {".png", ".jpg", ".jpeg", ".webp"}
+    video_files = [
+        p for p in ASSETS.iterdir()
+        if p.is_file() and p.suffix.lower() in video_extensions
+    ]
+    image_files = [
+        p for p in ASSETS.iterdir()
+        if p.is_file() and p.suffix.lower() in image_extensions
+        and not p.name.startswith(("caption_", "preview_frame_"))
+    ]
+    fallback_files = [p for p in image_files if p.name.startswith("original_scene_")]
+    footage_count = len(video_files)
+    status = "FOOTAGE_LED" if footage_count >= 7 else (
+        "MIXED_FOOTAGE" if footage_count >= 4 else "STILL_HEAVY"
+    )
+    report = {
+        "visual_style": "footage-first documentary",
+        "moving_footage_clips": footage_count,
+        "still_images": len(image_files),
+        "designed_fallback_graphics": len(fallback_files),
+        "shots_per_scene": 3,
+        "scene_count": 7,
+        "status": status,
+        "upload_ready": footage_count >= 7 and len(fallback_files) <= 4,
+        "note": (
+            "Upload-ready visual gate passed."
+            if footage_count >= 7 and len(fallback_files) <= 4
+            else "Review visual quality before upload: the video does not yet contain enough verified moving footage."
+        ),
+    }
+    destination = OUT / "visual_quality_report.json"
+    destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(
+        f"VISUAL QUALITY: {status} | moving clips={footage_count} | "
+        f"stills={len(image_files)} | fallback graphics={len(fallback_files)}",
+        flush=True,
+    )
+    return destination
 
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
@@ -1064,8 +1201,8 @@ async def main() -> None:
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
-        if len(scene.get("shots", [])) != 2:
-            raise ValueError(f"Scene {scene_no} must contain 2 shots")
+        if len(scene.get("shots", [])) != 3:
+            raise ValueError(f"Scene {scene_no} must contain 3 shots")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
 
@@ -1073,17 +1210,19 @@ async def main() -> None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.
         for pattern in (
-            # First try scene one's own relevant image so an unrelated later asset
-            # cannot become the video thumbnail.
-            "ai_scene_01.png",
-            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
+            # Prefer footage from the opening scene for the thumbnail.
+            "nasa_scene_01_shot_01.mp4",
+            "commons_video_scene_01_shot_01.webm",
+            "commons_video_scene_01_shot_01.mp4",
+            "commons_video_scene_01_shot_01.ogv",
+            "ai_scene_01_shot_01.png",
+            "nasa_image_scene_01_shot_01.jpg",
+            "commons_scene_01_shot_01.jpg",
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
-            "commons_scene_01_shot_*.jpg",
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
             "preview_frame_nasa_scene_01_shot_*.jpg",
             "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
-            "original_scene_01_shot_*.jpg",
-            "original_scene_*.jpg",
+            "original_scene_01_shot_*.jpg", "original_scene_*.jpg",
         ):
             candidates = sorted(
                 ASSETS.glob(pattern),
@@ -1091,10 +1230,17 @@ async def main() -> None:
                 reverse=True,
             )
             if candidates:
-                first_visual = candidates[0]
+                selected = candidates[0]
+                if selected.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}:
+                    first_visual = extract_video_still(selected, "thumbnail_source")
+                else:
+                    first_visual = selected
                 break
         if first_visual is None:
-            video_candidates = sorted(ASSETS.glob("*.mp4"))
+            video_candidates = sorted(
+                p for p in ASSETS.iterdir()
+                if p.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}
+            )
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
@@ -1109,12 +1255,14 @@ async def main() -> None:
     thumbnail = create_thumbnail(script, first_visual)
     contact_sheet = create_contact_sheet()
     write_credits()
+    visual_report = write_visual_quality_report()
 
     if not final.exists() or final.stat().st_size < 1_000_000:
         raise RuntimeError("Final MP4 is missing or unexpectedly small")
     print(f"SUCCESS: {final} | {duration:.1f}s | {final.stat().st_size:,} bytes", flush=True)
     print(f"THUMBNAIL: {thumbnail}", flush=True)
     print(f"VISUAL CONTACT SHEET: {contact_sheet}", flush=True)
+    print(f"VISUAL QUALITY REPORT: {visual_report}", flush=True)
     print(f"CREDITED ASSETS: {len(CREDITS)}", flush=True)
 
 
