@@ -220,101 +220,179 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate an image with current Gemini Interactions API (Nano Banana 3)."""
+    """Generate at most one Nano Banana image per scene with a hard 90-second deadline."""
     global _AI_CLIENT, _AI_DISABLED_REASON
     if not ENABLE_AI_IMAGES or not AI_KEY or _AI_DISABLED_REASON:
         if _AI_DISABLED_REASON and scene_no == 1 and shot_no == 1:
             print(f"Gemini image generation skipped for this run: {_AI_DISABLED_REASON}", flush=True)
         return None
+
+    path = ASSETS / f"ai_scene_{scene_no:02}.png"
+    if path.is_file() and path.stat().st_size > 1500:
+        return path
+
     try:
+        from google import genai
+        from google.genai import types
+
         if _AI_CLIENT is None:
-            from google import genai
-            _AI_CLIENT = genai.Client(api_key=AI_KEY)
+            _AI_CLIENT = genai.Client(
+                api_key=AI_KEY,
+                http_options=types.HttpOptions(timeout=90_000),
+            )
+
         detailed_prompt = (
-            "Create a premium cinematic science-documentary still image in portrait 9:16. "
-            "Photorealistic documentary cinematography, clear single focal subject, "
-            "credible physical details, rich natural textures, atmospheric depth, "
-            "professional lighting, strong composition that remains clear on a phone. "
+            "Create one premium cinematic science-documentary still in portrait 9:16. "
+            "Photorealistic editorial cinematography, one clear focal subject, physically "
+            "plausible details, rich natural textures, atmospheric depth, dramatic but "
+            "credible lighting, layered composition, readable on a phone screen. "
             "No text, letters, captions, subtitles, labels, logos, watermarks or UI. "
-            "Do not depict speculation as real documentary evidence. " + prompt
+            "This is an illustrative visualization, not a claim of real archival footage. "
+            + prompt
         )
-        last_error: Exception | None = None
-        for attempt in range(1, 4):
-            try:
-                interaction = _AI_CLIENT.interactions.create(
-                    model=IMAGE_MODEL,
-                    input=detailed_prompt,
-                    response_format={
-                        "type": "image",
-                        "mime_type": "image/jpeg",
-                        "aspect_ratio": "9:16",
-                        "image_size": "1K",
-                    },
-                )
-                output_image = getattr(interaction, "output_image", None)
-                encoded = getattr(output_image, "data", None) if output_image else None
-                if not encoded:
-                    raise RuntimeError("Gemini image response did not contain output_image.data")
-                image_bytes = base64.b64decode(encoded)
-                path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
-                with Image.open(__import__("io").BytesIO(image_bytes)) as image:
-                    image.convert("RGB").save(path, "PNG")
-                with Image.open(path) as image:
-                    image.verify()
-                add_credit(
-                    "AI-generated image", path.name,
-                    f"Google Gemini image generation ({IMAGE_MODEL})", "AI-generated",
-                    "Check Google AI terms and disclose synthetic imagery where applicable",
-                    "https://aistudio.google.com/docs/image-generation",
-                    "Illustrative AI-generated visual; not a real photograph or scientific observation.",
-                )
-                print(f"AI IMAGE READY: {path}", flush=True)
-                return path
-            except Exception as exc:
-                last_error = exc
-                message = str(exc)
-                print(f"Gemini image attempt {attempt}/3 failed: {message}", flush=True)
-                lowered = message.lower()
-                if any(token in lowered for token in ("401", "403", "404", "permission_denied", "billing", "quota exceeded", "resource_exhausted", "rate limit", "model not found", "not supported")):
-                    _AI_DISABLED_REASON = message[:240]
-                    print("Disabling further Gemini image requests in this run; licensed source searches will continue.", flush=True)
+        print(f"Gemini image request started for scene {scene_no}; deadline 90 seconds.", flush=True)
+        response = _AI_CLIENT.models.generate_content(
+            model=IMAGE_MODEL,
+            contents=detailed_prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["IMAGE"],
+                image_config=types.ImageConfig(
+                    aspect_ratio="9:16",
+                    image_size="1K",
+                ),
+            ),
+        )
+
+        image_bytes = None
+        for candidate in (getattr(response, "candidates", None) or []):
+            content = getattr(candidate, "content", None)
+            for part in (getattr(content, "parts", None) or []):
+                inline = getattr(part, "inline_data", None)
+                data = getattr(inline, "data", None) if inline else None
+                if data:
+                    image_bytes = data
                     break
-                if attempt < 3:
-                    time.sleep(min(16, 2 ** attempt))
-        print(f"Gemini image generation failed for scene {scene_no}, shot {shot_no}: {last_error}", flush=True)
+            if image_bytes:
+                break
+
+        if not image_bytes:
+            raise RuntimeError("Gemini returned no image part")
+
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            image.convert("RGB").save(path, "PNG")
+        with Image.open(path) as image:
+            image.verify()
+
+        add_credit(
+            "AI-generated image", path.name,
+            f"Google Gemini image generation ({IMAGE_MODEL})", "AI-generated",
+            "Check Google AI terms and disclose synthetic imagery where applicable",
+            "https://ai.google.dev/gemini-api/docs/image-generation",
+            "Illustrative AI-generated visual; not a real photograph or scientific observation.",
+        )
+        print(f"AI IMAGE READY: {path}", flush=True)
+        return path
     except Exception as exc:
-        print(f"Gemini image client could not start: {exc}", flush=True)
-    return None
+        _AI_DISABLED_REASON = str(exc)[:300]
+        path.unlink(missing_ok=True)
+        print(
+            f"Gemini image generation unavailable for this run: {_AI_DISABLED_REASON}. "
+            "Switching to licensed-source or original designed visuals.",
+            flush=True,
+        )
+        return None
+
+
+def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
+    """Create a topic-specific cinematic explainer frame if every external source fails."""
+    query = " ".join(str(shot.get("search_query", "SCIENCE EXPLAINED")).split()[:7]).upper()
+    path = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 10, 28))
+    draw = ImageDraw.Draw(image)
+
+    # Deep vertical gradient, drawn in strips to keep the fallback inexpensive.
+    for y in range(0, H, 12):
+        t = y / H
+        color = (int(5 + 8*t), int(12 + 18*t), int(30 + 42*t))
+        draw.rectangle((0, y, W, min(H, y + 12)), fill=color)
+
+    cx, cy = W // 2, 760
+    for radius in range(130, 610, 58):
+        ring_color = (20, min(150, 55 + radius // 7), min(220, 100 + radius // 5))
+        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
+                     outline=ring_color, width=3)
+    draw.ellipse((cx-150, cy-150, cx+150, cy+150), fill=(8, 48, 91),
+                 outline=(72, 205, 255), width=5)
+    draw.ellipse((cx-95, cy-95, cx+95, cy+95), fill=(14, 93, 142),
+                 outline=(155, 232, 255), width=3)
+    draw.arc((cx-430, cy-260, cx+430, cy+260), 190, 350,
+             fill=(105, 220, 255), width=8)
+    draw.line((65, 1110, 1015, 1110), fill=(42, 135, 190), width=2)
+
+    draw.rounded_rectangle((58, 72, 580, 154), radius=24, fill=(8, 28, 54))
+    draw.text((86, 94), "BEYOND TOMORROW", font=font(34, True), fill=(92, 215, 255))
+    draw.text((70, 1240), "SCIENCE VISUALIZATION", font=font(27, True), fill=(105, 205, 245))
+
+    words = query.split()
+    lines = []
+    current = ""
+    heading_font = font(61, True)
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=heading_font)[2] < 940:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    y = 1345
+    for line in lines[:3]:
+        draw.text((70, y), line, font=heading_font, fill=(245, 250, 255))
+        y += 82
+    draw.text((72, 1635), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
+              font=font(20, True), fill=(150, 185, 210))
+
+    image.save(path, quality=94)
+    add_credit(
+        "Original programmatic science graphic", path.name, "Beyond Tomorrow renderer",
+        "Beyond Tomorrow", "Original generated graphic", "Not applicable",
+        "Used only when external visual providers are unavailable.",
+    )
+    print(f"FALLBACK VISUAL READY: {path}", flush=True)
+    return path
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
     prompt = shot.get("visual_prompt", query)
-    print(f"Visual search scene {scene_no}, shot {shot_no}: {query}", flush=True)
+    print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
 
-    # First shot prioritizes real footage. The AI image is the next preference,
-    # creating a hybrid documentary when the NASA library has a suitable clip.
+    # One still per scene is sufficient for the second shot; FFmpeg applies a
+    # different camera move to it. This caps image-generation calls at seven.
+    if shot_no == 2 and scene_no in _SCENE_STILL_CACHE:
+        return _SCENE_STILL_CACHE[scene_no]
+
     if shot_no == 1:
         path = nasa_video(query, scene_no, shot_no)
         if path:
             return path, "video"
+
     path = gemini_image(prompt, scene_no, shot_no)
     if path:
+        _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
+
     path = commons_image(query, scene_no, shot_no)
     if path:
+        _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
-    # Try NASA as a final source for shot 2 as well.
-    if shot_no != 1:
-        path = nasa_video(query, scene_no, shot_no)
-        if path:
-            return path, "video"
-    raise RuntimeError(
-        f"No usable visual found for scene {scene_no}, shot {shot_no}. "
-        "NASA, Gemini image generation and Wikimedia searches all failed. "
-        "Check GEMINI_API_KEY, Nano Banana model access, and network availability. "
-        "The renderer stops here rather than silently substituting a poor generic graphic."
-    )
+
+    # Never abort a whole video because NASA, Gemini or Commons is unavailable.
+    path = create_fallback_visual(shot, scene_no, shot_no)
+    _SCENE_STILL_CACHE[scene_no] = (path, "image")
+    return path, "image"
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
