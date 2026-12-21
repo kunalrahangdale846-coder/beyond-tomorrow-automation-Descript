@@ -384,42 +384,168 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
-    """Create a topic-specific cinematic explainer frame if every external source fails."""
+    """Create a varied, topic-specific science infographic when every image source fails."""
     query = " ".join(str(shot.get("search_query", "SCIENCE EXPLAINED")).split()[:7]).upper()
+    lower = query.lower()
     path = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
-    image = Image.new("RGB", (W, H), (4, 10, 28))
+    random.seed(scene_no * 7919 + shot_no * 101)
+
+    image = Image.new("RGBA", (W, H), (3, 8, 25, 255))
     draw = ImageDraw.Draw(image)
 
-    # Deep vertical gradient, drawn in strips to keep the fallback inexpensive.
+    # Rich deep-space gradient with a subtle colour lift toward the horizon.
     for y in range(0, H, 12):
         t = y / H
-        color = (int(5 + 8*t), int(12 + 18*t), int(30 + 42*t))
+        color = (int(4 + 5*t), int(9 + 12*t), int(25 + 34*t), 255)
         draw.rectangle((0, y, W, min(H, y + 12)), fill=color)
 
-    cx, cy = W // 2, 760
-    for radius in range(130, 610, 58):
-        ring_color = (20, min(150, 55 + radius // 7), min(220, 100 + radius // 5))
-        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
-                     outline=ring_color, width=3)
-    draw.ellipse((cx-150, cy-150, cx+150, cy+150), fill=(8, 48, 91),
-                 outline=(72, 205, 255), width=5)
-    draw.ellipse((cx-95, cy-95, cx+95, cy+95), fill=(14, 93, 142),
-                 outline=(155, 232, 255), width=3)
-    draw.arc((cx-430, cy-260, cx+430, cy+260), 190, 350,
-             fill=(105, 220, 255), width=8)
-    draw.line((65, 1110, 1015, 1110), fill=(42, 135, 190), width=2)
+    # Star field and a few brighter points create depth in every fallback.
+    for _ in range(300):
+        x, y = random.randrange(W), random.randrange(H)
+        radius = random.choice((1, 1, 1, 2, 2, 3))
+        shade = random.randrange(125, 235)
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius),
+                     fill=(shade-15, shade, 255, random.randrange(100, 235)))
 
-    draw.rounded_rectangle((58, 72, 580, 154), radius=24, fill=(8, 28, 54))
-    draw.text((86, 94), "BEYOND TOMORROW", font=font(34, True), fill=(92, 215, 255))
-    draw.text((70, 1240), "SCIENCE VISUALIZATION", font=font(27, True), fill=(105, 205, 245))
+    cx, cy = W // 2, 720
+
+    def hexagon(x: int, y: int, radius: int, fill: tuple, outline: tuple) -> None:
+        points = [
+            (x + radius * math.cos(math.radians(60*i - 30)),
+             y + radius * math.sin(math.radians(60*i - 30)))
+            for i in range(6)
+        ]
+        draw.polygon(points, fill=fill, outline=outline)
+
+    if "lens" in lower or "gravity" in lower:
+        # Gravitational lensing: a dark massive object bends the light from a star field.
+        for radius in (150, 190, 230):
+            draw.ellipse((cx-radius*1.35, cy-radius*.55,
+                          cx+radius*1.35, cy+radius*.55),
+                         outline=(80, 190, 255, 150), width=5)
+        draw.ellipse((cx-165, cy-165, cx+165, cy+165),
+                     fill=(2, 4, 15, 255), outline=(255, 190, 90, 255), width=8)
+        draw.ellipse((cx-115, cy-115, cx+115, cy+115),
+                     outline=(255, 220, 145, 240), width=12)
+        for angle in range(0, 360, 30):
+            x = cx + int(330 * math.cos(math.radians(angle)))
+            y = cy + int(210 * math.sin(math.radians(angle)))
+            draw.ellipse((x-5, y-5, x+5, y+5), fill=(180, 225, 255, 255))
+        draw.arc((cx-390, cy-320, cx+390, cy+320), 200, 340,
+                 fill=(120, 220, 255, 220), width=7)
+        draw.arc((cx-390, cy-320, cx+390, cy+320), 20, 160,
+                 fill=(120, 220, 255, 220), width=7)
+
+    elif "telescope" in lower or "mirror" in lower or "observatory" in lower:
+        # A gold segmented mirror and spacecraft bus, distinct from the other motifs.
+        positions = [
+            (cx, cy), (cx-110, cy), (cx+110, cy),
+            (cx-55, cy-96), (cx+55, cy-96),
+            (cx-55, cy+96), (cx+55, cy+96),
+        ]
+        for x, y in positions:
+            hexagon(x, y, 67, (175, 112, 28, 255), (255, 222, 135, 255))
+            draw.line((x-35, y-20, x+35, y+20), fill=(255, 231, 165, 170), width=3)
+        draw.line((cx, cy+165, cx, cy+310), fill=(170, 205, 235, 255), width=14)
+        draw.rounded_rectangle((cx-95, cy+295, cx+95, cy+500), radius=22,
+                               fill=(70, 100, 135, 255), outline=(180, 220, 255, 255), width=5)
+        draw.polygon([(cx-95, cy+350), (cx-370, cy+285), (cx-370, cy+450), (cx-95, cy+440)],
+                     fill=(15, 65, 115, 255), outline=(105, 190, 255, 255))
+        draw.polygon([(cx+95, cy+350), (cx+370, cy+285), (cx+370, cy+450), (cx+95, cy+440)],
+                     fill=(15, 65, 115, 255), outline=(105, 190, 255, 255))
+        draw.line((cx-330, cy+325, cx-120, cy+390), fill=(95, 180, 255, 220), width=3)
+        draw.line((cx+330, cy+325, cx+120, cy+390), fill=(95, 180, 255, 220), width=3)
+
+    elif "satellite" in lower or "orbit" in lower or "earth" in lower:
+        # Earth, orbital path and a recognisable satellite silhouette.
+        draw.ellipse((cx-300, cy-300, cx+300, cy+300),
+                     fill=(8, 57, 112, 255), outline=(100, 205, 255, 255), width=8)
+        draw.polygon([(cx-180, cy-100), (cx-90, cy-185), (cx-20, cy-135),
+                      (cx-55, cy-35), (cx-140, cy+20), (cx-205, cy-20)],
+                     fill=(52, 135, 92, 255))
+        draw.polygon([(cx+30, cy-200), (cx+150, cy-170), (cx+195, cy-75),
+                      (cx+120, cy-15), (cx+70, cy-70)],
+                     fill=(55, 145, 95, 255))
+        draw.arc((cx-470, cy-390, cx+470, cy+390), 195, 345,
+                 fill=(115, 220, 255, 235), width=8)
+        sx, sy = cx+320, cy-255
+        draw.rounded_rectangle((sx-35, sy-30, sx+35, sy+30), radius=8,
+                               fill=(180, 195, 210, 255), outline=(255, 255, 255, 255), width=3)
+        draw.rectangle((sx-155, sy-22, sx-42, sy+22), fill=(15, 75, 140, 255),
+                       outline=(110, 195, 255, 255), width=4)
+        draw.rectangle((sx+42, sy-22, sx+155, sy+22), fill=(15, 75, 140, 255),
+                       outline=(110, 195, 255, 255), width=4)
+        draw.line((sx, sy+30, sx-25, sy+95), fill=(220, 230, 240, 255), width=6)
+
+    elif "rocket" in lower or "launch" in lower:
+        # Rocket silhouette with illuminated plume and launch structure.
+        rx, ry = cx, cy-60
+        draw.polygon([(rx, ry-300), (rx-95, ry-100), (rx-82, ry+250),
+                      (rx+82, ry+250), (rx+95, ry-100)],
+                     fill=(205, 218, 232, 255), outline=(255, 255, 255, 255))
+        draw.polygon([(rx, ry-300), (rx-95, ry-100), (rx+95, ry-100)],
+                     fill=(225, 70, 70, 255))
+        draw.rectangle((rx-60, ry-70, rx+60, ry+80), fill=(45, 90, 145, 255))
+        draw.polygon([(rx-82, ry+140), (rx-190, ry+270), (rx-82, ry+235)],
+                     fill=(220, 70, 65, 255))
+        draw.polygon([(rx+82, ry+140), (rx+190, ry+270), (rx+82, ry+235)],
+                     fill=(220, 70, 65, 255))
+        draw.polygon([(rx-48, ry+250), (rx, ry+520), (rx+48, ry+250)],
+                     fill=(255, 160, 40, 230))
+        draw.polygon([(rx-25, ry+250), (rx, ry+420), (rx+25, ry+250)],
+                     fill=(255, 235, 160, 255))
+        draw.line((rx-260, ry-250, rx-260, ry+390), fill=(95, 135, 175, 210), width=12)
+        draw.line((rx+260, ry-250, rx+260, ry+390), fill=(95, 135, 175, 210), width=12)
+
+    elif "data" in lower or "analysis" in lower or "map" in lower:
+        # Research-data motif: glowing grid, signal traces and measured points.
+        for x in range(120, 1000, 110):
+            draw.line((x, 360, x, 1040), fill=(40, 100, 155, 100), width=2)
+        for y in range(390, 1040, 90):
+            draw.line((110, y, 970, y), fill=(40, 100, 155, 100), width=2)
+        points = [(145, 900), (270, 810), (385, 850), (505, 620),
+                  (640, 700), (760, 500), (920, 430)]
+        draw.line(points, fill=(85, 220, 255, 255), width=10, joint="curve")
+        for x, y in points:
+            draw.ellipse((x-16, y-16, x+16, y+16), fill=(255, 205, 95, 255),
+                         outline=(255, 255, 255, 255), width=3)
+        draw.rounded_rectangle((180, 300, 900, 360), radius=20,
+                               fill=(9, 37, 72, 255), outline=(85, 185, 240, 255), width=3)
+        draw.text((215, 315), "OBSERVATIONS  /  MODEL  /  TEST", font=font(24, True),
+                  fill=(180, 225, 255, 255))
+
+    else:
+        # Nebula / deep-space motif: layered clouds, a spiral galaxy and bright stars.
+        for box, colour in [
+            ((100, 360, 980, 1060), (42, 30, 130, 85)),
+            ((180, 430, 900, 990), (20, 90, 150, 95)),
+            ((260, 500, 820, 920), (90, 45, 150, 75)),
+        ]:
+            draw.ellipse(box, fill=colour)
+        for radius in range(260, 30, -26):
+            draw.arc((cx-radius*1.4, cy-radius*.7, cx+radius*1.4, cy+radius*.7),
+                     10, 330, fill=(90, 195, 255, 120), width=5)
+        draw.ellipse((cx-65, cy-65, cx+65, cy+65), fill=(245, 210, 150, 255))
+        for _ in range(70):
+            x, y = random.randrange(170, 910), random.randrange(430, 1010)
+            draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
+
+    # Branded lower panel keeps text readable while preserving the main visual.
+    draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
+                           fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
+    draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+    draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+              font=font(29, True), fill=(100, 215, 255, 255))
+    draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
+              font=font(25, True), fill=(115, 210, 255, 255))
 
     words = query.split()
-    lines = []
+    heading_font = font(47, True)
+    lines: list[str] = []
     current = ""
-    heading_font = font(61, True)
     for word in words:
         candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=heading_font)[2] < 940:
+        if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
             current = candidate
         else:
             if current:
@@ -427,20 +553,20 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             current = word
     if current:
         lines.append(current)
-    y = 1345
-    for line in lines[:3]:
-        draw.text((70, y), line, font=heading_font, fill=(245, 250, 255))
-        y += 82
-    draw.text((72, 1635), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-              font=font(20, True), fill=(150, 185, 210))
+    y = 1385
+    for line in lines[:2]:
+        draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
+        y += 62
+    draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
+              font=font(18, True), fill=(150, 190, 220, 255))
 
-    image.save(path, quality=94)
+    image.convert("RGB").save(path, quality=94)
     add_credit(
-        "Original programmatic science graphic", path.name, "Beyond Tomorrow renderer",
+        "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
         "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-        "Used only when external visual providers are unavailable.",
+        "Topic-specific fallback illustration used only when external sources are unavailable.",
     )
-    print(f"FALLBACK VISUAL READY: {path}", flush=True)
+    print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
 
 
