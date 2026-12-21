@@ -326,6 +326,11 @@ STORY RULES:
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
 - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
   documentary-quality, with subject, environment, lighting and camera framing.
+- Each search_query must use 3-6 concrete, photographable subjects: telescope hardware,
+  spacecraft, observatories, planets, researchers, instruments or real scientific locations.
+- Avoid abstract-only photo searches and avoid requesting labelled diagrams, screenshots,
+  charts, timelines or text-heavy infographics as archival-image targets.
+- Vary each pair of shots: one establishing view and one close-up/detail, not the same framing.
 - AI image prompts must not request text, labels, logos, watermarks or subtitles.
 - For a real scientific process, avoid presenting a purely artistic visualization as real footage.
 - Write a short YouTube description and 8-12 useful search tags.
