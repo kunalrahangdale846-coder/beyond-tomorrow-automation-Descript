@@ -198,7 +198,7 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
-        for item in items[:6]:
+        for item in items[:4]:
             metadata = (item.get("data") or [{}])[0]
             if relevance_score(query, metadata) < 1:
                 continue
@@ -224,8 +224,8 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             url, extension = candidate
             path = ASSETS / f"nasa_image_scene_{scene_no:02}_shot_{shot_no:02}{extension}"
             try:
-                safe_download(url, path, max_bytes=22_000_000,
-                              max_seconds=18, timeout=(6, 12))
+                safe_download(url, path, max_bytes=16_000_000,
+                              max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
                     image.verify()
                 nasa_id = metadata.get("nasa_id", "unknown")
@@ -260,7 +260,7 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", {})
-        for page in list(pages.values())[:8]:
+        for page in list(pages.values())[:4]:
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata", {})
             license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
@@ -275,8 +275,8 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             path = ASSETS / f"commons_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
             try:
-                safe_download(url, path, max_bytes=18_000_000,
-                              max_seconds=18, timeout=(6, 12))
+                safe_download(url, path, max_bytes=12_000_000,
+                              max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
                     image.verify()
                 title = page.get("title", "Unknown file")
