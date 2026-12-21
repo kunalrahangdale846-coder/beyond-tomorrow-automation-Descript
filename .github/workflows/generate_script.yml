@@ -71,6 +71,33 @@ jobs:
           assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
+
+          from render_video import create_fallback_visual, create_thumbnail
+
+          test_queries = [
+              "gravitational lensing starlight",
+              "Roman telescope mirror segments",
+              "satellite orbit Earth",
+              "rocket launch",
+              "spectral energy distribution plot",
+              "cosmic web structure",
+              "astrophysicist lab",
+          ]
+          test_images = []
+          for number, query in enumerate(test_queries, start=90):
+              image = create_fallback_visual({"search_query": query}, number, 1)
+              assert image.is_file() and image.stat().st_size > 10_000
+              test_images.append(image)
+
+          thumbnail = create_thumbnail(
+              {"title": "Beyond Tomorrow Science Preview"},
+              test_images[0],
+          )
+          assert thumbnail.is_file() and thumbnail.stat().st_size > 10_000
+          for image in test_images:
+              image.unlink(missing_ok=True)
+          thumbnail.unlink(missing_ok=True)
+          print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
       - name: Research topic and generate script/storyboard
