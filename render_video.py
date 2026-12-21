@@ -398,7 +398,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
 async def create_voice(scene: dict, scene_no: int) -> Path:
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     communicator = edge_tts.Communicate(scene["narration"], voice=VOICE, rate=VOICE_RATE)
-    await communicator.save(str(path))
+    await asyncio.wait_for(communicator.save(str(path)), timeout=75)
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     return path
