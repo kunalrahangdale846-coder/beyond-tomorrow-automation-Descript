@@ -1,174 +1,294 @@
+"""Research-backed science-short script and storyboard generator for Beyond Tomorrow."""
+from __future__ import annotations
+
 import json
 import os
 import random
 import re
+import sys
 import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
+import requests
 from google import genai
 from google.genai import errors
 
+OUT = Path("output")
+REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-TOPIC = os.environ.get("VIDEO_TOPIC", "").strip() or "How quantum computers could change the future"
-MODELS = [
+SCRIPT_MODELS = [
     os.environ.get("SCRIPT_MODEL", "").strip(),
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
 ]
-MODELS = list(dict.fromkeys(m for m in MODELS if m))
-TARGET_WORDS = (120, 150)
+SCRIPT_MODELS = list(dict.fromkeys(model for model in SCRIPT_MODELS if model))
+MIN_WORDS, MAX_WORDS = 125, 155
 
-if not API_KEY:
-    raise SystemExit("GEMINI_API_KEY is missing. Add it in GitHub Settings > Secrets and variables > Actions.")
 
-PROMPT = f"""
-You are the lead science writer and storyboard director for Beyond Tomorrow,
-a high-quality hybrid science documentary channel.
+def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
+    """Pick a science topic from recent Google News headlines (not fabricated trend metrics)."""
+    url = "https://news.google.com/rss/search"
+    params = {"q": "science OR space OR physics OR astronomy OR technology OR climate when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"}
+    response = requests.get(url, params=params, timeout=30, headers={"User-Agent": "BeyondTomorrowScienceVideo/3.0"})
+    response.raise_for_status()
+    root = ET.fromstring(response.content)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    headlines: list[dict[str, str]] = []
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        published = (item.findtext("pubDate") or "").strip()
+        source_node = item.find("source")
+        source_name = (source_node.text or "").strip() if source_node is not None else "News source"
+        try:
+            published_dt = parsedate_to_datetime(published).astimezone(timezone.utc)
+        except Exception:
+            published_dt = None
+        if title and link and published_dt and published_dt >= cutoff:
+            headlines.append({"title": title, "url": link, "published": published_dt.isoformat(), "publisher": source_name})
+        if len(headlines) >= 20:
+            break
+    if not headlines:
+        raise RuntimeError("No recent science headlines were returned by Google News RSS. Enter a topic manually in the workflow input.")
 
-Create an original YouTube Short about this topic:
-{TOPIC}
+    compact = json.dumps(headlines, ensure_ascii=False, indent=2)
+    prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims: """ + compact
+    last_error: Exception | None = None
+    for model in SCRIPT_MODELS:
+        try:
+            result = client.models.generate_content(
+                model=model, contents=prompt,
+                config={"response_mime_type": "application/json"},
+            )
+            selected = json.loads(result.text or "{}")
+            topic = str(selected.get("topic", "")).strip()
+            if topic:
+                print(f"Auto-selected recent science topic: {topic}", flush=True)
+                return topic, headlines
+        except Exception as exc:
+            last_error = exc
+            print(f"Trend-topic selection failed with {model}: {exc}", flush=True)
+    raise RuntimeError(f"Could not choose a topic from recent news headlines: {last_error}")
 
-FORMAT AND STORY:
-- Target total spoken narration: 120-150 words (approximately 55-65 seconds).
-- Create exactly 7 scenes.
-- Start with a compelling curiosity hook in the first sentence.
-- Build a clear story: hook, question, explanation, evidence/example, implication, takeaway.
-- Use accurate, accessible language. Do not invent discoveries, statistics, quotes, or research.
-- Clearly distinguish established science from hypotheses or future predictions.
-- Each scene must have 2 or 3 distinct visual shots.
-- Every shot must describe a different camera composition or moment, not just a synonym.
-- Visuals should be cinematic, photorealistic or scientifically clear, vertical 9:16.
-- Do not ask image models to render text, labels, logos, watermarks, subtitles, or UI.
-- Prefer actual scientific subjects and plausible environments over generic abstract backgrounds.
-- Include a source URL or a precise source name for every important factual claim.
-- Captions should be short (2-6 words), readable, and not repeat the entire narration.
-- Avoid clickbait that makes a false promise.
-- End with a natural, brief invitation to follow Beyond Tomorrow.
 
-Return ONLY valid JSON with this exact shape:
-{{
-  "title": "Short, compelling title",
-  "hook": "Opening hook",
-  "description": "Two or three sentence description",
-  "scenes": [
-    {{
-      "narration": "Spoken narration for this scene.",
-      "caption": "SHORT ON-SCREEN CAPTION",
-      "visual_direction": "Overall visual direction for this scene.",
-      "fact_note": "Factual claim and what needs verification.",
-      "shots": [
-        {{
-          "visual_prompt": "Detailed, self-contained image/video prompt, vertical 9:16, no text",
-          "search_query": "Short search query for real footage or a licensed image",
-          "shot_type": "real_footage or ai_illustration"
-        }},
-        {{
-          "visual_prompt": "A clearly different visual prompt",
-          "search_query": "Different short search query",
-          "shot_type": "real_footage or ai_illustration"
-        }}
-      ]
-    }}
-  ],
-  "sources_to_verify": [
-    "Source name and URL where possible"
-  ]
-}}
+def abstract_from_inverted_index(index: dict[str, list[int]] | None) -> str:
+    if not index:
+        return ""
+    words: list[str] = []
+    for word, positions in index.items():
+        for position in positions:
+            if position >= len(words):
+                words.extend([""] * (position + 1 - len(words)))
+            words[position] = word
+    return " ".join(word for word in words if word).strip()
 
-Make shot prompts concrete: identify the subject, setting, lighting, camera framing, movement potential,
-and scientific details. For real-world science, do not depict impossible or misleading details as fact.
-"""
 
-def parse_json(raw: str) -> dict:
-    raw = (raw or "").strip()
+def research_topic(topic: str) -> list[dict[str, str]]:
+    """Fetch recent scholarly records and abstracts from the OpenAlex public API."""
+    url = "https://api.openalex.org/works"
+    params = {
+        "search": topic,
+        "per-page": 8,
+        "sort": "relevance_score:desc",
+        "select": "id,doi,title,publication_year,type,authorships,primary_location,abstract_inverted_index,open_access",
+    }
+    headers = {"User-Agent": "BeyondTomorrowScienceVideo/3.0 (science education project)"}
+    try:
+        response = requests.get(url, params=params, headers=headers, timeout=35)
+        response.raise_for_status()
+        works = response.json().get("results", [])
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            "Research lookup failed. GitHub Actions needs outbound HTTPS access to api.openalex.org. "
+            f"Underlying error: {exc}"
+        ) from exc
+
+    sources: list[dict[str, str]] = []
+    for work in works:
+        title = (work.get("title") or "").strip()
+        abstract = abstract_from_inverted_index(work.get("abstract_inverted_index"))
+        if not title or len(abstract) < 120:
+            continue
+        authorships = work.get("authorships") or []
+        author_names = [
+            (item.get("author") or {}).get("display_name", "")
+            for item in authorships[:3]
+        ]
+        author_names = [name for name in author_names if name]
+        year = str(work.get("publication_year") or "")
+        doi = work.get("doi") or ""
+        location = work.get("primary_location") or {}
+        landing = location.get("landing_page_url") or ""
+        source_url = doi if doi.startswith("http") else (f"https://doi.org/{doi}" if doi else landing)
+        if not source_url:
+            source_url = work.get("id", "")
+        sources.append({
+            "title": title,
+            "year": year,
+            "authors": ", ".join(author_names),
+            "type": work.get("type") or "research work",
+            "url": source_url,
+            "abstract": abstract[:1800],
+        })
+        if len(sources) >= 5:
+            break
+
+    if not sources:
+        raise RuntimeError(
+            f"OpenAlex returned no usable abstracts for '{topic}'. Try a more specific or broader science topic."
+        )
+    return sources
+
+
+def extract_json(text: str) -> dict[str, Any]:
+    raw = (text or "").strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
         raw = re.sub(r"\s*```$", "", raw)
-    return json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Gemini did not return valid JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Gemini response must be a JSON object")
+    return value
 
-def validate_script(data: dict) -> int:
-    required = ("title", "hook", "description", "scenes", "sources_to_verify")
-    for key in required:
+
+def word_count(scenes: list[dict[str, Any]]) -> int:
+    return sum(len(re.findall(r"\b[\w’'-]+\b", scene.get("narration", ""))) for scene in scenes)
+
+
+def validate_script(data: dict[str, Any]) -> int:
+    for key in ("title", "hook", "description", "scenes", "tags"):
         if key not in data:
-            raise ValueError(f"Generated script missing {key}")
-
+            raise ValueError(f"Script is missing required field: {key}")
     scenes = data["scenes"]
     if not isinstance(scenes, list) or len(scenes) != 7:
-        raise ValueError("Gemini must return exactly 7 scenes")
-
-    words = 0
-    for i, scene in enumerate(scenes, 1):
+        raise ValueError("The storyboard must contain exactly 7 scenes")
+    for scene_no, scene in enumerate(scenes, 1):
         for key in ("narration", "caption", "visual_direction", "fact_note"):
             if not isinstance(scene.get(key), str) or not scene[key].strip():
-                raise ValueError(f"Scene {i} missing {key}")
-        words += len(re.findall(r"\b[\w’'-]+\b", scene["narration"]))
+                raise ValueError(f"Scene {scene_no} is missing {key}")
         shots = scene.get("shots")
-        if not isinstance(shots, list) or not 2 <= len(shots) <= 3:
-            raise ValueError(f"Scene {i} must contain 2-3 visual shots")
-        for j, shot in enumerate(shots, 1):
+        if not isinstance(shots, list) or len(shots) != 2:
+            raise ValueError(f"Scene {scene_no} must contain exactly 2 shots")
+        for shot_no, shot in enumerate(shots, 1):
             for key in ("visual_prompt", "search_query"):
                 if not isinstance(shot.get(key), str) or not shot[key].strip():
-                    raise ValueError(f"Scene {i}, shot {j} missing {key}")
-    if not TARGET_WORDS[0] <= words <= TARGET_WORDS[1]:
-        raise ValueError(f"Narration has {words} words; target is {TARGET_WORDS[0]}-{TARGET_WORDS[1]}")
-    if not isinstance(data["sources_to_verify"], list) or not data["sources_to_verify"]:
-        raise ValueError("At least one source_to_verify entry is required")
-    return words
+                    raise ValueError(f"Scene {scene_no}, shot {shot_no} is missing {key}")
+    count = word_count(scenes)
+    if not MIN_WORDS <= count <= MAX_WORDS:
+        raise ValueError(f"Narration word count is {count}; target is {MIN_WORDS}-{MAX_WORDS}")
+    if not isinstance(data["tags"], list):
+        raise ValueError("tags must be a JSON array")
+    data["tags"] = [str(tag).strip() for tag in data["tags"] if str(tag).strip()][:15]
+    return count
 
-def generate():
+
+def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
+    source_text = json.dumps(sources, ensure_ascii=False, indent=2)
+    return f""" You are the science documentary writer and storyboard director for Beyond Tomorrow. Create one original, accurate, highly engaging vertical science documentary short. TOPIC: {topic} TARGET LENGTH: 125-155 spoken words, approximately one minute. STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene. AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish. RESEARCH PACK (use this as the factual basis; do not invent papers or findings): {source_text} STORY RULES: - The first sentence must create curiosity in the first 1-2 seconds, without false clickbait. - Create a story arc: hook, central question, mechanism, evidence/example, consequence, caveat or uncertainty, memorable takeaway and subtle follow invitation. - Distinguish established evidence from theory, speculation and future possibility. - Do not state a paper proves more than its abstract supports. - Each factual scene must include a fact_note and the relevant source title/URL. - Do not invent statistics, dates, scientists, experiments or quotations. - Total spoken narration must be 125-155 words. - Captions must be 2-5 short words, not full sentences. - Make the two shots in each scene visually different: change framing, subject, setting, camera angle, scale or visual event. Do not repeat the same prompt with synonyms. - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible, documentary-quality, with subject, environment, lighting and camera framing. - AI image prompts must not request text, labels, logos, watermarks or subtitles. - For a real scientific process, avoid presenting a purely artistic visualization as real footage. - Write a short YouTube description and 8-12 useful search tags. Return ONLY valid JSON with this exact shape: {{ "title": "Concise curiosity-driven title, under 80 characters", "hook": "Opening line", "description": "Two or three accurate sentences for YouTube", "tags": ["science", "space", "..."], "scenes": [ {{ "narration": "Spoken words for this scene.", "caption": "SHORT CAPTION", "visual_direction": "Overall visual plan for this scene", "fact_note": "Specific claim and source title/URL; note uncertainty where relevant", "shots": [ {{"visual_prompt": "Detailed vertical 9:16 shot prompt with no text", "search_query": "Short query for genuine footage or image"}}, {{"visual_prompt": "A clearly different detailed vertical 9:16 shot prompt with no text", "search_query": "Different concise search query"}} ] }} ] }} """.strip()
+
+
+def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
+    if not API_KEY:
+        raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
     client = genai.Client(api_key=API_KEY)
-    last_error = None
+    prompt = make_prompt(topic, sources)
+    last_error: Exception | None = None
     try:
-        for model in MODELS:
+        for model in SCRIPT_MODELS:
             for attempt in range(1, 4):
-                print(f"Trying script model {model}, attempt {attempt}/3")
                 try:
+                    print(f"Generating storyboard with {model} (attempt {attempt}/3)", flush=True)
                     response = client.models.generate_content(
                         model=model,
-                        contents=PROMPT,
+                        contents=prompt,
                         config={"response_mime_type": "application/json"},
                     )
-                    if not response or not response.text:
-                        raise RuntimeError("Gemini returned an empty response.")
-                    data = parse_json(response.text)
-                    word_count = validate_script(data)
+                    if not response or not getattr(response, "text", None):
+                        raise RuntimeError("Gemini returned an empty response")
+                    data = extract_json(response.text)
+                    count = validate_script(data)
                     data["generation_model"] = model
-                    data["narration_word_count"] = word_count
-                    return data
+                    data["narration_word_count"] = count
+                    data["research_sources"] = [
+                        {k: v for k, v in source.items() if k != "abstract"}
+                        for source in sources
+                    ]
+                    return data, model
                 except errors.APIError as exc:
                     last_error = exc
                     code = getattr(exc, "code", None)
-                    print(f"Gemini API error {code}: {exc}")
+                    print(f"Gemini API error ({code}): {exc}", flush=True)
                     if code == 404:
                         break
-                    if code not in (429, 500, 502, 503, 504):
-                        raise
+                    if code not in (429, 500, 502, 503, 504) and attempt == 1:
+                        break
                     if attempt < 3:
-                        delay = min(30, 2 ** attempt) + random.uniform(.5, 2)
-                        print(f"Temporary failure; retrying in {delay:.1f}s")
-                        time.sleep(delay)
-                except (json.JSONDecodeError, ValueError) as exc:
+                        time.sleep(min(20, 2 ** attempt) + random.uniform(0.3, 1.2))
+                except (ValueError, RuntimeError) as exc:
                     last_error = exc
-                    print(f"Generated script failed validation: {exc}")
+                    print(f"Generated script failed validation: {exc}", flush=True)
                     if attempt < 3:
-                        time.sleep(2)
-        raise RuntimeError(
-            "All configured Gemini script attempts failed validation or API access. "
-            f"Last error: {last_error}"
-        )
+                        prompt += "\n\nIMPORTANT CORRECTION: The previous attempt failed validation. Follow every schema and word-count rule exactly."
+                        time.sleep(1.5)
+        raise RuntimeError(f"All Gemini script attempts failed. Last error: {last_error}")
     finally:
         client.close()
 
-def main():
-    data = generate()
-    out = Path("output")
-    out.mkdir(exist_ok=True)
-    path = out / "script.json"
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(
-        f"SUCCESS: {len(data['scenes'])} scenes, "
-        f"{data['narration_word_count']} narration words saved to {path}"
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    if not API_KEY:
+        raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
+
+    client = genai.Client(api_key=API_KEY)
+    try:
+        trend_headlines: list[dict[str, str]] = []
+        if REQUESTED_TOPIC:
+            topic = REQUESTED_TOPIC
+            print(f"Using supplied topic: {topic}", flush=True)
+        else:
+            print("No topic supplied: discovering a recent science topic from Google News RSS", flush=True)
+            topic, trend_headlines = discover_trending_topic(client)
+    finally:
+        client.close()
+
+    print(f"Researching topic with OpenAlex: {topic}", flush=True)
+    sources = research_topic(topic)
+    print(f"Research sources with abstracts: {len(sources)}", flush=True)
+    data, model = generate_script(topic, sources)
+    data["selected_topic"] = topic
+    data["trend_headlines"] = trend_headlines
+    script_path = OUT / "script.json"
+    script_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    reference_lines = [f"- {s['title']} ({s['year']}) — {s['url']}" for s in data["research_sources"]]
+    if trend_headlines:
+        reference_lines += ["Recent topic-discovery headlines (not used as scientific proof):"]
+        reference_lines += [f"- {item['title']} — {item['url']} ({item['published']})" for item in trend_headlines[:5]]
+    metadata = {
+        "title": data["title"],
+        "description": data["description"] + "\n\nResearch references:\n" + "\n".join(reference_lines) + "\n\n#Science #BeyondTomorrow #Shorts",
+        "tags": data["tags"],
+        "category_id": "28",
+        "made_for_kids": False,
+        "selected_topic": topic,
+    }
+    (OUT / "video_metadata.json").write_text(
+        json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    print(
+        f"SUCCESS: topic={topic!r}; {len(data['scenes'])} scenes, "
+        f"{data['narration_word_count']} words, model={model}; "
+        f"saved {script_path} and output/video_metadata.json",
+        flush=True,
+    )
+
 
 if __name__ == "__main__":
     main()
