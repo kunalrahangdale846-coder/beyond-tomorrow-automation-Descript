@@ -1034,14 +1034,13 @@ async def main() -> None:
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
             "ai_scene_01.png",
-            "nasa_image_scene_01_shot_*.jpg",
             "commons_scene_01_shot_*.jpg",
+            "nasa_image_scene_01_shot_*.jpg",
             "preview_frame_nasa_scene_01_shot_*.jpg",
             "original_scene_01_shot_*.jpg",
-            # If scene one had no still, fall back to the best available photo.
-            "ai_scene_*.png",
-            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
+            # Prefer a clean licensed archive photo before annotated NASA reference stills.
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
+            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
             "original_scene_*.jpg",
         ):
