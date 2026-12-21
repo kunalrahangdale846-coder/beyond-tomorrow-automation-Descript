@@ -215,6 +215,17 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         "Important uncertainties remain: instruments have limits, samples may be incomplete, and correlation alone does not prove cause.",
         "The future is still open, but the evidence is building. Follow Beyond Tomorrow for science without the hype.",
     ]
+    if source_records:
+        primary = source_records[0]
+        source_title = " ".join(primary.get("title", "recent research").split()[:4])
+        summary_words = primary.get("abstract", "").split()[:8]
+        if summary_words:
+            summary = " ".join(summary_words).rstrip(".,;:")
+            narrations[1] = (
+                f"A recent paper, {source_title}, reports: {summary}. "
+                "That is evidence, not a final answer."
+            )
+
     captions = [
         "THE BIG QUESTION", "WHAT RESEARCH SAYS", "TEST THE EVIDENCE",
         "ANOTHER PERSPECTIVE", "CHECK THE RESULTS", "WHERE UNCERTAINTY REMAINS",
