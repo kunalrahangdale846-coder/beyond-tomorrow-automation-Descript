@@ -1,6 +1,8 @@
 name: Beyond Tomorrow - Generate Review Video
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       topic:
