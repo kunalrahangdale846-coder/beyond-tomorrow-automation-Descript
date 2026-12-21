@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Beyond Tomorrow: never commit OAuth credentials or generated review output
+client_secret*.json
+youtube_token*.json
+token.json
+output/

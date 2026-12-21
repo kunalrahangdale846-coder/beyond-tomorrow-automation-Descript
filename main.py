@@ -15,18 +15,23 @@ from typing import Any
 
 import requests
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 SCRIPT_MODELS = [
     os.environ.get("SCRIPT_MODEL", "").strip(),
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
 ]
 SCRIPT_MODELS = list(dict.fromkeys(model for model in SCRIPT_MODELS if model))
 MIN_WORDS, MAX_WORDS = 125, 155
+
+
+def make_genai_client() -> genai.Client:
+    """Use a hard HTTP deadline so a stalled Gemini request cannot stall Actions."""
+    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=60_000))
 
 
 def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
@@ -59,7 +64,7 @@ def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, s
     prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims:
 """ + compact
     last_error: Exception | None = None
-    for model in SCRIPT_MODELS:
+    for model in SCRIPT_MODELS[:2]:
         try:
             result = client.models.generate_content(
                 model=model, contents=prompt,
@@ -73,7 +78,14 @@ def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, s
         except Exception as exc:
             last_error = exc
             print(f"Trend-topic selection failed with {model}: {exc}", flush=True)
-    raise RuntimeError(f"Could not choose a topic from recent news headlines: {last_error}")
+    fallback_topic = headlines[0]["title"].strip()
+    fallback_topic = re.sub(r"\s+-\s+[^-]+$", "", fallback_topic).strip() or headlines[0]["title"].strip()
+    print(
+        "Gemini topic selection was unavailable; using the first recent science headline "
+        "without inventing trend metrics.",
+        flush=True,
+    )
+    return fallback_topic, headlines
 
 
 def abstract_from_inverted_index(index: dict[str, list[int]] | None) -> str:
@@ -190,6 +202,99 @@ def validate_script(data: dict[str, Any]) -> int:
     return count
 
 
+def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str, Any]:
+    """Create a cautious research-led storyboard if Gemini text generation is unavailable."""
+    topic_phrase = " ".join(topic.split()[:5]) or "this scientific development"
+    source_records = sources or []
+    narrations = [
+        f"What if {topic_phrase} changes more than we expect? The real story begins with a question scientists are still testing. Not every possibility is proven.",
+        "Recent research gives us evidence to examine, not a final answer. That distinction matters when a new idea makes headlines.",
+        f"To understand {topic_phrase}, researchers measure what happens, compare observations with predictions, and check whether results repeat. That is how evidence advances.",
+        "A second study adds another perspective. Different methods can reveal different parts of the same scientific puzzle.",
+        "When independent measurements agree, confidence grows. When they disagree, scientists investigate the assumptions behind each result. Careful replication makes the difference.",
+        "Important uncertainties remain: instruments have limits, samples may be incomplete, and correlation alone does not prove cause.",
+        "The future is still open, but the evidence is building. Follow Beyond Tomorrow for science without the hype.",
+    ]
+    if source_records:
+        primary = source_records[0]
+        source_title = " ".join(primary.get("title", "recent research").split()[:4])
+        summary_words = primary.get("abstract", "").split()[:8]
+        if summary_words:
+            summary = " ".join(summary_words).rstrip(".,;:")
+            narrations[1] = (
+                f"A recent paper, {source_title}, notes: “{summary}…” "
+                "Treat it as evidence, not a final answer."
+            )
+
+    captions = [
+        "THE BIG QUESTION", "WHAT RESEARCH SAYS", "TEST THE EVIDENCE",
+        "ANOTHER PERSPECTIVE", "CHECK THE RESULTS", "WHERE UNCERTAINTY REMAINS",
+        "WHAT COMES NEXT",
+    ]
+    visual_directions = [
+        "A dramatic wide establishing view that introduces the scientific topic.",
+        "A close-up of the research subject, instrument or physical system.",
+        "A clear visual metaphor for measurement and scientific testing.",
+        "A contrasting laboratory or observational setting.",
+        "A cinematic comparison of independent measurements and evidence.",
+        "A restrained visual showing uncertainty, limitations and open questions.",
+        "A memorable wide finale that returns to the central scientific question.",
+    ]
+    scenes: list[dict[str, Any]] = []
+    for index, narration in enumerate(narrations):
+        source = source_records[min(index, len(source_records) - 1)] if source_records else {}
+        source_note = (
+            f"Research context: {source.get('title', 'OpenAlex research records')} "
+            f"({source.get('year', 'year not specified')}); {source.get('url', 'source URL unavailable')}. "
+            "This narration is a cautious synthesis, not a claim that one paper proves the entire topic."
+        )
+        search_base = " ".join(topic_phrase.split()[:5])
+        shot_one = (
+            f"Premium science documentary establishing shot about {search_base}; "
+            f"{visual_directions[index]} Photorealistic but scientifically plausible, "
+            "natural cinematic lighting, vertical 9:16 composition, no text or logos."
+        )
+        shot_two = (
+            f"A distinctly different close-up or conceptual angle about {search_base}; "
+            "layered depth, strong focal subject, refined documentary colour grading, "
+            "vertical 9:16 composition, no text, labels or watermarks."
+        )
+        scenes.append({
+            "narration": narration,
+            "caption": captions[index],
+            "visual_direction": visual_directions[index],
+            "fact_note": source_note,
+            "shots": [
+                {"visual_prompt": shot_one, "search_query": f"{search_base} {['observatory','research instrument','scientific measurement','laboratory','data analysis','scientific uncertainty','space science'][index]}"},
+                {"visual_prompt": shot_two, "search_query": f"{search_base} {['wide documentary view','technical close up','scientist at work','research facility','evidence comparison','instrument detail','future science concept'][index]}"},
+            ],
+        })
+
+    data: dict[str, Any] = {
+        "title": f"{topic_phrase[:50]}: What the Evidence Says",
+        "hook": narrations[0].split("?")[0] + "?",
+        "description": (
+            f"A research-led one-minute explainer about {topic_phrase}. "
+            "This backup storyboard was assembled from the cited research records because Gemini text generation was temporarily unavailable. "
+            "It separates evidence from uncertainty and avoids presenting predictions as established facts."
+        ),
+        "tags": ["science", "research", "technology", "space", "discovery", "Beyond Tomorrow", "science explained"],
+        "scenes": scenes,
+        "generation_model": "research-template-fallback",
+        "research_sources": [
+            {key: value for key, value in source.items() if key != "abstract"}
+            for source in source_records
+        ],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"Gemini text generation unavailable; validated research-template fallback: {count} words.",
+        flush=True,
+    )
+    return data
+
+
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
     return f"""
@@ -252,16 +357,16 @@ def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str
     if not API_KEY:
         raise SystemExit("GEMINI_API_KEY is missing.")
 
-    client = genai.Client(api_key=API_KEY)
+    client = make_genai_client()
     base_prompt = make_prompt(topic, sources)
     last_error = None
 
     try:
         for model in SCRIPT_MODELS:
-            for attempt in range(1, 6):
+            for attempt in range(1, 3):
                 try:
                     print(
-                        f"Generating with {model}, attempt {attempt}/5",
+                        f"Generating with {model}, attempt {attempt}/2",
                         flush=True
                     )
 
@@ -350,8 +455,8 @@ VALIDATION PROBLEM:
                     if code not in (429, 500, 502, 503, 504):
                         break
 
-                    if attempt < 5:
-                        delay = [8, 16, 30, 45][attempt - 1]
+                    if attempt < 2:
+                        delay = [4, 8][attempt - 1]
                         delay += random.uniform(1, 4)
                         print(
                             f"Temporary API failure. Waiting {delay:.1f}s.",
@@ -363,7 +468,7 @@ VALIDATION PROBLEM:
                     last_error = exc
                     print(f"Script validation issue: {exc}", flush=True)
 
-                    if attempt < 5:
+                    if attempt < 2:
                         time.sleep(3)
 
         raise RuntimeError(
@@ -381,7 +486,7 @@ def main() -> None:
     if not API_KEY:
         raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
 
-    client = genai.Client(api_key=API_KEY)
+    client = make_genai_client()
     try:
         trend_headlines: list[dict[str, str]] = []
         if REQUESTED_TOPIC:
@@ -396,7 +501,16 @@ def main() -> None:
     print(f"Researching topic with OpenAlex: {topic}", flush=True)
     sources = research_topic(topic)
     print(f"Research sources with abstracts: {len(sources)}", flush=True)
-    data, model = generate_script(topic, sources)
+    try:
+        data, model = generate_script(topic, sources)
+    except Exception as exc:
+        print(
+            f"WARNING: Gemini script generation failed ({exc}). "
+            "Building a cautious storyboard from the retrieved research records.",
+            flush=True,
+        )
+        data = build_fallback_script(topic, sources)
+        model = data["generation_model"]
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
     script_path = OUT / "script.json"

@@ -21,7 +21,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 55
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -50,14 +50,39 @@ jobs:
           rm -rf output
           mkdir -p output
 
+      - name: Check Python syntax and research fallback
+        run: |
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py
+          python - <<'PY'
+          from main import build_fallback_script
+
+          sample = build_fallback_script(
+              "NASA's Roman Space Telescope",
+              [{
+                  "title": "Wide-field astronomy survey methods",
+                  "year": "2026",
+                  "authors": "Research team",
+                  "type": "article",
+                  "url": "https://example.org/research",
+                  "abstract": "This research describes wide field telescope surveys and their use in astronomy."
+              }]
+          )
+          assert len(sample["scenes"]) == 7
+          assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
+          assert 125 <= sample["narration_word_count"] <= 155
+          print("Research fallback storyboard preflight passed.")
+          PY
+
       - name: Research topic and generate script/storyboard
+        timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
-          SCRIPT_MODEL: gemini-3.8-flash
+          SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
       - name: Render 60-second hybrid documentary
+        timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
@@ -131,7 +156,9 @@ jobs:
                   raise SystemExit(f'Scene {index} must have 2 shots')
 
           assets = [p for p in Path('output/assets').iterdir()
-                    if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}]
+                    if p.is_file()
+                    and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
+                    and not p.name.startswith(('caption_', 'voice_'))]
           if len(assets) < 7:
               raise SystemExit(f'Expected at least 7 actual visual assets; found {len(assets)}')
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
