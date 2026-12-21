@@ -31,7 +31,7 @@ MIN_WORDS, MAX_WORDS = 125, 155
 
 def make_genai_client() -> genai.Client:
     """Use a hard HTTP deadline so a stalled Gemini request cannot stall Actions."""
-    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=90_000))
+    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=60_000))
 
 
 def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
