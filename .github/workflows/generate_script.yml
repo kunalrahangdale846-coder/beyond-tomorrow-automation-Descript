@@ -1,34 +1,34 @@
-name: Beyond Tomorrow - Video Production
+name: Beyond Tomorrow - Generate Review Video
 
 on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Science video topic"
+        description: Science topic; leave blank to select from recent science headlines
         required: false
         type: string
-        default: "How quantum computers could change the future"
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: beyond-tomorrow-video
+  group: beyond-tomorrow-generation
   cancel-in-progress: false
 
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-          cache: "pip"
+          python-version: '3.12'
+          cache: pip
           cache-dependency-path: requirements.txt
 
       - name: Install FFmpeg and fonts
@@ -38,76 +38,120 @@ jobs:
           ffmpeg -version
           ffprobe -version
 
-      - name: Install Python packages
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir -r requirements.txt
+          python -m pip install --no-cache-dir -r requirements.txt
 
-      - name: Generate science script and storyboard
+      - name: Prepare clean output folders
+        run: |
+          rm -rf output
+          mkdir -p output
+
+      - name: Research topic and generate script/storyboard
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VIDEO_TOPIC: ${{ inputs.topic }}
           SCRIPT_MODEL: gemini-3.8-flash
-        run: python main.py
+        run: python -u main.py
 
-      - name: Render hybrid documentary video
+      - name: Render 60-second hybrid documentary
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_AI_IMAGES: "true"
-          AI_IMAGE_MODEL: imagen-4.0-generate-001
+          ENABLE_AI_IMAGES: 'true'
+          AI_IMAGE_MODEL: gemini-nano-banana-3
           TTS_VOICE: en-US-AriaNeural
-          TTS_RATE: "+3%"
-        run: python render_video.py
+          TTS_RATE: '-2%'
+        run: python -u render_video.py
 
-      - name: Verify final MP4
+      - name: Diagnose generated files
+        if: always()
         run: |
-          test -s output/beyond_tomorrow_short.mp4
-          test -s output/script.json
-          test -s output/asset_credits.txt
-          test -s output/asset_credits.json
+          echo 'Output directory file inventory:'
+          if [ -d output ]; then
+            find output -maxdepth 3 -type f -printf '%p (%s bytes)\n' | sort
+          else
+            echo 'ERROR: output directory was not created'
+          fi
 
-          DURATION=$(ffprobe -v error \
-            -show_entries format=duration \
-            -of csv=p=0 output/beyond_tomorrow_short.mp4)
-
-          echo "Rendered duration: ${DURATION}s"
-
+      - name: Verify MP4, research, visuals and review assets
+        run: |
           python - <<'PY'
           import json
+          import subprocess
           from pathlib import Path
 
-          data = json.loads(
-              Path("output/script.json").read_text(encoding="utf-8")
+          required = [
+              'output/beyond_tomorrow_short.mp4',
+              'output/script.json',
+              'output/video_metadata.json',
+              'output/asset_credits.txt',
+              'output/asset_credits.json',
+              'output/thumbnail.jpg',
+              'output/visual_contact_sheet.jpg',
+          ]
+          missing = [p for p in required if not Path(p).is_file() or Path(p).stat().st_size == 0]
+          if missing:
+              raise SystemExit('Missing/empty output files: ' + ', '.join(missing))
+
+          probe = subprocess.run(
+              ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+               '-of', 'default=noprint_wrappers=1:nokey=1', required[0]],
+              capture_output=True, text=True, check=True,
           )
+          duration = float(probe.stdout.strip())
+          print(f'Video duration: {duration:.2f} seconds')
+          if not 45 <= duration <= 75:
+              raise SystemExit(f'Expected 45-75 seconds; rendered {duration:.2f}s')
 
-          assert 6 <= len(data["scenes"]) <= 8
-
-          assert all(
-              scene.get("narration")
-              and scene.get("caption")
-              and scene.get("visual_direction")
-              for scene in data["scenes"]
-          ), "A scene is missing required content"
-
-          credits = json.loads(
-              Path("output/asset_credits.json").read_text(encoding="utf-8")
+          stream_probe = subprocess.run(
+              ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height',
+               '-of', 'json', required[0]],
+              capture_output=True, text=True, check=True,
           )
+          streams = json.loads(stream_probe.stdout).get('streams', [])
+          video_streams = [x for x in streams if x.get('codec_type') == 'video']
+          audio_streams = [x for x in streams if x.get('codec_type') == 'audio']
+          if not video_streams or not audio_streams:
+              raise SystemExit('MP4 must contain both a video stream and an audio stream.')
+          if video_streams[0].get('width') != 1080 or video_streams[0].get('height') != 1920:
+              raise SystemExit('MP4 is not the required 1080x1920 vertical format.')
+          print('MP4 streams: 1080x1920 video + audio: PASS')
 
-          print(f"Storyboard scenes: {len(data['scenes'])}")
-          print(f"Visual assets credited: {len(credits)}")
+          script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
+          scenes = script.get('scenes', [])
+          if len(scenes) != 7:
+              raise SystemExit(f'Expected 7 scenes; found {len(scenes)}')
+          for index, scene in enumerate(scenes, 1):
+              if not scene.get('narration') or not scene.get('caption'):
+                  raise SystemExit(f'Scene {index} lacks narration/caption')
+              if len(scene.get('shots', [])) != 2:
+                  raise SystemExit(f'Scene {index} must have 2 shots')
+
+          assets = [p for p in Path('output/assets').iterdir()
+                    if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}]
+          if len(assets) < 7:
+              raise SystemExit(f'Expected at least 7 actual visual assets; found {len(assets)}')
+          credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
+          if not credits:
+              raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+          print(f'Scenes: {len(scenes)} | downloaded/generated visual assets: {len(assets)} | credited: {len(credits)}')
+          print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
 
-          echo "Video verification passed. The video has NOT been published."
-
-      - name: Upload review package
-        uses: actions/upload-artifact@v6
+      - name: Upload complete review package
+        uses: actions/upload-artifact@v7
         with:
-          name: beyond-tomorrow-review-${{ github.run_number }}
+          name: beyond-tomorrow-review-${{ github.run_id }}
           path: |
             output/beyond_tomorrow_short.mp4
             output/script.json
+            output/video_metadata.json
             output/asset_credits.txt
             output/asset_credits.json
+            output/thumbnail.jpg
+            output/visual_contact_sheet.jpg
+            output/assets/**
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          retention-days: 14
