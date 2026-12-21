@@ -477,6 +477,42 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.line((cx-330, cy+325, cx-120, cy+390), fill=(95, 180, 255, 220), width=3)
         draw.line((cx+330, cy+325, cx+120, cy+390), fill=(95, 180, 255, 220), width=3)
 
+    elif "binary" in lower or "circumbinary" in lower:
+        # Circumbinary system: two suns and a planet orbiting their shared centre.
+        draw.ellipse((cx-235, cy-235, cx+235, cy+235),
+                     outline=(70, 175, 245, 190), width=6)
+        draw.ellipse((cx-115, cy-115, cx+115, cy+115),
+                     outline=(95, 190, 255, 220), width=5)
+        draw.ellipse((cx-160, cy-48, cx-64, cy+48),
+                     fill=(255, 170, 75, 255), outline=(255, 235, 170, 255), width=4)
+        draw.ellipse((cx+64, cy-48, cx+160, cy+48),
+                     fill=(105, 170, 255, 255), outline=(205, 230, 255, 255), width=4)
+        draw.ellipse((cx+175, cy-190, cx+225, cy-140),
+                     fill=(90, 180, 255, 255), outline=(220, 245, 255, 255), width=3)
+        draw.arc((cx-300, cy-300, cx+300, cy+300), 200, 335,
+                 fill=(105, 220, 255, 220), width=6)
+        draw.text((cx-205, cy+280), "BINARY STAR SYSTEM", font=font(25, True),
+                  fill=(165, 220, 255, 255))
+
+    elif any(term in lower for term in ("planetary", "ejection", "rogue planet")):
+        # Planetary ejection: a planet leaves its original system on an escape path.
+        draw.ellipse((cx-80, cy-80, cx+80, cy+80),
+                     fill=(255, 180, 70, 255), outline=(255, 240, 180, 255), width=5)
+        for radius in (190, 285, 390):
+            draw.ellipse((cx-radius, cy-radius*.58, cx+radius, cy+radius*.58),
+                         outline=(70, 150, 220, 155), width=4)
+        for px, py, colour in [
+            (cx+180, cy-95, (80, 160, 255, 255)),
+            (cx-265, cy+30, (150, 190, 220, 255)),
+            (cx+360, cy-330, (80, 210, 255, 255)),
+        ]:
+            draw.ellipse((px-26, py-26, px+26, py+26), fill=colour,
+                         outline=(230, 245, 255, 255), width=3)
+        draw.line((cx+190, cy-110, cx+355, cy-300),
+                  fill=(255, 205, 105, 255), width=8)
+        draw.polygon([(cx+355, cy-300), (cx+320, cy-280), (cx+365, cy-260)],
+                     fill=(255, 205, 105, 255))
+
     elif "satellite" in lower or "orbit" in lower or "earth" in lower:
         # Earth, orbital path and a recognisable satellite silhouette.
         draw.ellipse((cx-300, cy-300, cx+300, cy+300),
@@ -651,16 +687,22 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
-    path = nasa_image(query, scene_no, shot_no)
-    if path:
+    # Abstract technical concepts are illustrated with a clean, topic-specific
+    # graphic instead of an unrelated archive photograph or labelled diagram.
+    technical_terms = (
+        "plot", "diagram", "structure", "coronagraph", "schematic",
+        "baryon", "acoustic", "oscillation", "timeline", "evolution",
+        "cosmic", "web", "filament", "chart", "graph", "binary",
+        "circumbinary", "planetary", "dynamics", "simulation",
+        "ejection", "lagrange",
+    )
+    if any(term in query.lower() for term in technical_terms):
+        path = create_fallback_visual(shot, scene_no, shot_no)
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
-    # For inherently technical subjects, a clean branded explainer is often
-    # more useful than a low-resolution labelled diagram from a photo archive.
-    technical_terms = ("plot", "diagram", "structure", "coronagraph", "schematic", "data", "baryon", "acoustic", "oscillation", "timeline", "evolution", "cosmic", "web", "filament", "chart", "graph")
-    if any(term in query.lower() for term in technical_terms):
-        path = create_fallback_visual(shot, scene_no, shot_no)
+    path = nasa_image(query, scene_no, shot_no)
+    if path:
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
@@ -1034,14 +1076,13 @@ async def main() -> None:
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
             "ai_scene_01.png",
-            "commons_scene_01_shot_*.jpg",
-            "nasa_image_scene_01_shot_*.jpg",
-            "preview_frame_nasa_scene_01_shot_*.jpg",
-            "original_scene_01_shot_*.jpg",
-            # Prefer a clean licensed archive photo before annotated NASA reference stills.
-            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
+            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
+            "commons_scene_01_shot_*.jpg",
+            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
+            "preview_frame_nasa_scene_01_shot_*.jpg",
             "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
+            "original_scene_01_shot_*.jpg",
             "original_scene_*.jpg",
         ):
             candidates = sorted(
