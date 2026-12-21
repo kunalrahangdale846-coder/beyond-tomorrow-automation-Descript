@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import html
+import io
 import json
 import math
 import os
@@ -34,23 +35,24 @@ SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
 _CREDITED: set[tuple[str, str]] = set()
 _SESSION = requests.Session()
-_RETRY = Retry(total=3, backoff_factor=1.0, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))
+_RETRY = Retry(total=0, connect=0, read=0, status=0, redirect=2, allowed_methods=("GET",))
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
+_SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 
 
 def run(command: list[str]) -> None:
     print("RUN:", " ".join(str(part) for part in command[:7]), "...", flush=True)
-    subprocess.run([str(part) for part in command], check=True)
+    subprocess.run([str(part) for part in command], check=True, timeout=240)
 
 
 def media_duration(path: Path) -> float:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, timeout=20,
     )
     value = float(result.stdout.strip())
     if not math.isfinite(value) or value <= 0:
@@ -74,21 +76,37 @@ def clean_html(value: str) -> str:
     return re.sub(r"<[^>]+>", "", html.unescape(value or "")).strip()
 
 
-def safe_download(url: str, target: Path, max_bytes: int = 120_000_000) -> Path:
-    response = _SESSION.get(url, stream=True, timeout=(20, 60))
-    response.raise_for_status()
-    written = 0
-    with target.open("wb") as stream:
-        for chunk in response.iter_content(256 * 1024):
-            if not chunk:
-                continue
-            written += len(chunk)
-            if written > max_bytes:
-                raise ValueError(f"Asset exceeds {max_bytes:,} byte download limit")
-            stream.write(chunk)
-    if not target.exists() or target.stat().st_size < 1500:
-        raise ValueError("Downloaded media file is empty or too small")
-    return target
+def safe_download(
+    url: str,
+    target: Path,
+    max_bytes: int = 40_000_000,
+    max_seconds: int = 25,
+    timeout: tuple[int, int] = (8, 15),
+) -> Path:
+    """Download a bounded asset; enforce a wall-clock limit as well as socket timeouts."""
+    started = time.monotonic()
+    response = _SESSION.get(url, stream=True, timeout=timeout)
+    try:
+        response.raise_for_status()
+        written = 0
+        with target.open("wb") as stream:
+            for chunk in response.iter_content(128 * 1024):
+                if time.monotonic() - started > max_seconds:
+                    raise TimeoutError(f"Asset download exceeded {max_seconds}s")
+                if not chunk:
+                    continue
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError(f"Asset exceeds {max_bytes:,} byte download limit")
+                stream.write(chunk)
+        if not target.exists() or target.stat().st_size < 1500:
+            raise ValueError("Downloaded media file is empty or too small")
+        return target
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        response.close()
 
 
 def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -103,64 +121,68 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.Im
 
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Find NASA public-library video; item page and NASA centre are recorded for review."""
+    """Try a very small, time-bounded NASA search; never let a source stall rendering."""
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
-            params={"q": query, "media_type": "video", "page_size": 8}, timeout=35,
+            params={"q": query, "media_type": "video", "page_size": 3},
+            timeout=(6, 12),
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
-        for item in items:
+        for item in items[:2]:
             metadata = (item.get("data") or [{}])[0]
             listing_url = item.get("href")
             if not listing_url:
                 continue
-            listing = _SESSION.get(listing_url, timeout=30)
+            listing = _SESSION.get(listing_url, timeout=(6, 10))
             listing.raise_for_status()
             urls = listing.json()
-            candidates = [
+            candidate = next((
                 url for url in urls if isinstance(url, str)
                 and url.lower().split("?")[0].endswith(".mp4")
                 and "~orig" not in url.lower()
-            ]
-            for url in candidates[:3]:
-                path = ASSETS / f"nasa_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
-                try:
-                    safe_download(url, path)
-                    media_duration(path)
-                    nasa_id = metadata.get("nasa_id", "unknown")
-                    add_credit(
-                        "NASA video", path.name, "NASA Image and Video Library",
-                        metadata.get("center", "NASA"),
-                        "NASA media; check the item page for any third-party restrictions",
-                        f"https://images.nasa.gov/details/{nasa_id}",
-                        "Confirm media item terms and third-party credits before public release.",
-                    )
-                    print(f"NASA VIDEO READY: {path}", flush=True)
-                    return path
-                except Exception as exc:
-                    print(f"NASA candidate skipped: {exc}", flush=True)
+            ), None)
+            if not candidate:
+                continue
+            path = ASSETS / f"nasa_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            try:
+                safe_download(candidate, path, max_bytes=35_000_000,
+                              max_seconds=22, timeout=(6, 12))
+                media_duration(path)
+                nasa_id = metadata.get("nasa_id", "unknown")
+                add_credit(
+                    "NASA video", path.name, "NASA Image and Video Library",
+                    metadata.get("center", "NASA"),
+                    "NASA media; check the item page for any third-party restrictions",
+                    f"https://images.nasa.gov/details/{nasa_id}",
+                    "Confirm media item terms and third-party credits before public release.",
+                )
+                print(f"NASA VIDEO READY: {path}", flush=True)
+                return path
+            except Exception as exc:
+                print(f"NASA candidate skipped: {exc}", flush=True)
     except Exception as exc:
         print(f"NASA search unavailable for '{query}': {exc}", flush=True)
     return None
 
 
 def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Download public-domain, CC0, CC BY or CC BY-SA images with attribution data."""
+    """One bounded Commons search for reusable images with attribution metadata."""
     try:
         response = _SESSION.get(
             "https://commons.wikimedia.org/w/api.php",
             params={
                 "action": "query", "format": "json", "generator": "search",
                 "gsrnamespace": 6, "gsrsearch": "filetype:bitmap " + query,
-                "gsrlimit": 18, "prop": "imageinfo", "iiprop": "url|extmetadata",
-                "iiurlwidth": 1600,
-            }, timeout=35,
+                "gsrlimit": 8, "prop": "imageinfo", "iiprop": "url|extmetadata",
+                "iiurlwidth": 1200,
+            },
+            timeout=(6, 12),
         )
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", {})
-        for page in pages.values():
+        for page in list(pages.values())[:8]:
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata", {})
             license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
@@ -175,7 +197,8 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             path = ASSETS / f"commons_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
             try:
-                safe_download(url, path, max_bytes=30_000_000)
+                safe_download(url, path, max_bytes=18_000_000,
+                              max_seconds=18, timeout=(6, 12))
                 with Image.open(path) as image:
                     image.verify()
                 title = page.get("title", "Unknown file")
