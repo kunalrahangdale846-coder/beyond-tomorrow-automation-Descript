@@ -222,12 +222,14 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
 
             url, extension = candidate
-            path = ASSETS / f"nasa_image_scene_{scene_no:02}_shot_{shot_no:02}{extension}"
+            path = ASSETS / f"nasa_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
             try:
                 safe_download(url, path, max_bytes=16_000_000,
                               max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
                     image.verify()
+                with Image.open(path) as image:
+                    image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
                 nasa_id = metadata.get("nasa_id", "unknown")
                 add_credit(
                     "NASA image", path.name, "NASA Image and Video Library",
@@ -279,6 +281,8 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                               max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
                     image.verify()
+                with Image.open(path) as image:
+                    image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
                 title = page.get("title", "Unknown file")
                 page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"))
                 creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
@@ -654,7 +658,7 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
     if kind == "video":
         source = ["-stream_loop", "-1", "-i", str(visual)]
     else:
-        source = ["-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
+        source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
     # Alternating subtle camera motion keeps the adjacent shots visually distinct.
     if shot_no % 2:
         zoom = "min(zoom+0.00065,1.12)"
