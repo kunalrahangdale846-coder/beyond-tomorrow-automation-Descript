@@ -1017,6 +1017,14 @@ async def main() -> None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.
         for pattern in (
+            # First try scene one's own relevant image so an unrelated later asset
+            # cannot become the video thumbnail.
+            "ai_scene_01.png",
+            "nasa_image_scene_01_shot_*.jpg",
+            "commons_scene_01_shot_*.jpg",
+            "preview_frame_nasa_scene_01_shot_*.jpg",
+            "original_scene_01_shot_*.jpg",
+            # If scene one had no still, fall back to the best available photo.
             "ai_scene_*.png",
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
