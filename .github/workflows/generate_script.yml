@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: beyond-tomorrow-generation
+  group: beyond-tomorrow-generation-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
