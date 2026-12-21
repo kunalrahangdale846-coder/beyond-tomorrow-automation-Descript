@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import edge_tts
 import requests
@@ -120,18 +120,49 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.Im
     return ImageFont.load_default()
 
 
+def relevance_score(query: str, metadata: dict) -> int:
+    """Count meaningful query terms present in NASA's title, description and keywords."""
+    stop = {"space", "science", "view", "image", "video", "photo", "nasa", "the", "and", "with"}
+    tokens = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 3 and token not in stop
+    }
+    keywords = metadata.get("keywords") or []
+    searchable = " ".join([
+        str(metadata.get("title", "")),
+        str(metadata.get("description", "")),
+        " ".join(str(x) for x in keywords),
+    ]).lower()
+    return sum(1 for token in tokens if token in searchable)
+
+def relevant_nasa_item(query: str, metadata: dict) -> bool:
+    """Require a title match or at least two independent metadata matches."""
+    tokens = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 3 and token not in {"space", "science", "view", "image", "video", "photo", "nasa"}
+    }
+    title = str(metadata.get("title", "")).lower()
+    title_matches = sum(1 for token in tokens if token in title)
+    return title_matches >= 1 or relevance_score(query, metadata) >= 2
+
+
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Try a very small, time-bounded NASA search; never let a source stall rendering."""
+    """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
-            params={"q": query, "media_type": "video", "page_size": 3},
+            params={"q": query, "media_type": "video", "page_size": 4},
             timeout=(6, 12),
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
-        for item in items[:2]:
+        for item in items[:3]:
             metadata = (item.get("data") or [{}])[0]
+            title = str(metadata.get("title", "")).lower()
+            if any(term in title for term in ("new year", "public service", "promotional", "announcement")):
+                continue
+            if not relevant_nasa_item(query, metadata):
+                continue
             listing_url = item.get("href")
             if not listing_url:
                 continue
@@ -140,7 +171,7 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             urls = listing.json()
             candidate = next((
                 url for url in urls if isinstance(url, str)
-                and url.lower().split("?")[0].endswith(".mp4")
+                and url.lower().split("?")[0].endswith((".mp4", ".mov"))
                 and "~orig" not in url.lower()
             ), None)
             if not candidate:
@@ -156,14 +187,76 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     metadata.get("center", "NASA"),
                     "NASA media; check the item page for any third-party restrictions",
                     f"https://images.nasa.gov/details/{nasa_id}",
-                    "Confirm media item terms and third-party credits before public release.",
+                    f"Matched query terms for: {query}. Verify context and third-party rights before release.",
                 )
-                print(f"NASA VIDEO READY: {path}", flush=True)
+                print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
                 return path
             except Exception as exc:
                 print(f"NASA candidate skipped: {exc}", flush=True)
     except Exception as exc:
-        print(f"NASA search unavailable for '{query}': {exc}", flush=True)
+        print(f"NASA video search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
+def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Find a relevant NASA still image when AI generation or NASA video is unavailable."""
+    try:
+        response = _SESSION.get(
+            "https://images-api.nasa.gov/search",
+            params={"q": query, "media_type": "image", "page_size": 8},
+            timeout=(6, 12),
+        )
+        response.raise_for_status()
+        items = response.json().get("collection", {}).get("items", [])
+        for item in items[:4]:
+            metadata = (item.get("data") or [{}])[0]
+            if not relevant_nasa_item(query, metadata):
+                continue
+
+            links = [
+                link for link in (item.get("links") or [])
+                if link.get("render") == "image" and link.get("href")
+            ]
+            links.sort(key=lambda link: int(link.get("width") or 0), reverse=True)
+            candidate = None
+            for link in links:
+                url = str(link["href"])
+                if url.startswith("http://"):
+                    url = "https://" + url[len("http://"):]
+                extension = Path(urlparse(url).path).suffix.lower()
+                if extension in {".jpg", ".jpeg", ".png", ".webp"}:
+                    candidate = (url, extension)
+                    break
+
+            if not candidate:
+                continue
+
+            url, extension = candidate
+            path = ASSETS / f"nasa_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+            try:
+                safe_download(url, path, max_bytes=16_000_000,
+                              max_seconds=12, timeout=(6, 10))
+                with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 480 or path.stat().st_size < 10_000:
+                        raise ValueError("Image is too small or visually unusable")
+                    image.verify()
+                with Image.open(path) as image:
+                    image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
+                nasa_id = metadata.get("nasa_id", "unknown")
+                add_credit(
+                    "NASA image", path.name, "NASA Image and Video Library",
+                    metadata.get("center", "NASA"),
+                    "NASA media; check item page for third-party restrictions",
+                    f"https://images.nasa.gov/details/{nasa_id}",
+                    f"Matched query terms for: {query}. Confirm source attribution before publication.",
+                )
+                print(f"NASA IMAGE READY: {path} | {metadata.get('title', '')}", flush=True)
+                return path
+            except Exception as exc:
+                print(f"NASA image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"NASA image search unavailable for '{query}': {exc}", flush=True)
     return None
 
 
@@ -182,7 +275,7 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", {})
-        for page in list(pages.values())[:8]:
+        for page in list(pages.values())[:4]:
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata", {})
             license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
@@ -197,10 +290,15 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             path = ASSETS / f"commons_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
             try:
-                safe_download(url, path, max_bytes=18_000_000,
-                              max_seconds=18, timeout=(6, 12))
+                safe_download(url, path, max_bytes=12_000_000,
+                              max_seconds=12, timeout=(6, 10))
                 with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 480 or path.stat().st_size < 10_000:
+                        raise ValueError("Image is too small or visually unusable")
                     image.verify()
+                with Image.open(path) as image:
+                    image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
                 title = page.get("title", "Unknown file")
                 page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"))
                 creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
@@ -306,42 +404,245 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
-    """Create a topic-specific cinematic explainer frame if every external source fails."""
+    """Create a varied, topic-specific science infographic when every image source fails."""
+    ASSETS.mkdir(parents=True, exist_ok=True)
     query = " ".join(str(shot.get("search_query", "SCIENCE EXPLAINED")).split()[:7]).upper()
+    lower = query.lower()
     path = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
-    image = Image.new("RGB", (W, H), (4, 10, 28))
+    random.seed(scene_no * 7919 + shot_no * 101)
+
+    image = Image.new("RGBA", (W, H), (3, 8, 25, 255))
     draw = ImageDraw.Draw(image)
 
-    # Deep vertical gradient, drawn in strips to keep the fallback inexpensive.
+    # Rich deep-space gradient with a subtle colour lift toward the horizon.
     for y in range(0, H, 12):
         t = y / H
-        color = (int(5 + 8*t), int(12 + 18*t), int(30 + 42*t))
+        color = (int(4 + 5*t), int(9 + 12*t), int(25 + 34*t), 255)
         draw.rectangle((0, y, W, min(H, y + 12)), fill=color)
 
-    cx, cy = W // 2, 760
-    for radius in range(130, 610, 58):
-        ring_color = (20, min(150, 55 + radius // 7), min(220, 100 + radius // 5))
-        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
-                     outline=ring_color, width=3)
-    draw.ellipse((cx-150, cy-150, cx+150, cy+150), fill=(8, 48, 91),
-                 outline=(72, 205, 255), width=5)
-    draw.ellipse((cx-95, cy-95, cx+95, cy+95), fill=(14, 93, 142),
-                 outline=(155, 232, 255), width=3)
-    draw.arc((cx-430, cy-260, cx+430, cy+260), 190, 350,
-             fill=(105, 220, 255), width=8)
-    draw.line((65, 1110, 1015, 1110), fill=(42, 135, 190), width=2)
+    # Star field and a few brighter points create depth in every fallback.
+    for _ in range(300):
+        x, y = random.randrange(W), random.randrange(H)
+        radius = random.choice((1, 1, 1, 2, 2, 3))
+        shade = random.randrange(125, 235)
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius),
+                     fill=(shade-15, shade, 255, random.randrange(100, 235)))
 
-    draw.rounded_rectangle((58, 72, 580, 154), radius=24, fill=(8, 28, 54))
-    draw.text((86, 94), "BEYOND TOMORROW", font=font(34, True), fill=(92, 215, 255))
-    draw.text((70, 1240), "SCIENCE VISUALIZATION", font=font(27, True), fill=(105, 205, 245))
+    cx, cy = W // 2, 720
+
+    def hexagon(x: int, y: int, radius: int, fill: tuple, outline: tuple) -> None:
+        points = [
+            (x + radius * math.cos(math.radians(60*i - 30)),
+             y + radius * math.sin(math.radians(60*i - 30)))
+            for i in range(6)
+        ]
+        draw.polygon(points, fill=fill, outline=outline)
+
+    if "lens" in lower or "gravity" in lower:
+        # Gravitational lensing: a dark massive object bends the light from a star field.
+        for radius in (150, 190, 230):
+            draw.ellipse((cx-radius*1.35, cy-radius*.55,
+                          cx+radius*1.35, cy+radius*.55),
+                         outline=(80, 190, 255, 150), width=5)
+        draw.ellipse((cx-165, cy-165, cx+165, cy+165),
+                     fill=(2, 4, 15, 255), outline=(255, 190, 90, 255), width=8)
+        draw.ellipse((cx-115, cy-115, cx+115, cy+115),
+                     outline=(255, 220, 145, 240), width=12)
+        for angle in range(0, 360, 30):
+            x = cx + int(330 * math.cos(math.radians(angle)))
+            y = cy + int(210 * math.sin(math.radians(angle)))
+            draw.ellipse((x-5, y-5, x+5, y+5), fill=(180, 225, 255, 255))
+        draw.arc((cx-390, cy-320, cx+390, cy+320), 200, 340,
+                 fill=(120, 220, 255, 220), width=7)
+        draw.arc((cx-390, cy-320, cx+390, cy+320), 20, 160,
+                 fill=(120, 220, 255, 220), width=7)
+
+    elif "telescope" in lower or "mirror" in lower or "observatory" in lower or "aperture" in lower:
+        # A gold segmented mirror and spacecraft bus, distinct from the other motifs.
+        positions = [
+            (cx, cy), (cx-110, cy), (cx+110, cy),
+            (cx-55, cy-96), (cx+55, cy-96),
+            (cx-55, cy+96), (cx+55, cy+96),
+        ]
+        for x, y in positions:
+            hexagon(x, y, 67, (175, 112, 28, 255), (255, 222, 135, 255))
+            draw.line((x-35, y-20, x+35, y+20), fill=(255, 231, 165, 170), width=3)
+        draw.line((cx, cy+165, cx, cy+310), fill=(170, 205, 235, 255), width=14)
+        draw.rounded_rectangle((cx-95, cy+295, cx+95, cy+500), radius=22,
+                               fill=(70, 100, 135, 255), outline=(180, 220, 255, 255), width=5)
+        draw.polygon([(cx-95, cy+350), (cx-370, cy+285), (cx-370, cy+450), (cx-95, cy+440)],
+                     fill=(15, 65, 115, 255), outline=(105, 190, 255, 255))
+        draw.polygon([(cx+95, cy+350), (cx+370, cy+285), (cx+370, cy+450), (cx+95, cy+440)],
+                     fill=(15, 65, 115, 255), outline=(105, 190, 255, 255))
+        draw.line((cx-330, cy+325, cx-120, cy+390), fill=(95, 180, 255, 220), width=3)
+        draw.line((cx+330, cy+325, cx+120, cy+390), fill=(95, 180, 255, 220), width=3)
+
+    elif "binary" in lower or "circumbinary" in lower:
+        # Circumbinary system: two suns and a planet orbiting their shared centre.
+        draw.ellipse((cx-235, cy-235, cx+235, cy+235),
+                     outline=(70, 175, 245, 190), width=6)
+        draw.ellipse((cx-115, cy-115, cx+115, cy+115),
+                     outline=(95, 190, 255, 220), width=5)
+        draw.ellipse((cx-160, cy-48, cx-64, cy+48),
+                     fill=(255, 170, 75, 255), outline=(255, 235, 170, 255), width=4)
+        draw.ellipse((cx+64, cy-48, cx+160, cy+48),
+                     fill=(105, 170, 255, 255), outline=(205, 230, 255, 255), width=4)
+        draw.ellipse((cx+175, cy-190, cx+225, cy-140),
+                     fill=(90, 180, 255, 255), outline=(220, 245, 255, 255), width=3)
+        draw.arc((cx-300, cy-300, cx+300, cy+300), 200, 335,
+                 fill=(105, 220, 255, 220), width=6)
+        draw.text((cx-205, cy+280), "BINARY STAR SYSTEM", font=font(25, True),
+                  fill=(165, 220, 255, 255))
+
+    elif any(term in lower for term in ("planetary", "ejection", "rogue planet")):
+        # Planetary ejection: a planet leaves its original system on an escape path.
+        draw.ellipse((cx-80, cy-80, cx+80, cy+80),
+                     fill=(255, 180, 70, 255), outline=(255, 240, 180, 255), width=5)
+        for radius in (190, 285, 390):
+            draw.ellipse((cx-radius, cy-radius*.58, cx+radius, cy+radius*.58),
+                         outline=(70, 150, 220, 155), width=4)
+        for px, py, colour in [
+            (cx+180, cy-95, (80, 160, 255, 255)),
+            (cx-265, cy+30, (150, 190, 220, 255)),
+            (cx+360, cy-330, (80, 210, 255, 255)),
+        ]:
+            draw.ellipse((px-26, py-26, px+26, py+26), fill=colour,
+                         outline=(230, 245, 255, 255), width=3)
+        draw.line((cx+190, cy-110, cx+355, cy-300),
+                  fill=(255, 205, 105, 255), width=8)
+        draw.polygon([(cx+355, cy-300), (cx+320, cy-280), (cx+365, cy-260)],
+                     fill=(255, 205, 105, 255))
+
+    elif "satellite" in lower or "orbit" in lower or "earth" in lower:
+        # Earth, orbital path and a recognisable satellite silhouette.
+        draw.ellipse((cx-300, cy-300, cx+300, cy+300),
+                     fill=(8, 57, 112, 255), outline=(100, 205, 255, 255), width=8)
+        draw.polygon([(cx-180, cy-100), (cx-90, cy-185), (cx-20, cy-135),
+                      (cx-55, cy-35), (cx-140, cy+20), (cx-205, cy-20)],
+                     fill=(52, 135, 92, 255))
+        draw.polygon([(cx+30, cy-200), (cx+150, cy-170), (cx+195, cy-75),
+                      (cx+120, cy-15), (cx+70, cy-70)],
+                     fill=(55, 145, 95, 255))
+        draw.arc((cx-470, cy-390, cx+470, cy+390), 195, 345,
+                 fill=(115, 220, 255, 235), width=8)
+        sx, sy = cx+320, cy-255
+        draw.rounded_rectangle((sx-35, sy-30, sx+35, sy+30), radius=8,
+                               fill=(180, 195, 210, 255), outline=(255, 255, 255, 255), width=3)
+        draw.rectangle((sx-155, sy-22, sx-42, sy+22), fill=(15, 75, 140, 255),
+                       outline=(110, 195, 255, 255), width=4)
+        draw.rectangle((sx+42, sy-22, sx+155, sy+22), fill=(15, 75, 140, 255),
+                       outline=(110, 195, 255, 255), width=4)
+        draw.line((sx, sy+30, sx-25, sy+95), fill=(220, 230, 240, 255), width=6)
+
+    elif "rocket" in lower or "launch" in lower:
+        # Rocket silhouette with illuminated plume and launch structure.
+        rx, ry = cx, cy-60
+        draw.polygon([(rx, ry-300), (rx-95, ry-100), (rx-82, ry+250),
+                      (rx+82, ry+250), (rx+95, ry-100)],
+                     fill=(205, 218, 232, 255), outline=(255, 255, 255, 255))
+        draw.polygon([(rx, ry-300), (rx-95, ry-100), (rx+95, ry-100)],
+                     fill=(225, 70, 70, 255))
+        draw.rectangle((rx-60, ry-70, rx+60, ry+80), fill=(45, 90, 145, 255))
+        draw.polygon([(rx-82, ry+140), (rx-190, ry+270), (rx-82, ry+235)],
+                     fill=(220, 70, 65, 255))
+        draw.polygon([(rx+82, ry+140), (rx+190, ry+270), (rx+82, ry+235)],
+                     fill=(220, 70, 65, 255))
+        draw.polygon([(rx-48, ry+250), (rx, ry+520), (rx+48, ry+250)],
+                     fill=(255, 160, 40, 230))
+        draw.polygon([(rx-25, ry+250), (rx, ry+420), (rx+25, ry+250)],
+                     fill=(255, 235, 160, 255))
+        draw.line((rx-260, ry-250, rx-260, ry+390), fill=(95, 135, 175, 210), width=12)
+        draw.line((rx+260, ry-250, rx+260, ry+390), fill=(95, 135, 175, 210), width=12)
+
+    elif any(term in lower for term in ("data", "analysis", "map", "spectral", "energy", "distribution", "plot", "baryon", "acoustic", "oscillation", "timeline", "evolution", "chart", "graph")):
+        # Research-data motif: glowing grid, signal traces and measured points.
+        for x in range(120, 1000, 110):
+            draw.line((x, 360, x, 1040), fill=(40, 100, 155, 100), width=2)
+        for y in range(390, 1040, 90):
+            draw.line((110, y, 970, y), fill=(40, 100, 155, 100), width=2)
+        points = [(145, 900), (270, 810), (385, 850), (505, 620),
+                  (640, 700), (760, 500), (920, 430)]
+        draw.line(points, fill=(85, 220, 255, 255), width=10, joint="curve")
+        for x, y in points:
+            draw.ellipse((x-16, y-16, x+16, y+16), fill=(255, 205, 95, 255),
+                         outline=(255, 255, 255, 255), width=3)
+        draw.rounded_rectangle((180, 300, 900, 360), radius=20,
+                               fill=(9, 37, 72, 255), outline=(85, 185, 240, 255), width=3)
+        draw.text((215, 315), "OBSERVATIONS  /  MODEL  /  TEST", font=font(24, True),
+                  fill=(180, 225, 255, 255))
+
+    elif any(term in lower for term in ("cosmic", "web", "galaxy", "universe", "cluster")):
+        # Cosmic-web motif: glowing galaxy nodes joined by large-scale filaments.
+        points = []
+        for row in range(5):
+            for col in range(4):
+                x = 150 + col * 255 + random.randrange(-55, 56)
+                y = 420 + row * 135 + random.randrange(-45, 46)
+                points.append((x, y))
+        for index, (x, y) in enumerate(points):
+            neighbours = sorted(
+                ((x2-x)**2 + (y2-y)**2, x2, y2)
+                for j, (x2, y2) in enumerate(points) if j != index
+            )[:3]
+            for _, x2, y2 in neighbours:
+                draw.line((x, y, x2, y2), fill=(45, 130, 220, 125), width=4)
+        for x, y in points:
+            radius = random.randrange(9, 23)
+            draw.ellipse((x-radius*2, y-radius*2, x+radius*2, y+radius*2),
+                         fill=(45, 130, 210, 65))
+            draw.ellipse((x-radius, y-radius, x+radius, y+radius),
+                         fill=(175, 225, 255, 245), outline=(255, 255, 255, 255), width=2)
+        for _ in range(50):
+            x, y = random.randrange(100, 980), random.randrange(350, 1080)
+            draw.ellipse((x-2, y-2, x+2, y+2), fill=(160, 205, 255, 210))
+
+    elif any(term in lower for term in ("laboratory", "lab", "astrophysicist", "scientist", "control", "sensor", "research")):
+        # Research-room motif: instrument consoles, glowing monitors and a scientist silhouette.
+        draw.rectangle((80, 500, 1000, 1040), fill=(7, 22, 42, 255),
+                       outline=(75, 155, 205, 255), width=5)
+        for x in (125, 420, 715):
+            draw.rounded_rectangle((x, 555, x+250, 820), radius=18,
+                                   fill=(3, 14, 31, 255), outline=(80, 180, 235, 255), width=5)
+            draw.line((x+22, 750, x+70, 690, x+115, 715, x+165, 630, x+225, 665),
+                      fill=(80, 225, 255, 255), width=5)
+            draw.line((x+22, 780, x+225, 780), fill=(60, 115, 165, 180), width=2)
+        draw.ellipse((cx-55, 260, cx+55, 370), fill=(4, 10, 22, 255))
+        draw.polygon([(cx-95, 395), (cx+95, 395), (cx+150, 670), (cx-150, 670)],
+                     fill=(5, 13, 28, 255), outline=(100, 180, 220, 200))
+        draw.line((cx-150, 1040, cx+150, 1040), fill=(70, 180, 235, 230), width=4)
+
+    else:
+        # Nebula / deep-space motif: layered clouds, a spiral galaxy and bright stars.
+        for box, colour in [
+            ((100, 360, 980, 1060), (42, 30, 130, 85)),
+            ((180, 430, 900, 990), (20, 90, 150, 95)),
+            ((260, 500, 820, 920), (90, 45, 150, 75)),
+        ]:
+            draw.ellipse(box, fill=colour)
+        for radius in range(260, 30, -26):
+            draw.arc((cx-radius*1.4, cy-radius*.7, cx+radius*1.4, cy+radius*.7),
+                     10, 330, fill=(90, 195, 255, 120), width=5)
+        draw.ellipse((cx-65, cy-65, cx+65, cy+65), fill=(245, 210, 150, 255))
+        for _ in range(70):
+            x, y = random.randrange(170, 910), random.randrange(430, 1010)
+            draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
+
+    # Branded lower panel keeps text readable while preserving the main visual.
+    draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
+                           fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
+    draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+    draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+              font=font(29, True), fill=(100, 215, 255, 255))
+    draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
+              font=font(25, True), fill=(115, 210, 255, 255))
 
     words = query.split()
-    lines = []
+    heading_font = font(47, True)
+    lines: list[str] = []
     current = ""
-    heading_font = font(61, True)
     for word in words:
         candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=heading_font)[2] < 940:
+        if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
             current = candidate
         else:
             if current:
@@ -349,20 +650,20 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             current = word
     if current:
         lines.append(current)
-    y = 1345
-    for line in lines[:3]:
-        draw.text((70, y), line, font=heading_font, fill=(245, 250, 255))
-        y += 82
-    draw.text((72, 1635), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-              font=font(20, True), fill=(150, 185, 210))
+    y = 1385
+    for line in lines[:2]:
+        draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
+        y += 62
+    draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
+              font=font(18, True), fill=(150, 190, 220, 255))
 
-    image.save(path, quality=94)
+    image.convert("RGB").save(path, quality=94)
     add_credit(
-        "Original programmatic science graphic", path.name, "Beyond Tomorrow renderer",
+        "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
         "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-        "Used only when external visual providers are unavailable.",
+        "Topic-specific fallback illustration used only when external sources are unavailable.",
     )
-    print(f"FALLBACK VISUAL READY: {path}", flush=True)
+    print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
 
 
@@ -382,6 +683,25 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             return path, "video"
 
     path = gemini_image(prompt, scene_no, shot_no)
+    if path:
+        _SCENE_STILL_CACHE[scene_no] = (path, "image")
+        return path, "image"
+
+    # Abstract technical concepts are illustrated with a clean, topic-specific
+    # graphic instead of an unrelated archive photograph or labelled diagram.
+    technical_terms = (
+        "plot", "diagram", "structure", "coronagraph", "schematic",
+        "baryon", "acoustic", "oscillation", "timeline", "evolution",
+        "cosmic", "web", "filament", "chart", "graph", "binary",
+        "circumbinary", "planetary", "dynamics", "simulation",
+        "ejection", "lagrange",
+    )
+    if any(term in query.lower() for term in technical_terms):
+        path = create_fallback_visual(shot, scene_no, shot_no)
+        _SCENE_STILL_CACHE[scene_no] = (path, "image")
+        return path, "image"
+
+    path = nasa_image(query, scene_no, shot_no)
     if path:
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
@@ -445,7 +765,7 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
     if kind == "video":
         source = ["-stream_loop", "-1", "-i", str(visual)]
     else:
-        source = ["-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
+        source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
     # Alternating subtle camera motion keeps the adjacent shots visually distinct.
     if shot_no % 2:
         zoom = "min(zoom+0.00065,1.12)"
@@ -640,43 +960,75 @@ def create_contact_sheet() -> Path:
 
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
+    """Create a clean, legible 16:9 thumbnail using the best available real visual."""
+    OUT.mkdir(parents=True, exist_ok=True)
     width, height = 1280, 720
-    with Image.open(first_visual) as im:
-        background = ImageOps.fit(im.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS)
-    background = ImageEnhance.Contrast(background).enhance(1.10)
-    background = ImageEnhance.Color(background).enhance(1.12).convert("RGBA")
+    with Image.open(first_visual) as source:
+        background = ImageOps.fit(
+            source.convert("RGB"), (width, height),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.52, 0.45),
+        )
+    background = ImageEnhance.Contrast(background).enhance(1.12)
+    background = ImageEnhance.Color(background).enhance(1.16).convert("RGBA")
+
+    # A left-to-right dark overlay keeps the headline legible without hiding the image.
     shade = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    shade_pixels = shade.load()
-    for x in range(width):
-        alpha = int(175 * (1 - x / width) + 20)
-        for y in range(height):
-            shade_pixels[x, y] = (2, 9, 22, alpha)
+    shade_draw = ImageDraw.Draw(shade)
+    for x in range(0, 900, 4):
+        alpha = int(205 * (1 - x / 900) + 18)
+        shade_draw.rectangle((x, 0, x+4, height), fill=(2, 8, 22, alpha))
     background = Image.alpha_composite(background, shade)
     draw = ImageDraw.Draw(background)
-    draw.rounded_rectangle((58, 48, 530, 112), radius=16, fill=(2, 13, 31, 210), outline=(62, 185, 250, 230), width=2)
-    draw.text((82, 63), "BEYOND TOMORROW  /  SCIENCE", font=font(25, True), fill=(105, 214, 255, 255))
-    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper()
-    title_face = font(68, True)
-    words = title.split()
+
+    draw.rounded_rectangle(
+        (58, 48, 535, 116), radius=18,
+        fill=(3, 16, 36, 225), outline=(75, 190, 250, 245), width=2,
+    )
+    draw.text(
+        (82, 67), "BEYOND TOMORROW  /  SCIENCE",
+        font=font(25, True), fill=(115, 220, 255, 255),
+    )
+
+    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
+    title_face_size = 62
     lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=title_face)[2] <= 690:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 260 if len(lines) < 3 else 205
+    while title_face_size >= 44:
+        title_face = font(title_face_size, True)
+        lines = []
+        current = ""
+        for word in title.split():
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=title_face)[2] <= 760:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        if len(lines) <= 3:
+            break
+        title_face_size -= 4
+
+    y = 225 if len(lines) <= 2 else 185
     for line in lines[:3]:
-        draw.text((72, y), line, font=title_face, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 235))
-        y += 84
-    draw.text((75, 625), "WATCH • QUESTION • DISCOVER", font=font(23, True), fill=(145, 220, 255, 255))
+        draw.text(
+            (72, y), line, font=font(title_face_size, True),
+            fill=(255, 255, 255, 255), stroke_width=2,
+            stroke_fill=(0, 0, 0, 230),
+        )
+        y += int(title_face_size * 1.22)
+
+    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    draw.text(
+        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
+        font=font(20, True), fill=(150, 225, 255, 255),
+    )
+    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
+
     path = OUT / "thumbnail.jpg"
-    background.convert("RGB").save(path, quality=92, optimize=True)
+    background.convert("RGB").save(path, quality=94, optimize=True)
     return path
 
 
@@ -694,6 +1046,10 @@ def write_credits() -> None:
 
 
 async def main() -> None:
+    print("BEYOND TOMORROW RENDERER: relevance-filtered NASA/Commons imagery, topic-aware infographics, bounded requests", flush=True)
+    print("Visual priority: relevant NASA footage, Gemini stills, NASA stills, licensed Commons, then custom science infographics.", flush=True)
+    print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
+    print("The workflow checks all seven fallback infographic styles and the thumbnail before research begins.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
@@ -711,22 +1067,33 @@ async def main() -> None:
         if len(scene.get("shots", [])) != 2:
             raise ValueError(f"Scene {scene_no} must contain 2 shots")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
-        if first_visual is None:
-            # Actual shot visual will be assigned in get_visual; record after rendering below.
-            pass
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
-        if first_visual is None:
-            candidates = [p for p in ASSETS.glob("*scene_01_shot_01*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"}]
-            if not candidates:
-                candidates = [p for p in ASSETS.glob("ai_scene_01_shot_01.png")]
-            if candidates:
-                first_visual = candidates[0]
 
     if first_visual is None:
-        visual_candidates = [p for p in ASSETS.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and not p.name.startswith(("caption_", "voice_"))]
-        if visual_candidates:
-            first_visual = visual_candidates[0]
-        else:
+        # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
+        # when NASA or Commons imagery was successfully found.
+        for pattern in (
+            # First try scene one's own relevant image so an unrelated later asset
+            # cannot become the video thumbnail.
+            "ai_scene_01.png",
+            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
+            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
+            "commons_scene_01_shot_*.jpg",
+            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
+            "preview_frame_nasa_scene_01_shot_*.jpg",
+            "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
+            "original_scene_01_shot_*.jpg",
+            "original_scene_*.jpg",
+        ):
+            candidates = sorted(
+                ASSETS.glob(pattern),
+                key=lambda item: item.stat().st_size,
+                reverse=True,
+            )
+            if candidates:
+                first_visual = candidates[0]
+                break
+        if first_visual is None:
             video_candidates = sorted(ASSETS.glob("*.mp4"))
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
