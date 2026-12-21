@@ -1026,7 +1026,7 @@ def create_contact_sheet() -> Path:
         if path.name.startswith(("caption_", "voice_", "preview_frame_")):
             continue
         try:
-            if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+            if path.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm", ".ogv"}:
                 preview = extract_video_still(path, path.stem)
                 paths.append(preview)
             elif path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
