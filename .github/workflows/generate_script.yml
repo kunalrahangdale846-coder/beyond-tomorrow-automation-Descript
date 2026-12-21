@@ -48,8 +48,28 @@ jobs:
           rm -rf output
           mkdir -p output
 
-      - name: Check Python syntax
-        run: python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py
+      - name: Check Python syntax and research fallback
+        run: |
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py
+          python - <<'PY'
+          from main import build_fallback_script
+
+          sample = build_fallback_script(
+              "NASA's Roman Space Telescope",
+              [{
+                  "title": "Wide-field astronomy survey methods",
+                  "year": "2026",
+                  "authors": "Research team",
+                  "type": "article",
+                  "url": "https://example.org/research",
+                  "abstract": "This research describes wide field telescope surveys and their use in astronomy."
+              }]
+          )
+          assert len(sample["scenes"]) == 7
+          assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
+          assert 125 <= sample["narration_word_count"] <= 155
+          print("Research fallback storyboard preflight passed.")
+          PY
 
       - name: Research topic and generate script/storyboard
         timeout-minutes: 20
