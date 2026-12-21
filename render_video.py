@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import edge_tts
 import requests
@@ -120,18 +120,39 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.Im
     return ImageFont.load_default()
 
 
+def relevance_score(query: str, metadata: dict) -> int:
+    """Count meaningful query terms present in NASA's title, description and keywords."""
+    stop = {"space", "science", "view", "image", "video", "photo", "nasa", "the", "and", "with"}
+    tokens = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 3 and token not in stop
+    }
+    keywords = metadata.get("keywords") or []
+    searchable = " ".join([
+        str(metadata.get("title", "")),
+        str(metadata.get("description", "")),
+        " ".join(str(x) for x in keywords),
+    ]).lower()
+    return sum(1 for token in tokens if token in searchable)
+
+
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Try a very small, time-bounded NASA search; never let a source stall rendering."""
+    """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
-            params={"q": query, "media_type": "video", "page_size": 3},
+            params={"q": query, "media_type": "video", "page_size": 4},
             timeout=(6, 12),
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
-        for item in items[:2]:
+        for item in items[:3]:
             metadata = (item.get("data") or [{}])[0]
+            title = str(metadata.get("title", "")).lower()
+            if any(term in title for term in ("new year", "public service", "promotional", "announcement")):
+                continue
+            if relevance_score(query, metadata) < 1:
+                continue
             listing_url = item.get("href")
             if not listing_url:
                 continue
@@ -140,7 +161,7 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             urls = listing.json()
             candidate = next((
                 url for url in urls if isinstance(url, str)
-                and url.lower().split("?")[0].endswith(".mp4")
+                and url.lower().split("?")[0].endswith((".mp4", ".mov"))
                 and "~orig" not in url.lower()
             ), None)
             if not candidate:
@@ -156,14 +177,71 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     metadata.get("center", "NASA"),
                     "NASA media; check the item page for any third-party restrictions",
                     f"https://images.nasa.gov/details/{nasa_id}",
-                    "Confirm media item terms and third-party credits before public release.",
+                    f"Matched query terms for: {query}. Verify context and third-party rights before release.",
                 )
-                print(f"NASA VIDEO READY: {path}", flush=True)
+                print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
                 return path
             except Exception as exc:
                 print(f"NASA candidate skipped: {exc}", flush=True)
     except Exception as exc:
-        print(f"NASA search unavailable for '{query}': {exc}", flush=True)
+        print(f"NASA video search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
+def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Find a relevant NASA still image when AI generation or NASA video is unavailable."""
+    try:
+        response = _SESSION.get(
+            "https://images-api.nasa.gov/search",
+            params={"q": query, "media_type": "image", "page_size": 8},
+            timeout=(6, 12),
+        )
+        response.raise_for_status()
+        items = response.json().get("collection", {}).get("items", [])
+        for item in items[:6]:
+            metadata = (item.get("data") or [{}])[0]
+            if relevance_score(query, metadata) < 1:
+                continue
+
+            links = [
+                link for link in (item.get("links") or [])
+                if link.get("render") == "image" and link.get("href")
+            ]
+            links.sort(key=lambda link: int(link.get("width") or 0), reverse=True)
+            candidate = None
+            for link in links:
+                url = str(link["href"])
+                if url.startswith("http://"):
+                    url = "https://" + url[len("http://"):]
+                extension = Path(urlparse(url).path).suffix.lower()
+                if extension in {".jpg", ".jpeg", ".png", ".webp"}:
+                    candidate = (url, extension)
+                    break
+
+            if not candidate:
+                continue
+
+            url, extension = candidate
+            path = ASSETS / f"nasa_image_scene_{scene_no:02}_shot_{shot_no:02}{extension}"
+            try:
+                safe_download(url, path, max_bytes=22_000_000,
+                              max_seconds=18, timeout=(6, 12))
+                with Image.open(path) as image:
+                    image.verify()
+                nasa_id = metadata.get("nasa_id", "unknown")
+                add_credit(
+                    "NASA image", path.name, "NASA Image and Video Library",
+                    metadata.get("center", "NASA"),
+                    "NASA media; check item page for third-party restrictions",
+                    f"https://images.nasa.gov/details/{nasa_id}",
+                    f"Matched query terms for: {query}. Confirm source attribution before publication.",
+                )
+                print(f"NASA IMAGE READY: {path} | {metadata.get('title', '')}", flush=True)
+                return path
+            except Exception as exc:
+                print(f"NASA image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"NASA image search unavailable for '{query}': {exc}", flush=True)
     return None
 
 
