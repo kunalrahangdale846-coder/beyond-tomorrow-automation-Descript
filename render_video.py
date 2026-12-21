@@ -655,6 +655,14 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
+    # For inherently technical subjects, a clean branded explainer is often
+    # more useful than a low-resolution labelled diagram from a photo archive.
+    technical_terms = ("plot", "diagram", "structure", "coronagraph", "schematic", "data")
+    if any(term in query.lower() for term in technical_terms):
+        path = create_fallback_visual(shot, scene_no, shot_no)
+        _SCENE_STILL_CACHE[scene_no] = (path, "image")
+        return path, "image"
+
     path = commons_image(query, scene_no, shot_no)
     if path:
         _SCENE_STILL_CACHE[scene_no] = (path, "image")
