@@ -212,7 +212,10 @@ STORY RULES:
 - Do not state a paper proves more than its abstract supports.
 - Each factual scene must include a fact_note and the relevant source title/URL.
 - Do not invent statistics, dates, scientists, experiments or quotations.
-- Total spoken narration must be 125-155 words.
+- Total spoken narration must be 130-150 words.
+- Each of the 7 scenes must contain approximately 19-22 spoken words.
+- Count narration words carefully before returning JSON.
+- Never return a short or incomplete narration.
 - Captions must be 2-5 short words, not full sentences.
 - Make the two shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
