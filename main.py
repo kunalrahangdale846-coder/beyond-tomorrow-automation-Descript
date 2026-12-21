@@ -15,7 +15,7 @@ from typing import Any
 
 import requests
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
@@ -27,6 +27,11 @@ SCRIPT_MODELS = [
 ]
 SCRIPT_MODELS = list(dict.fromkeys(model for model in SCRIPT_MODELS if model))
 MIN_WORDS, MAX_WORDS = 125, 155
+
+
+def make_genai_client() -> genai.Client:
+    """Use a hard HTTP deadline so a stalled Gemini request cannot stall Actions."""
+    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=90_000))
 
 
 def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
@@ -252,16 +257,16 @@ def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str
     if not API_KEY:
         raise SystemExit("GEMINI_API_KEY is missing.")
 
-    client = genai.Client(api_key=API_KEY)
+    client = make_genai_client()
     base_prompt = make_prompt(topic, sources)
     last_error = None
 
     try:
         for model in SCRIPT_MODELS:
-            for attempt in range(1, 6):
+            for attempt in range(1, 3):
                 try:
                     print(
-                        f"Generating with {model}, attempt {attempt}/5",
+                        f"Generating with {model}, attempt {attempt}/2",
                         flush=True
                     )
 
@@ -351,7 +356,7 @@ VALIDATION PROBLEM:
                         break
 
                     if attempt < 5:
-                        delay = [8, 16, 30, 45][attempt - 1]
+                        delay = [4, 8][attempt - 1]
                         delay += random.uniform(1, 4)
                         print(
                             f"Temporary API failure. Waiting {delay:.1f}s.",
@@ -381,7 +386,7 @@ def main() -> None:
     if not API_KEY:
         raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
 
-    client = genai.Client(api_key=API_KEY)
+    client = make_genai_client()
     try:
         trend_headlines: list[dict[str, str]] = []
         if REQUESTED_TOPIC:
