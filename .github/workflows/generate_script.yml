@@ -254,18 +254,29 @@ jobs:
               if ('Google Search-grounded' in item.get('title', '')
                   or 'OpenAlex scholarly research fallback' in item.get('title', ''))
           ]
-          if not research_briefs:
-              raise SystemExit('Missing labelled research brief and source URLs.')
-          source_urls = [
-              url.strip() for url in research_briefs[0].get('url', '').split(';')
-              if url.strip().startswith('https://')
+          nasa_primary_sources = [
+              item for item in research_sources
+              if 'NASA primary-source' in item.get('type', '')
           ]
-          if len(source_urls) < 3:
-              raise SystemExit('Research brief must include at least three linked scholarly/primary sources.')
-          if 'fallback' in research_briefs[0].get('title', '').lower():
-              print('Research mode: scholarly fallback; human fact-check required before upload.')
+          if research_briefs:
+              source_urls = [
+                  url.strip() for url in research_briefs[0].get('url', '').split(';')
+                  if url.strip().startswith('https://')
+              ]
+              if 'fallback' in research_briefs[0].get('title', '').lower():
+                  print('Research mode: scholarly fallback; human fact-check required before upload.')
+              else:
+                  print('Research mode: Google Search-grounded brief.')
+          elif len(nasa_primary_sources) >= 3:
+              source_urls = [
+                  item.get('url', '').strip() for item in nasa_primary_sources
+                  if item.get('url', '').strip().startswith('https://')
+              ]
+              print('Research mode: topic-specific NASA primary-source editorial package.')
           else:
-              print('Research mode: Google Search-grounded brief.')
+              raise SystemExit('Missing an approved research brief or three linked NASA primary sources.')
+          if len(source_urls) < 3:
+              raise SystemExit('Research package must include at least three linked scholarly/primary sources.')
           print(f'Research citations: {len(source_urls)} linked sources: PASS')
 
           scenes = script.get('scenes', [])
