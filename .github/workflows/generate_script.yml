@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   generate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - name: Checkout repository
@@ -34,16 +34,17 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install FFmpeg and fonts
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            sudo apt-get install -y ffmpeg fonts-dejavu-core || {
-              sudo apt-get update
-              sudo apt-get install -y ffmpeg fonts-dejavu-core
-            }
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
           else
-            echo "FFmpeg and DejaVu fonts already available; skipping package installation."
+            echo "FFmpeg, ffprobe and DejaVu fonts already available; skipping package installation."
           fi
+          command -v ffmpeg
+          command -v ffprobe
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           ffmpeg -version
           ffprobe -version
 
@@ -79,7 +80,49 @@ jobs:
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
 
-          from render_video import create_fallback_visual, create_thumbnail
+          hubble = build_fallback_script("NASA's Hubble Catches an Exploding Star", [])
+          assert hubble["generation_model"] == "researched-topic-fallback"
+          assert len(hubble["scenes"]) == 7
+          assert all(len(scene["shots"]) == 2 for scene in hubble["scenes"])
+          assert 125 <= hubble["narration_word_count"] <= 155
+          assert "2023ONO" in " ".join(scene["narration"] for scene in hubble["scenes"])
+          assert "standard candle" in " ".join(scene["narration"] for scene in hubble["scenes"]).lower()
+          assert all("wide documentary view" not in shot["search_query"]
+                     for scene in hubble["scenes"] for shot in scene["shots"])
+          print("Hubble topic-specific fallback preflight passed:", hubble["narration_word_count"])
+
+          from render_video import create_fallback_visual, create_thumbnail, visual_query_variants
+
+          expanded = visual_query_variants({
+              "search_query": "distant red celestial point"
+          })
+          assert len(expanded) >= 2
+          assert "galaxy" in expanded[1].lower() and "stars" in expanded[1].lower()
+          technical = visual_query_variants({
+              "search_query": "cleanroom scientist camera sensor"
+          })
+          assert len(technical) >= 2
+          assert any("detector" in query.lower() or "imaging" in query.lower()
+                     for query in technical)
+          optics = visual_query_variants({
+              "search_query": "deformable mirror adaptive optics"
+          })
+          assert len(optics) >= 2
+          assert any("telescope mirror" in query.lower() for query in optics)
+          hubble_queries = visual_query_variants({"search_query": "Hubble space telescope orbit"})
+          supernova_queries = visual_query_variants({"search_query": "blue supernova star space"})
+          assert any(query.lower() == "hubble space telescope" for query in hubble_queries)
+          assert any(query.lower() == "supernova star explosion" for query in supernova_queries)
+          nebula_queries = visual_query_variants({"search_query": "expanding gas shell nebula"})
+          red_dot_queries = visual_query_variants({"search_query": "little red dots deep field"})
+          assert "nebula gas cloud" in [query.lower() for query in nebula_queries]
+          assert "nebula star field" in [query.lower() for query in nebula_queries]
+          assert "red galaxy deep field" in [query.lower() for query in red_dot_queries]
+          sunshield_queries = visual_query_variants({"search_query": "spacecraft sunshield reflective foil"})
+          assert "james webb sunshield deployment" in [query.lower() for query in sunshield_queries]
+          assert "spacecraft thermal blanket gold foil" in [query.lower() for query in sunshield_queries]
+          assert "satellite thermal protection insulation" in [query.lower() for query in sunshield_queries]
+          print("Visual-query expansion preflight passed:", expanded, technical, optics, hubble_queries, supernova_queries, nebula_queries, red_dot_queries, sunshield_queries)
 
           test_queries = [
               "gravitational lensing starlight",
@@ -115,12 +158,16 @@ jobs:
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
-      - name: Render 60-second hybrid documentary
+      - name: Render 60-second live-footage documentary
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
-          AI_IMAGE_MODEL: gemini-nano-banana-3
+          ENABLE_AI_VIDEO: 'true'
+          AI_VIDEO_MODEL: gemini-omni-1.2-flash
+          AI_VIDEO_MAX_CLIPS: '4'
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          AI_IMAGE_MODEL: gemini-3.1-flash-image
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
         run: python -u render_video.py
@@ -186,19 +233,31 @@ jobs:
           for index, scene in enumerate(scenes, 1):
               if not scene.get('narration') or not scene.get('caption'):
                   raise SystemExit(f'Scene {index} lacks narration/caption')
+              if scene.get('delivery') not in {
+                  'curious', 'urgent', 'wonder', 'explanatory',
+                  'reflective', 'emphatic', 'warm'
+              }:
+                  raise SystemExit(f'Scene {index} has missing/invalid narration delivery')
               if len(scene.get('shots', [])) != 2:
-                  raise SystemExit(f'Scene {index} must have 2 shots')
+                  raise SystemExit(f'Scene {index} must have 2 explanatory visuals')
 
-          assets = [p for p in Path('output/assets').iterdir()
-                    if p.is_file()
-                    and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp', '.mp4'}
-                    and not p.name.startswith(('caption_', 'voice_'))]
-          if len(assets) < 7:
-              raise SystemExit(f'Expected at least 7 actual visual assets; found {len(assets)}')
+          assets_dir = Path('output/assets')
+          video_assets = [p for p in assets_dir.iterdir()
+                          if p.is_file() and p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
+                          and not p.name.startswith(('caption_', 'voice_'))]
+          still_assets = [p for p in assets_dir.iterdir()
+                          if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
+                          and not p.name.startswith(('caption_', 'preview_frame_'))]
+          visual_assets = video_assets + still_assets
+          if len(visual_assets) != 14:
+              raise SystemExit(f'Expected 14 scene visuals (2 per scene), found {len(visual_assets)} '
+                               f'({len(video_assets)} videos + {len(still_assets)} stills)')
+          print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
+                f'{len(still_assets)} still images/illustrations: PASS')
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
-          print(f'Scenes: {len(scenes)} | downloaded/generated visual assets: {len(assets)} | credited: {len(credits)}')
+          print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
 

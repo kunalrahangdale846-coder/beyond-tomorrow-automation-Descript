@@ -1,4 +1,4 @@
-"""Create a cinematic 9:16 science short with real footage, AI images and Edge TTS."""
+"""Create a 9:16 science explainer with documentary visuals, fallbacks and Edge TTS."""
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +26,13 @@ OUT = Path("output")
 ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-nano-banana-3").strip()
+IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
+VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
+ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "true").lower() == "true"
+AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
+_AI_VIDEO_COUNT = 0
+_AI_VIDEO_ATTEMPTS = 0
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -136,14 +142,94 @@ def relevance_score(query: str, metadata: dict) -> int:
     return sum(1 for token in tokens if token in searchable)
 
 def relevant_nasa_item(query: str, metadata: dict) -> bool:
-    """Require a title match or at least two independent metadata matches."""
+    """Reject clips unless multiple specific query terms match their metadata."""
     tokens = {
         token for token in re.findall(r"[a-z0-9]+", query.lower())
-        if len(token) > 3 and token not in {"space", "science", "view", "image", "video", "photo", "nasa"}
+        if len(token) > 3 and token not in {
+            "space", "science", "view", "image", "video", "photo", "nasa",
+            "footage", "shot", "wide", "close", "camera", "documentary",
+        }
     }
+    if len(tokens) < 2:
+        return False
     title = str(metadata.get("title", "")).lower()
     title_matches = sum(1 for token in tokens if token in title)
-    return title_matches >= 1 or relevance_score(query, metadata) >= 2
+    return title_matches >= 2 or relevance_score(query, metadata) >= 2
+
+
+def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Search Pixabay's official video API; no scraping or browser automation."""
+    if not PIXABAY_API_KEY:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://pixabay.com/api/videos/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query[:100],
+                "video_type": "film",
+                "safesearch": "true",
+                "per_page": 20,
+            },
+            timeout=(6, 14),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if "hits" not in payload:
+            raise RuntimeError("Pixabay API response did not contain video results")
+        query_terms = {
+            token for token in re.findall(r"[a-z0-9]+", query.lower())
+            if len(token) > 3 and token not in {
+                "video", "footage", "science", "shot", "view", "wide",
+                "close", "camera", "documentary", "cinematic",
+            }
+        }
+        if len(query_terms) < 2:
+            print(f"Skipping weak visual search query: {query!r}", flush=True)
+            return None
+        ranked = []
+        for item in payload.get("hits", []):
+            videos = item.get("videos") or {}
+            candidates = []
+            for quality in ("large", "medium", "small", "tiny"):
+                video = videos.get(quality) or {}
+                url = video.get("url")
+                width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+                if url and width >= 480 and height >= 360:
+                    candidates.append((width * height, video))
+            if not candidates:
+                continue
+            _, chosen = max(candidates, key=lambda row: row[0])
+            tags = str(item.get("tags", "")).lower()
+            score = sum(1 for token in query_terms if token in tags)
+            # A high-resolution but unrelated stock clip is worse than a missing clip.
+            if score < 2:
+                continue
+            ranked.append((score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0), chosen, item))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        for _, _, chosen, item in ranked[:5]:
+            target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            try:
+                safe_download(chosen["url"], target, max_bytes=45_000_000,
+                              max_seconds=24, timeout=(6, 14))
+                if media_duration(target) < 2:
+                    raise ValueError("Pixabay clip is shorter than 2 seconds")
+                creator = str(item.get("user", "Pixabay contributor"))
+                page_url = "https://pixabay.com/videos/id-" + str(item.get("id", "")) + "/"
+                add_credit(
+                    "Pixabay stock video", target.name, "Pixabay", creator,
+                    "Pixabay Content License; verify current license and item page before publication",
+                    page_url, "Stock footage; search query: " + query,
+                )
+                print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
+                return target
+            except Exception as exc:
+                print(f"Pixabay candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
 
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
@@ -318,90 +404,76 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate at most one Nano Banana image per scene with a hard 90-second deadline."""
-    global _AI_CLIENT, _AI_DISABLED_REASON
+    """Generate a high-quality 2K portrait still through the Gemini Interactions API."""
+    global _AI_DISABLED_REASON
     if not ENABLE_AI_IMAGES or not AI_KEY or _AI_DISABLED_REASON:
-        if _AI_DISABLED_REASON and scene_no == 1 and shot_no == 1:
-            print(f"Gemini image generation skipped for this run: {_AI_DISABLED_REASON}", flush=True)
         return None
 
-    path = ASSETS / f"ai_scene_{scene_no:02}.png"
-    if path.is_file() and path.stat().st_size > 1500:
+    path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
+    if path.is_file() and path.stat().st_size > 10_000:
         return path
 
+    detailed_prompt = (
+        "Create a premium, photorealistic science-documentary image in portrait 9:16. "
+        "High-detail 2K editorial cinematography, one unmistakable focal subject, "
+        "scientifically plausible construction, natural materials and textures, "
+        "atmospheric depth, dramatic but credible lighting, strong composition readable "
+        "on a phone screen. No text, captions, labels, logos, watermarks or UI. "
+        "This is an illustrative visualization, not archival evidence. " + prompt
+    )
     try:
-        from google import genai
-        from google.genai import types
-
-        if _AI_CLIENT is None:
-            _AI_CLIENT = genai.Client(
-                api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=90_000),
-            )
-
-        detailed_prompt = (
-            "Create one premium cinematic science-documentary still in portrait 9:16. "
-            "Photorealistic editorial cinematography, one clear focal subject, physically "
-            "plausible details, rich natural textures, atmospheric depth, dramatic but "
-            "credible lighting, layered composition, readable on a phone screen. "
-            "No text, letters, captions, subtitles, labels, logos, watermarks or UI. "
-            "This is an illustrative visualization, not a claim of real archival footage. "
-            + prompt
+        print(f"Gemini 2K image request started for scene {scene_no}, shot {shot_no}.", flush=True)
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json={
+                "model": IMAGE_MODEL,
+                "input": [{"type": "text", "text": detailed_prompt}],
+                "response_format": {
+                    "type": "image", "aspect_ratio": "9:16", "image_size": "2K",
+                },
+            },
+            timeout=(15, 180),
         )
-        print(f"Gemini image request started for scene {scene_no}; deadline 90 seconds.", flush=True)
-        response = _AI_CLIENT.models.generate_content(
-            model=IMAGE_MODEL,
-            contents=detailed_prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-                image_config=types.ImageConfig(
-                    aspect_ratio="9:16",
-                    image_size="1K",
-                ),
-            ),
-        )
-
+        response.raise_for_status()
+        interaction = response.json()
         image_bytes = None
-        for candidate in (getattr(response, "candidates", None) or []):
-            content = getattr(candidate, "content", None)
-            for part in (getattr(content, "parts", None) or []):
-                inline = getattr(part, "inline_data", None)
-                data = getattr(inline, "data", None) if inline else None
-                if data:
-                    image_bytes = data
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "image" and part.get("data"):
+                    image_bytes = base64.b64decode(part["data"])
                     break
             if image_bytes:
                 break
-
         if not image_bytes:
-            raise RuntimeError("Gemini returned no image part")
-        if isinstance(image_bytes, str):
-            image_bytes = base64.b64decode(image_bytes)
-
+            raise RuntimeError(
+                "Gemini returned no image output. "
+                f"Status={interaction.get('status', 'unknown')}; id={interaction.get('id', 'n/a')}"
+            )
         with Image.open(io.BytesIO(image_bytes)) as image:
-            image.convert("RGB").save(path, "PNG")
+            image.convert("RGB").save(path, "PNG", optimize=True)
         with Image.open(path) as image:
             image.verify()
-
+            width, height = image.size
+        if width < 1000 or height < 1500:
+            raise RuntimeError(f"Gemini image resolution too low: {width}x{height}")
         add_credit(
-            "AI-generated image", path.name,
-            f"Google Gemini image generation ({IMAGE_MODEL})", "AI-generated",
-            "Check Google AI terms and disclose synthetic imagery where applicable",
+            "AI-generated image", path.name, f"Google Gemini image generation ({IMAGE_MODEL})",
+            "AI-generated", "Subject to Google Gemini API terms and billing",
             "https://ai.google.dev/gemini-api/docs/image-generation",
             "Illustrative AI-generated visual; not a real photograph or scientific observation.",
         )
-        print(f"AI IMAGE READY: {path}", flush=True)
+        print(f"GEMINI 2K IMAGE READY: {path} | {width}x{height}", flush=True)
         return path
     except Exception as exc:
         _AI_DISABLED_REASON = str(exc)[:300]
         path.unlink(missing_ok=True)
         print(
             f"Gemini image generation unavailable for this run: {_AI_DISABLED_REASON}. "
-            "Switching to licensed-source or original designed visuals.",
+            "Switching to original designed explanatory visuals.",
             flush=True,
         )
         return None
-
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     """Create a varied, topic-specific science infographic when every image source fails."""
@@ -667,99 +739,286 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     return path
 
 
+def visual_query_variants(shot: dict) -> list[str]:
+    """Turn scene-specific language into compact, subject-faithful stock-footage searches."""
+    raw = str(shot.get("search_query", "")).strip()
+    stop = {
+        "a", "an", "and", "at", "by", "close", "cinematic", "documentary",
+        "footage", "for", "from", "in", "into", "of", "on", "shot", "the",
+        "through", "to", "view", "wide", "with", "moving", "real", "vertical",
+        "portrait", "camera", "angle", "detail", "macro", "dramatic",
+    }
+    words = [
+        word.lower() for word in re.findall(r"[A-Za-z0-9]+", raw)
+        if len(word) > 2 and word.lower() not in stop
+    ]
+    clean = " ".join(words[:7]) or "science documentary"
+    lower = clean.lower()
+    candidates: list[str] = [clean]
+
+    # Focused aliases broaden a technical phrase without changing its subject.
+    aliases = [
+        (("celestial point", "red celestial"), "red galaxy deep space stars"),
+        (("little red dots", "red dots"), "red galaxy deep field"),
+        (("expanding gas", "gas shell"), "nebula gas cloud"),
+        (("dust cloud",), "nebula dust cloud"),
+        (("nebula",), "nebula star field"),
+        (("deep field",), "deep field galaxy cluster"),
+        (("type ia", "type 1a"), "type ia supernova white dwarf"),
+        (("white dwarf",), "white dwarf binary star"),
+        (("supernova",), "supernova star explosion"),
+        (("standard candle",), "supernova bright star galaxy"),
+        (("hubble constant",), "expanding universe galaxy redshift"),
+        (("hubble",), "Hubble space telescope"),
+        (("spiral galaxy",), "spiral galaxy deep space"),
+        (("galaxy dust", "dust lanes", "interstellar dust"), "spiral galaxy dust lanes"),
+        (("ultraviolet",), "ultraviolet astronomy telescope"),
+        (("infrared",), "infrared space telescope astronomy"),
+        (("expanding universe", "cosmic expansion"), "expanding universe galaxy animation"),
+        (("binary star",), "binary stars orbit space"),
+        (("deformable mirror", "adaptive optics"), "telescope mirror optical laboratory"),
+        (("cleanroom", "camera sensor"), "space telescope detector assembly"),
+        (("solar array", "solar panel"), "satellite solar array deployment"),
+        (("sunshield", "sun shield"), "James Webb sunshield deployment"),
+        (("reflective foil", "thermal blanket", "multilayer insulation", "multi layer insulation"), "spacecraft thermal blanket gold foil"),
+        (("spacecraft",), "satellite thermal protection insulation"),
+        (("rocket launch",), "rocket launching spacecraft"),
+    ]
+    for triggers, alias in aliases:
+        if any(trigger in lower for trigger in triggers):
+            candidates.append(alias)
+
+    # Retain a compact noun-led subset as a final search, not headline filler.
+    if len(words) >= 4:
+        candidates.append(" ".join(words[:3]))
+    variants: list[str] = []
+    for candidate in candidates:
+        normalized = " ".join(candidate.split()[:6])
+        if normalized and normalized.lower() not in {value.lower() for value in variants}:
+            variants.append(normalized)
+    return variants[:4]
+
+def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
+    """Generate a short portrait clip through the Gemini Interactions API when stock video fails."""
+    global _AI_VIDEO_COUNT, _AI_VIDEO_ATTEMPTS
+    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_ATTEMPTS >= AI_VIDEO_MAX_CLIPS:
+        return None
+
+    path = ASSETS / f"ai_video_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if path.is_file() and path.stat().st_size > 50_000:
+        return path
+
+    request_body = {
+        "model": VIDEO_MODEL,
+        "store": False,
+        "input": [{
+            "type": "text",
+            "text": (
+                "Generate a scientifically plausible, premium documentary video clip. "
+                "Portrait 9:16, 6 seconds, 720p, natural continuous physical motion, "
+                "one clear focal subject, cinematic camera movement, realistic lighting. "
+                "No text, captions, labels, logos, watermarks or narration. "
+                "This is an illustrative visualization, not archival footage. " + prompt
+            ),
+        }],
+        "response_format": [{
+            "type": "video", "delivery": "inline", "aspect_ratio": "9:16",
+            "resolution": "720p", "duration": "6s",
+        }],
+        "generation_config": {"video_config": {"task": "text_to_video"}},
+    }
+    try:
+        _AI_VIDEO_ATTEMPTS += 1
+        print(f"Gemini video fallback attempt {_AI_VIDEO_ATTEMPTS}/{AI_VIDEO_MAX_CLIPS} for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).", flush=True)
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json=request_body, timeout=(15, 240),
+        )
+        response.raise_for_status()
+        interaction = response.json()
+        video_bytes = None
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "video" and part.get("data"):
+                    video_bytes = base64.b64decode(part["data"])
+                    break
+            if video_bytes:
+                break
+        if not video_bytes:
+            raise RuntimeError(
+                "Gemini video response contained no inline MP4. "
+                f"Status={interaction.get('status', 'unknown')}; id={interaction.get('id', 'n/a')}"
+            )
+        path.write_bytes(video_bytes)
+        duration = media_duration(path)
+        if duration < 2.5 or path.stat().st_size < 50_000:
+            raise RuntimeError("Gemini returned an unusably short or small video")
+        _AI_VIDEO_COUNT += 1
+        add_credit(
+            "AI-generated video", path.name, f"Google Gemini video generation ({VIDEO_MODEL})",
+            "AI-generated", "Subject to Google Gemini API terms and billing",
+            "https://ai.google.dev/gemini-api/docs/video",
+            "AI-generated illustrative footage; not archival or observational footage.",
+        )
+        print(f"GEMINI VIDEO READY: {path} | {duration:.1f}s", flush=True)
+        return path
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        print(f"Gemini video fallback unavailable for scene {scene_no}, shot {shot_no}: {str(exc)[:500]}", flush=True)
+        return None
+
+
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
-    prompt = shot.get("visual_prompt", query)
-    print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
+    """Use relevant footage first, then generated video, relevant stills, Gemini art, and designed art."""
+    queries = visual_query_variants(shot)
+    print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
-    # One still per scene is sufficient for the second shot; FFmpeg applies a
-    # different camera move to it. This caps image-generation calls at seven.
-    if shot_no == 2 and scene_no in _SCENE_STILL_CACHE:
-        return _SCENE_STILL_CACHE[scene_no]
+    for provider in (pixabay_video, nasa_video):
+        for query in queries:
+            path = provider(query, scene_no, shot_no)
+            if path:
+                return path, "video"
 
-    if shot_no == 1:
-        path = nasa_video(query, scene_no, shot_no)
+    prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
+    generated_video = gemini_video(prompt, scene_no, shot_no)
+    if generated_video:
+        return generated_video, "video"
+
+    for query in queries[:2]:
+        path = nasa_image(query, scene_no, shot_no)
         if path:
-            return path, "video"
+            return path, "image"
+        path = commons_image(query, scene_no, shot_no)
+        if path:
+            return path, "image"
 
-    path = gemini_image(prompt, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
+    generated_image = gemini_image(prompt, scene_no, shot_no)
+    if generated_image:
+        return generated_image, "image"
 
-    # Abstract technical concepts are illustrated with a clean, topic-specific
-    # graphic instead of an unrelated archive photograph or labelled diagram.
-    technical_terms = (
-        "plot", "diagram", "structure", "coronagraph", "schematic",
-        "baryon", "acoustic", "oscillation", "timeline", "evolution",
-        "cosmic", "web", "filament", "chart", "graph", "binary",
-        "circumbinary", "planetary", "dynamics", "simulation",
-        "ejection", "lagrange",
+    designed = create_fallback_visual(shot, scene_no, shot_no)
+    add_credit(
+        "Original designed explanatory visual", designed.name, "Beyond Tomorrow renderer",
+        "Beyond Tomorrow", "Original artwork generated in code", "Not applicable",
+        "Fallback explanatory illustration; not a photograph or scientific observation.",
     )
-    if any(term in query.lower() for term in technical_terms):
-        path = create_fallback_visual(shot, scene_no, shot_no)
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    path = nasa_image(query, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    path = commons_image(query, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    # Never abort a whole video because NASA, Gemini or Commons is unavailable.
-    path = create_fallback_visual(shot, scene_no, shot_no)
-    _SCENE_STILL_CACHE[scene_no] = (path, "image")
-    return path, "image"
+    print(f"DESIGNED VISUAL FALLBACK READY: {designed}", flush=True)
+    return designed, "image"
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
-    communicator = edge_tts.Communicate(scene["narration"], voice=VOICE, rate=VOICE_RATE)
-    await asyncio.wait_for(communicator.save(str(path)), timeout=75)
+    delivery_profiles = {
+        "curious": (-1, 5),
+        "urgent": (4, 3),
+        "wonder": (-3, 7),
+        "explanatory": (0, 0),
+        "reflective": (-4, -3),
+        "emphatic": (3, 5),
+        "warm": (-1, 2),
+    }
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
+    base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
+    base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    print(
+        f"VOICE DELIVERY: scene={scene_no} style={delivery} "
+        f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
+        flush=True,
+    )
+    pieces: list[Path] = []
+    for phrase_no, phrase in enumerate(phrases, 1):
+        rate = base_rate + rate_delta
+        pitch = pitch_base
+        if phrase.endswith("?"):
+            pitch += 3
+            rate -= 1
+        if phrase.endswith("!"):
+            pitch += 4
+            rate += 2
+        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only|actually)\b", phrase, re.I):
+            pitch += 2
+            rate += 1
+        if phrase_no == 1 and re.match(r"^(look|imagine|what if|here is|here's)\b", phrase, re.I):
+            pitch += 2
+        rate = max(-10, min(10, rate))
+        pitch = max(-9, min(10, pitch))
+        piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
+        communicator = edge_tts.Communicate(
+            phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
+        )
+        await asyncio.wait_for(communicator.save(str(piece)), timeout=50)
+        if not piece.exists() or piece.stat().st_size < 500:
+            raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
+        pieces.append(piece)
+
+    if len(pieces) == 1:
+        pieces[0].replace(path)
+    else:
+        concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
+        entries = []
+        for index, piece in enumerate(pieces):
+            entries.append(f"file '{piece.resolve().as_posix()}'")
+            if index < len(pieces) - 1:
+                pause_seconds = 0.28 if phrases[index].endswith(("?", "!")) else 0.20
+                silence = ASSETS / f"voice_{scene_no:02}_pause_{index + 1:02}.mp3"
+                run([
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                    "-t", f"{pause_seconds:.2f}", "-c:a", "libmp3lame",
+                    "-b:a", "96k", str(silence),
+                ])
+                entries.append(f"file '{silence.resolve().as_posix()}'")
+        concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "concat", "-safe", "0", "-i", str(concat_list),
+            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(path),
+        ])
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     return path
 
-
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
+    """Minimal editorial captions: no opaque panel and no permanent brand banner."""
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-    # Brand strip
-    draw.rounded_rectangle((48, 54, 590, 145), radius=24, fill=(3, 12, 30, 198), outline=(68, 189, 255, 175), width=2)
-    draw.text((76, 78), "BEYOND TOMORROW", font=font(32, True), fill=(95, 210, 255, 255))
-    draw.text((75, 168), f"SCIENCE DOCUMENTARY  •  {scene_no:02}/{total:02}", font=font(22, True), fill=(240, 246, 255, 245))
-
-    # High-contrast bottom caption, sized for mobile readability.
-    draw.rounded_rectangle((48, 1325, 1032, 1715), radius=42, fill=(2, 8, 23, 220), outline=(55, 172, 245, 235), width=4)
-    caption = re.sub(r"\s+", " ", scene.get("caption", "SCIENCE EXPLAINED")).strip().upper()
-    face = font(66, True)
-    lines: list[str] = []
-    current = ""
-    for word in caption.split():
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=face)[2] <= 850:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 1430 if len(lines) <= 2 else 1370
-    for line in lines[:3]:
-        box = draw.textbbox((0, 0), line, font=face)
-        line_width = box[2] - box[0]
-        draw.text(((W - line_width) / 2, y), line, font=face, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
-        y += 92
+    caption = re.sub(r"\s+", " ", scene.get("caption", "")).strip()
+    if caption:
+        face = font(54, True)
+        lines: list[str] = []
+        current = ""
+        for word in caption.split():
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=face)[2] <= 900:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        line_height = 68
+        y = 1510 - (len(lines) - 1) * line_height / 2
+        for line in lines[:2]:
+            bounds = draw.textbbox((0, 0), line, font=face, stroke_width=4)
+            width = bounds[2] - bounds[0]
+            x = (W - width) / 2
+            draw.text((x + 2, y + 3), line, font=face, fill=(0, 0, 0, 170),
+                      stroke_width=7, stroke_fill=(0, 0, 0, 190))
+            draw.text((x, y), line, font=face, fill=(255, 255, 255, 250),
+                      stroke_width=2, stroke_fill=(8, 15, 24, 230))
+            y += line_height
     path = ASSETS / f"caption_{scene_no:02}.png"
     canvas.save(path)
     return path
-
 
 def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot_no: int) -> None:
     if kind == "video":
@@ -793,34 +1052,45 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
 async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
-    # Two equal-length shots with a short visual crossfade; total is voice duration.
-    shot_seconds = (voice_seconds + SHOT_TRANSITION) / 2
+    shots = scene.get("shots", [])
+    if len(shots) != 2:
+        raise ValueError(f"Scene {scene_no} needs exactly two explanatory visuals; found {len(shots)}")
+
+    transition = min(SHOT_TRANSITION, 0.18)
+    shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
     shot_files: list[Path] = []
-    for shot_no, shot in enumerate(scene["shots"], 1):
+    for shot_no, shot in enumerate(shots, 1):
         visual, kind = get_visual(shot, scene_no, shot_no)
         shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
         render_shot(visual, kind, shot_seconds, shot_path, shot_no)
         shot_files.append(shot_path)
 
     stitched = CLIPS / f"scene_visual_{scene_no:02}.mp4"
-    offset = shot_seconds - SHOT_TRANSITION
-    run([
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(shot_files[0]), "-i", str(shot_files[1]),
-        "-filter_complex",
-        f"[0:v][1:v]xfade=transition=fade:duration={SHOT_TRANSITION}:offset={offset:.3f},format=yuv420p[v]",
-        "-map", "[v]", "-t", f"{voice_seconds:.3f}",
-        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(shot_files[0])]
+    graph: list[str] = []
+    previous = "0:v"
+    offset = shot_seconds - transition
+    for index, shot_path in enumerate(shot_files[1:], start=1):
+        command += ["-i", str(shot_path)]
+        label = f"vx{index}"
+        graph.append(
+            f"[{previous}][{index}:v]xfade=transition=fade:duration={transition:.3f}:"
+            f"offset={offset:.3f}[{label}]"
+        )
+        previous = label
+        offset += shot_seconds - transition
+    graph.append(f"[{previous}]format=yuv420p[v]")
+    command += [
+        "-filter_complex", ";".join(graph), "-map", "[v]",
+        "-t", f"{voice_seconds:.3f}", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
         "-pix_fmt", "yuv420p", str(stitched),
-    ])
+    ]
+    run(command)
 
     overlay = create_caption_overlay(scene, scene_no, total)
     result = CLIPS / f"scene_{scene_no:02}.mp4"
-    filter_graph = (
-        "[0:v]format=yuv420p[base];"
-        "[2:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[cap];"
-        "[base][cap]overlay=0:0:shortest=1[v]"
-    )
+    filter_graph = "[0:v]format=yuv420p[base];[2:v]format=rgba[cap];[base][cap]overlay=0:0:shortest=1[v]"
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(stitched), "-i", str(voice),
@@ -832,7 +1102,6 @@ async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
         "-movflags", "+faststart", str(result),
     ])
     return result
-
 
 def make_ambient_bed(duration: float) -> Path:
     music_folder = Path("audio/music")
@@ -1046,10 +1315,10 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: relevance-filtered NASA/Commons imagery, topic-aware infographics, bounded requests", flush=True)
-    print("Visual priority: relevant NASA footage, Gemini stills, NASA stills, licensed Commons, then custom science infographics.", flush=True)
+    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with video/image fallbacks, Pixabay/NASA/Gemini, clean captions", flush=True)
+    print("Visual policy: relevant stock video first, then Gemini-generated short video, licensed stills, Gemini images and original explanatory visuals.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
-    print("The workflow checks all seven fallback infographic styles and the thumbnail before research begins.", flush=True)
+    print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
@@ -1065,7 +1334,7 @@ async def main() -> None:
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
         if len(scene.get("shots", [])) != 2:
-            raise ValueError(f"Scene {scene_no} must contain 2 shots")
+            raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
 
@@ -1075,7 +1344,7 @@ async def main() -> None:
         for pattern in (
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
-            "ai_scene_01.png",
+            "ai_scene_01_shot_01.png",
             # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "commons_scene_01_shot_*.jpg",
