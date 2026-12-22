@@ -108,7 +108,11 @@ jobs:
           })
           assert len(optics) >= 2
           assert any("telescope mirror" in query.lower() for query in optics)
-          print("Visual-query expansion preflight passed:", expanded, technical, optics)
+          hubble_queries = visual_query_variants({"search_query": "Hubble space telescope orbit"})
+          supernova_queries = visual_query_variants({"search_query": "blue supernova star space"})
+          assert any(query.lower() == "hubble space telescope" for query in hubble_queries)
+          assert any(query.lower() == "supernova star explosion" for query in supernova_queries)
+          print("Visual-query expansion preflight passed:", expanded, technical, optics, hubble_queries, supernova_queries)
 
           test_queries = [
               "gravitational lensing starlight",
