@@ -137,14 +137,19 @@ def relevance_score(query: str, metadata: dict) -> int:
     return sum(1 for token in tokens if token in searchable)
 
 def relevant_nasa_item(query: str, metadata: dict) -> bool:
-    """Require a title match or at least two independent metadata matches."""
+    """Reject clips unless multiple specific query terms match their metadata."""
     tokens = {
         token for token in re.findall(r"[a-z0-9]+", query.lower())
-        if len(token) > 3 and token not in {"space", "science", "view", "image", "video", "photo", "nasa"}
+        if len(token) > 3 and token not in {
+            "space", "science", "view", "image", "video", "photo", "nasa",
+            "footage", "shot", "wide", "close", "camera", "documentary",
+        }
     }
+    if len(tokens) < 2:
+        return False
     title = str(metadata.get("title", "")).lower()
     title_matches = sum(1 for token in tokens if token in title)
-    return title_matches >= 1 or relevance_score(query, metadata) >= 2
+    return title_matches >= 2 or relevance_score(query, metadata) >= 2
 
 
 def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
@@ -169,8 +174,14 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             raise RuntimeError("Pixabay API response did not contain video results")
         query_terms = {
             token for token in re.findall(r"[a-z0-9]+", query.lower())
-            if len(token) > 3 and token not in {"video", "footage", "science", "shot", "view"}
+            if len(token) > 3 and token not in {
+                "video", "footage", "science", "shot", "view", "wide",
+                "close", "camera", "documentary", "cinematic",
+            }
         }
+        if len(query_terms) < 2:
+            print(f"Skipping weak visual search query: {query!r}", flush=True)
+            return None
         ranked = []
         for item in payload.get("hits", []):
             videos = item.get("videos") or {}
@@ -184,8 +195,11 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             if not candidates:
                 continue
             _, chosen = max(candidates, key=lambda row: row[0])
-            tags = str(item.get("tags", ""))
-            score = sum(1 for token in query_terms if token in tags.lower())
+            tags = str(item.get("tags", "")).lower()
+            score = sum(1 for token in query_terms if token in tags)
+            # A high-resolution but unrelated stock clip is worse than a missing clip.
+            if score < 2:
+                continue
             ranked.append((score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0), chosen, item))
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
         for _, _, chosen, item in ranked[:5]:
@@ -751,9 +765,70 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     )
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Build a more human-sounding read with scene intent and phrase-level vocal variation."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
-    communicator = edge_tts.Communicate(scene["narration"], voice=VOICE, rate=VOICE_RATE)
-    await asyncio.wait_for(communicator.save(str(path)), timeout=75)
+    delivery_profiles = {
+        "curious": (-1, 2),
+        "urgent": (2, 1),
+        "wonder": (-2, 4),
+        "explanatory": (0, 0),
+        "reflective": (-3, -2),
+        "emphatic": (-1, 3),
+        "warm": (-1, 1),
+    }
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
+    base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
+    base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    pieces: list[Path] = []
+    for phrase_no, phrase in enumerate(phrases, 1):
+        rate = base_rate + rate_delta
+        pitch = pitch_base
+        if phrase.endswith("?"):
+            pitch += 3
+        if phrase.endswith("!"):
+            pitch += 4
+            rate += 2
+        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only)\b", phrase, re.I):
+            pitch += 2
+            rate -= 1
+        rate = max(-8, min(8, rate))
+        pitch = max(-6, min(7, pitch))
+        piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
+        communicator = edge_tts.Communicate(
+            phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
+        )
+        await asyncio.wait_for(communicator.save(str(piece)), timeout=50)
+        if not piece.exists() or piece.stat().st_size < 500:
+            raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
+        pieces.append(piece)
+
+    if len(pieces) == 1:
+        pieces[0].replace(path)
+    else:
+        silence = ASSETS / f"voice_{scene_no:02}_pause.mp3"
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+            "-t", "0.14", "-c:a", "libmp3lame", "-b:a", "96k", str(silence),
+        ])
+        concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
+        entries = []
+        for index, piece in enumerate(pieces):
+            entries.append(f"file '{piece.resolve().as_posix()}'")
+            if index < len(pieces) - 1:
+                entries.append(f"file '{silence.resolve().as_posix()}'")
+        concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "concat", "-safe", "0", "-i", str(concat_list),
+            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(path),
+        ])
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     return path
