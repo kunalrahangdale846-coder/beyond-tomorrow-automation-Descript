@@ -1,4 +1,4 @@
-"""Create a cinematic 9:16 science short using moving footage only and Edge TTS."""
+"""Create a 9:16 science explainer with documentary visuals, fallbacks and Edge TTS."""
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +26,11 @@ OUT = Path("output")
 ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-nano-banana-3").strip()
+IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
+VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
+ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "true").lower() == "true"
+AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
+_AI_VIDEO_COUNT = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -807,27 +811,113 @@ def visual_query_variants(shot: dict) -> list[str]:
             variants.append(normalized)
     return variants[:4]
 
-def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Require relevant moving footage; try a concrete expanded query before failing."""
-    queries = visual_query_variants(shot)
-    print(
-        f"Live-footage selection scene {scene_no}, shot {shot_no}: "
-        + " | ".join(queries),
-        flush=True,
-    )
+def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
+    """Generate a short portrait clip through the Gemini Interactions API when stock video fails."""
+    global _AI_VIDEO_COUNT
+    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_COUNT >= AI_VIDEO_MAX_CLIPS:
+        return None
 
-    # Search all Pixabay variants before using NASA, retaining the same strict tag checks.
+    path = ASSETS / f"ai_video_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if path.is_file() and path.stat().st_size > 50_000:
+        return path
+
+    request_body = {
+        "model": VIDEO_MODEL,
+        "store": False,
+        "input": [{
+            "type": "text",
+            "text": (
+                "Generate a scientifically plausible, premium documentary video clip. "
+                "Portrait 9:16, 6 seconds, 720p, natural continuous physical motion, "
+                "one clear focal subject, cinematic camera movement, realistic lighting. "
+                "No text, captions, labels, logos, watermarks or narration. "
+                "This is an illustrative visualization, not archival footage. " + prompt
+            ),
+        }],
+        "response_format": [{
+            "type": "video", "delivery": "inline", "aspect_ratio": "9:16",
+            "resolution": "720p", "duration": "6s",
+        }],
+        "generation_config": {"video_config": {"task": "text_to_video"}},
+    }
+    try:
+        print(f"Gemini video fallback started for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).", flush=True)
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json=request_body, timeout=(15, 420),
+        )
+        response.raise_for_status()
+        interaction = response.json()
+        video_bytes = None
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "video" and part.get("data"):
+                    video_bytes = base64.b64decode(part["data"])
+                    break
+            if video_bytes:
+                break
+        if not video_bytes:
+            raise RuntimeError(
+                "Gemini video response contained no inline MP4. "
+                f"Status={interaction.get('status', 'unknown')}; id={interaction.get('id', 'n/a')}"
+            )
+        path.write_bytes(video_bytes)
+        duration = media_duration(path)
+        if duration < 2.5 or path.stat().st_size < 50_000:
+            raise RuntimeError("Gemini returned an unusably short or small video")
+        _AI_VIDEO_COUNT += 1
+        add_credit(
+            "AI-generated video", path.name, f"Google Gemini video generation ({VIDEO_MODEL})",
+            "AI-generated", "Subject to Google Gemini API terms and billing",
+            "https://ai.google.dev/gemini-api/docs/video",
+            "AI-generated illustrative footage; not archival or observational footage.",
+        )
+        print(f"GEMINI VIDEO READY: {path} | {duration:.1f}s", flush=True)
+        return path
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        print(f"Gemini video fallback unavailable for scene {scene_no}, shot {shot_no}: {str(exc)[:500]}", flush=True)
+        return None
+
+
+def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
+    """Use relevant footage first, then generated video, relevant stills, Gemini art, and designed art."""
+    queries = visual_query_variants(shot)
+    print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
+
     for provider in (pixabay_video, nasa_video):
         for query in queries:
             path = provider(query, scene_no, shot_no)
             if path:
                 return path, "video"
 
-    raise RuntimeError(
-        f"No suitable moving video footage found for scene {scene_no}, shot {shot_no} "
-        f"(tried {queries!r}). Static-image fallbacks are disabled by design. "
-        "Use a more filmable topic/search query or add suitable licensed footage."
+    prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
+    generated_video = gemini_video(prompt, scene_no, shot_no)
+    if generated_video:
+        return generated_video, "video"
+
+    for query in queries[:2]:
+        path = nasa_image(query, scene_no, shot_no)
+        if path:
+            return path, "image"
+        path = commons_image(query, scene_no, shot_no)
+        if path:
+            return path, "image"
+
+    generated_image = gemini_image(prompt, scene_no, shot_no)
+    if generated_image:
+        return generated_image, "image"
+
+    designed = create_fallback_visual(shot, scene_no, shot_no)
+    add_credit(
+        "Original designed explanatory visual", designed.name, "Beyond Tomorrow renderer",
+        "Beyond Tomorrow", "Original artwork generated in code", "Not applicable",
+        "Fallback explanatory illustration; not a photograph or scientific observation.",
     )
+    print(f"DESIGNED VISUAL FALLBACK READY: {designed}", flush=True)
+    return designed, "image"
+
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
     """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
@@ -975,8 +1065,8 @@ async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
     shots = scene.get("shots", [])
-    if len(shots) < 4:
-        raise ValueError(f"Scene {scene_no} needs four distinct shots; found {len(shots)}")
+    if len(shots) != 2:
+        raise ValueError(f"Scene {scene_no} needs exactly two explanatory visuals; found {len(shots)}")
 
     transition = min(SHOT_TRANSITION, 0.18)
     shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
@@ -1237,10 +1327,10 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: 28 independent moving-footage shots, Pixabay/NASA, clean captions", flush=True)
-    print("Visual policy: moving Pixabay or relevant NASA video for every shot; static-image fallbacks are disabled.", flush=True)
+    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with video/image fallbacks, Pixabay/NASA/Gemini, clean captions", flush=True)
+    print("Visual policy: relevant stock video first, then Gemini-generated short video, licensed stills, Gemini images and original explanatory visuals.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
-    print("A missing moving-footage match fails the render instead of creating a slideshow.", flush=True)
+    print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
@@ -1255,8 +1345,8 @@ async def main() -> None:
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
-        if len(scene.get("shots", [])) != 4:
-            raise ValueError(f"Scene {scene_no} must contain 4 distinct shots")
+        if len(scene.get("shots", [])) != 2:
+            raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
 
