@@ -186,6 +186,10 @@ def validate_script(data: dict[str, Any]) -> int:
         for key in ("narration", "caption", "visual_direction", "fact_note"):
             if not isinstance(scene.get(key), str) or not scene[key].strip():
                 raise ValueError(f"Scene {scene_no} is missing {key}")
+        delivery = scene.get("delivery")
+        allowed_delivery = {"curious", "urgent", "wonder", "explanatory", "reflective", "emphatic", "warm"}
+        if delivery not in allowed_delivery:
+            raise ValueError(f"Scene {scene_no} delivery must be one of {sorted(allowed_delivery)}")
         shots = scene.get("shots")
         if not isinstance(shots, list) or len(shots) != 4:
             raise ValueError(f"Scene {scene_no} must contain exactly 4 shots")
@@ -231,6 +235,7 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         "ANOTHER PERSPECTIVE", "CHECK THE RESULTS", "WHERE UNCERTAINTY REMAINS",
         "WHAT COMES NEXT",
     ]
+    deliveries = ["curious", "explanatory", "urgent", "wonder", "emphatic", "reflective", "warm"]
     visual_directions = [
         "A dramatic wide establishing view that introduces the scientific topic.",
         "A close-up of the research subject, instrument or physical system.",
@@ -277,6 +282,7 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         ]
         scenes.append({
             "narration": narration,
+            "delivery": deliveries[index],
             "caption": captions[index],
             "visual_direction": visual_directions[index],
             "fact_note": source_note,
@@ -342,13 +348,27 @@ STORY RULES:
 - Captions must be 2-5 short words, not full sentences.
 - Make all four shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
+- CRITICAL VISUAL MATCH: every shot must illustrate the exact spoken sentence or a specific
+  concrete noun/action in that scene's narration. Do not use generic space, laboratory,
+  scientist, rocket or telescope footage unless that exact subject is being discussed.
+- For each scene, identify its key visual subject and action from the narration first.
+  All four search queries must stay tightly tied to that scene-specific subject/action;
+  do not pad every query with the overall video topic.
 - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
   documentary-quality, with subject, environment, lighting and camera framing.
-- Each search_query must use 3-6 concrete, photographable subjects: telescope hardware,
-  spacecraft, observatories, planets, researchers, instruments or real scientific locations.
-- Avoid abstract-only photo searches and avoid requesting labelled diagrams, screenshots,
-  charts, timelines or text-heavy infographics as archival-image targets.
-- Use four distinct shot types per scene: wide establishing footage, moving medium shot, macro/detail, and a dynamic reveal or reaction. Never repeat a source or framing.
+- Each search_query must contain 3-6 concrete, filmable nouns or actions that are directly
+  supported by the narration, not abstract terms such as "future", "evidence" or "uncertainty".
+- Avoid abstract-only searches and avoid requesting labelled diagrams, screenshots, charts,
+  timelines or text-heavy infographics as archival-footage targets.
+- Use four distinct shot types around the SAME relevant subject: wide establishing footage,
+  moving medium shot, close-up detail, and a dynamic reveal or reaction. Variety must not
+  change the subject into something unrelated.
+- Add a scene-level delivery field chosen from: curious, urgent, wonder, explanatory,
+  reflective, emphatic, warm. Choose it to match the emotional purpose of that narration.
+- Narration must sound spoken, not written: use contractions where natural, varied sentence
+  lengths, short punchy lines for reveals, and punctuation that supports natural pauses.
+- Do not put all facts in the same flat cadence. Give the most important discovery its own
+  short sentence and make the contrast or surprise clear without adding unsupported claims.
 - AI image prompts must not request text, labels, logos, watermarks or subtitles.
 - For a real scientific process, avoid presenting a purely artistic visualization as real footage.
 - Write a short YouTube description and 8-12 useful search tags.
@@ -362,6 +382,7 @@ Return ONLY valid JSON with this exact shape:
   "scenes": [
     {{
       "narration": "Spoken words for this scene.",
+      "delivery": "curious",
       "caption": "SHORT CAPTION",
       "visual_direction": "Overall visual plan for this scene",
       "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
@@ -425,9 +446,13 @@ STRICT REQUIREMENTS:
 - Total narration: 130-150 words.
 - Each scene: approximately 19-22 spoken words.
 - Preserve the required JSON schema.
-- Every scene needs narration, caption, visual_direction,
+- Every scene needs narration, delivery, caption, visual_direction,
   fact_note and four shots.
-- Each of the four shots needs a distinct visual_prompt and search_query.
+- delivery must be one of curious, urgent, wonder, explanatory, reflective, emphatic, warm.
+- Each shot must directly illustrate the exact narration in its own scene. Do not use
+  generic footage that is only loosely related to the overall topic.
+- Each of the four shots needs a distinct visual_prompt and search_query with 3-6
+  concrete filmable nouns/actions that are directly supported by that scene's narration.
 - Preserve scientific accuracy and uncertainty.
 - Do not invent research findings.
 - Return ONLY valid JSON.
