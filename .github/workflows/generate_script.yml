@@ -234,7 +234,7 @@ jobs:
               raise SystemExit(f'Expected 45-75 seconds; rendered {duration:.2f}s')
 
           stream_probe = subprocess.run(
-              ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height',
+              ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height,duration',
                '-of', 'json', required[0]],
               capture_output=True, text=True, check=True,
           )
@@ -245,7 +245,14 @@ jobs:
               raise SystemExit('MP4 must contain both a video stream and an audio stream.')
           if video_streams[0].get('width') != 1080 or video_streams[0].get('height') != 1920:
               raise SystemExit('MP4 is not the required 1080x1920 vertical format.')
-          print('MP4 streams: 1080x1920 video + audio: PASS')
+          video_duration = float(video_streams[0].get('duration', 0))
+          audio_duration = float(audio_streams[0].get('duration', 0))
+          if video_duration <= 0 or audio_duration <= 0 or abs(video_duration - audio_duration) > 0.5:
+              raise SystemExit(
+                  f'Audio/video duration mismatch: video={video_duration:.2f}s, audio={audio_duration:.2f}s. '
+                  'Narration and soundtrack must cover the complete video.'
+              )
+          print(f'MP4 streams: 1080x1920 video + full-length audio ({audio_duration:.2f}s): PASS')
 
           script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
           research_sources = script.get('research_sources', [])

@@ -969,10 +969,7 @@ def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
         a = math.radians(angle)
         px, py = cx + int(410 * math.cos(a)), cy + int(160 * math.sin(a))
         draw.ellipse((px-5, py-5, px+5, py+5), fill=(255, 196, 122))
-    draw.text((66, 360), "A BLACK HOLE AT THE CENTRE", font=font(42, True),
-              fill=(238, 245, 255))
-    draw.text((66, 430), "50 MILLION SOLAR MASSES", font=font(35, True),
-              fill=(255, 196, 112))
+    # Keep this explanatory art uncluttered; the timed scene subtitles carry the key phrase.
     draw.text((66, 1510), "ILLUSTRATIVE MODEL • NOT A DIRECT IMAGE", font=font(24, True),
               fill=(172, 198, 221))
     draw.text((66, 1570), "QSO1 • inferred from the measured gas motion", font=font(22),
@@ -1490,8 +1487,11 @@ def assemble_scenes(scenes: list[Path]) -> Path:
     music_input_index = len(scenes)
     command += ["-stream_loop", "-1", "-i", str(music)]
     graph.append(f"[{music_input_index}:a]aresample=48000,volume=0.52,atrim=duration={total:.3f}[music]")
-    graph.append(f"[music][{audio_label}]sidechaincompress=threshold=0.035:ratio=7:attack=18:release=420[ducked_music]")
-    graph.append(f"[{audio_label}][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
+    # The narration output feeds both the sidechain detector and the final mix.
+    # FFmpeg filter pads are single-use, so explicitly split the voice signal.
+    graph.append(f"[{audio_label}]asplit=2[voice_sc][voice_mix]")
+    graph.append("[music][voice_sc]sidechaincompress=threshold=0.035:ratio=7:attack=18:release=420[ducked_music]")
+    graph.append("[voice_mix][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
 
     final = OUT / "beyond_tomorrow_short.mp4"
     command += [
@@ -1583,7 +1583,11 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
         font=font(25, True), fill=(115, 220, 255, 255),
     )
 
-    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
+    script_title = (script.get("title") or "THE SCIENCE OF TOMORROW").lower()
+    if "little red dot" in script_title or "qso1" in script_title:
+        title = "A BLACK HOLE WITH 50 MILLION SUNS"
+    else:
+        title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
     title_face_size = 62
     lines: list[str] = []
     while title_face_size >= 44:
@@ -1671,7 +1675,10 @@ async def main() -> None:
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
             "ai_scene_01_shot_01.png",
-            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
+            # Prefer the actual first QSO1 NASA observation for this specific film.
+            "nasa_curated_scene_01_shot_01.jpg",
+            "nasa_curated_scene_*.jpg",
+            # Prefer a real NASA photograph over text-heavy archive diagrams.
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "commons_scene_01_shot_*.jpg",
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
