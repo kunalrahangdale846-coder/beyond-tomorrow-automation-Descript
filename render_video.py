@@ -1009,6 +1009,14 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     return designed, "image"
 
 
+def srt_timestamp(seconds: float) -> str:
+    milliseconds = max(0, int(round(seconds * 1000)))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+
+
 async def create_voice(scene: dict, scene_no: int) -> Path:
     """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -1036,6 +1044,8 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         flush=True,
     )
     pieces: list[Path] = []
+    subtitle_rows: list[tuple[float, float, str]] = []
+    timeline_cursor = 0.0
     for phrase_no, phrase in enumerate(phrases, 1):
         rate = base_rate + rate_delta
         pitch = pitch_base
@@ -1060,6 +1070,11 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         if not piece.exists() or piece.stat().st_size < 500:
             raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
         pieces.append(piece)
+        phrase_duration = media_duration(piece)
+        subtitle_rows.append((timeline_cursor, timeline_cursor + phrase_duration, phrase))
+        timeline_cursor += phrase_duration
+        if phrase_no < len(phrases):
+            timeline_cursor += 0.28 if phrase.endswith(("?", "!")) else 0.20
 
     if len(pieces) == 1:
         pieces[0].replace(path)
@@ -1086,6 +1101,12 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         ])
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\\n\\n".join(
+        f"{index}\\n{srt_timestamp(start)} --> {srt_timestamp(end)}\\n{text}"
+        for index, (start, end, text) in enumerate(subtitle_rows, 1)
+    ) + "\\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
     return path
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
@@ -1108,7 +1129,7 @@ def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
         if current:
             lines.append(current)
         line_height = 68
-        y = 1510 - (len(lines) - 1) * line_height / 2
+        y = 390 - (len(lines) - 1) * line_height / 2
         for line in lines[:2]:
             bounds = draw.textbbox((0, 0), line, font=face, stroke_width=4)
             width = bounds[2] - bounds[0]
@@ -1193,7 +1214,18 @@ async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
 
     overlay = create_caption_overlay(scene, scene_no, total)
     result = CLIPS / f"scene_{scene_no:02}.mp4"
-    filter_graph = "[0:v]format=yuv420p[base];[2:v]format=rgba[cap];[base][cap]overlay=0:0:shortest=1[v]"
+    subtitle_file = (ASSETS / f"subtitles_{scene_no:02}.srt").resolve().as_posix()
+    subtitle_file = subtitle_file.replace("\\", "\\\\").replace(":", "\\:")
+    subtitle_style = (
+        "FontName=DejaVu Sans,FontSize=38,PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,"
+        "Alignment=2,MarginV=500"
+    )
+    filter_graph = (
+        f"[0:v]subtitles=filename='{subtitle_file}':force_style='{subtitle_style}',"
+        "format=yuv420p[base];[2:v]format=rgba[cap];"
+        "[base][cap]overlay=0:0:shortest=1[v]"
+    )
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(stitched), "-i", str(voice),
