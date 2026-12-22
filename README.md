@@ -4,7 +4,7 @@ A review-first production pipeline for vertical science explainers. It creates a
 
 ## Current production approach
 
-- Seven-scene science story, normally 125–155 spoken words (about one minute). OpenAlex research discovery is supplemented with Gemini Google Search grounding; the run requires a current cited research brief and refuses to generate a generic filler script if grounded script generation fails.
+- Seven-scene science story, normally 125–155 spoken words (about one minute). For the current Roman Space Telescope first-images topic, a NASA-sourced 143-word fallback story uses 14 distinct shot searches and three NASA primary-source links when Gemini script generation is quota-limited. OpenAlex research discovery is supplemented with Gemini Google Search grounding; the run prefers a current Google Search-grounded brief, but if Gemini quota is exhausted it can fall back to linked OpenAlex scholarly records, explicitly labelled for human fact-checking.
 - Two distinct explanatory visual beats per scene (14 total): relevant stock footage first, then short Gemini-generated video, relevant NASA/Wikimedia stills, Gemini-generated images, and finally original designed explanatory artwork.
 - Still images receive slow camera movement so the result remains an explainer rather than a static slideshow.
 - Full phrase-level narration subtitles are timed to the synthesized speech, burned into the video, and saved as seven SRT sidecars; short scene headings remain separate.
