@@ -78,7 +78,13 @@ jobs:
           assert len(sample["scenes"]) == 7
           assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
-          print("Research fallback storyboard preflight passed.")
+          assert sample["generation_model"] == "NASA-source-specific editorial fallback"
+          assert "Roman" in sample["title"]
+          roman_queries = [shot["search_query"] for scene in sample["scenes"] for shot in scene["shots"]]
+          assert len(set(roman_queries)) == 14, "Roman fallback must use 14 distinct, scene-specific visual searches"
+          assert len(sample["research_sources"]) >= 3
+          assert "300 million stars" in " ".join(scene["narration"] for scene in sample["scenes"]).lower()
+          print("NASA Roman topic-specific fallback preflight passed:", sample["narration_word_count"])
 
           hubble = build_fallback_script("NASA's Hubble Catches an Exploding Star", [])
           assert hubble["generation_model"] == "researched-topic-fallback"
