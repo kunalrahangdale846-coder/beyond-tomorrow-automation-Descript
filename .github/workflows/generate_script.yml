@@ -206,7 +206,7 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
-          print(f'Scenes: {len(scenes)} | downloaded/generated visual assets: {len(assets)} | credited: {len(credits)}')
+          print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
 
