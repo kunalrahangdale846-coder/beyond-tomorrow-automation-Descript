@@ -118,7 +118,10 @@ jobs:
           assert "nebula gas cloud" in [query.lower() for query in nebula_queries]
           assert "nebula star field" in [query.lower() for query in nebula_queries]
           assert "red galaxy deep field" in [query.lower() for query in red_dot_queries]
-          print("Visual-query expansion preflight passed:", expanded, technical, optics, hubble_queries, supernova_queries, nebula_queries, red_dot_queries)
+          sunshield_queries = visual_query_variants({"search_query": "spacecraft sunshield reflective foil"})
+          assert "spacecraft sunshield deployment" in [query.lower() for query in sunshield_queries]
+          assert "satellite thermal blanket gold foil" in [query.lower() for query in sunshield_queries]
+          print("Visual-query expansion preflight passed:", expanded, technical, optics, hubble_queries, supernova_queries, nebula_queries, red_dot_queries, sunshield_queries)
 
           test_queries = [
               "gravitational lensing starlight",
