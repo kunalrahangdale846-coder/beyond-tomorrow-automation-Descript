@@ -98,6 +98,17 @@ jobs:
                      for scene in hubble["scenes"] for shot in scene["shots"])
           print("Hubble topic-specific fallback preflight passed:", hubble["narration_word_count"])
 
+          lrd = build_fallback_script("NASA Webb Little Red Dots and the QSO1 black hole", [])
+          assert lrd["generation_model"] == "NASA-source-specific Little Red Dot editorial fallback"
+          assert len(lrd["scenes"]) == 7
+          assert all(len(scene["shots"]) == 2 for scene in lrd["scenes"])
+          assert 125 <= lrd["narration_word_count"] <= 155
+          assert len(lrd["research_sources"]) >= 3
+          lrd_queries = [shot["search_query"] for scene in lrd["scenes"] for shot in scene["shots"]]
+          assert len(set(lrd_queries)) == 14
+          assert "first stars" not in lrd["title"].lower()
+          print("NASA QSO1 / Little Red Dot storyboard preflight passed:", lrd["narration_word_count"])
+
           from render_video import create_fallback_visual, create_thumbnail, visual_query_variants
 
           expanded = visual_query_variants({
@@ -161,7 +172,7 @@ jobs:
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          VIDEO_TOPIC: ${{ inputs.topic }}
+          VIDEO_TOPIC: ${{ inputs.topic || 'NASA Webb Little Red Dots and the QSO1 black hole' }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
@@ -195,6 +206,7 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import re
           import subprocess
           from pathlib import Path
 
@@ -283,6 +295,29 @@ jobs:
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
           print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
                 f'{len(still_assets)} still images/illustrations: PASS')
+          topic = str(script.get('selected_topic', '')).lower()
+          if 'little red dot' in topic or 'qso1' in topic:
+              curated = list(assets_dir.glob('nasa_curated_scene_*'))
+              curated_videos = [p for p in curated if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}]
+              if len(curated) < 13 or not curated_videos:
+                  raise SystemExit(
+                      f'QSO1 film requires 13 curated NASA media assets including a moving clip; found {len(curated)} assets and {len(curated_videos)} videos.'
+                  )
+              print(f'NASA visual quality gate: {len(curated)} curated NASA assets including {len(curated_videos)} moving clip(s): PASS')
+
+          audio_check = subprocess.run(
+              ['ffmpeg', '-hide_banner', '-i', required[0], '-map', '0:a:0',
+               '-af', 'volumedetect', '-f', 'null', '-'],
+              capture_output=True, text=True, check=True,
+          )
+          volume_match = re.search(r'max_volume:\s*(-?\d+(?:\.\d+)?) dB', audio_check.stderr)
+          if not volume_match:
+              raise SystemExit('Could not measure rendered audio peak; refusing an unchecked audio track.')
+          peak_db = float(volume_match.group(1))
+          if peak_db > -0.1:
+              raise SystemExit(f'Audio peak is too close to digital clipping: {peak_db:.2f} dB')
+          print(f'Audio peak check: {peak_db:.2f} dBFS; no digital clipping: PASS')
+
           subtitle_files = sorted(assets_dir.glob('subtitles_*.srt'))
           if len(subtitle_files) != 7 or any(p.stat().st_size < 20 for p in subtitle_files):
               raise SystemExit('Expected seven non-empty timed narration subtitle files.')

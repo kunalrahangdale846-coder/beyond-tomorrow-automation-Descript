@@ -452,6 +452,115 @@ def _build_roman_first_images_fallback(topic: str) -> dict[str, Any]:
     return data
 
 
+
+def _build_little_red_dots_fallback(topic: str) -> dict[str, Any]:
+    """NASA-primary-source editorial storyboard about Webb's QSO1 Little Red Dot result."""
+    narrations = [
+        "Webb’s images are full of tiny red lights from the early universe. Astronomers call many of them Little Red Dots.",
+        "They are compact, unusually red objects seen when the cosmos was young. Their true nature has been a puzzle.",
+        "One example, QSO1, sits behind the galaxy cluster Abell 2744. The cluster’s gravity magnifies it and makes three images.",
+        "Webb’s NIRSpec instrument mapped gas moving around QSO1. Blue and orange regions show gas moving toward us and away.",
+        "The pattern reveals orderly, Keplerian rotation around a central point: evidence for a black hole weighing about fifty million Suns.",
+        "That black hole makes up at least two-thirds of QSO1’s measured mass, an astonishing proportion compared with nearby galaxies.",
+        "One object cannot explain every red dot. Webb’s next observations will test how these strange early black holes and galaxies formed.",
+    ]
+    captions = [
+        "THE LITTLE RED DOTS", "A COSMIC MYSTERY", "ONE DOT, THREE IMAGES",
+        "MAPPING THE MOTION", "FIFTY MILLION SUNS", "A BLACK HOLE TOO BIG?",
+        "THE MYSTERY CONTINUES",
+    ]
+    deliveries = ["curious", "wonder", "explanatory", "urgent", "emphatic", "reflective", "warm"]
+    directions = [
+        "Open on a real Webb deep-field observation and identify tiny red sources against a crowded galaxy field.",
+        "Show the six-object Webb Little Red Dots sample and move into one unusually compact red source.",
+        "Explain QSO1 behind Abell 2744: foreground cluster lensing creates three observed images of one background source.",
+        "Show the actual NIRSpec integral-field velocity map and a short turntable animation of the NIRSpec instrument.",
+        "Focus on the measured blue/red velocity pattern and a clearly labelled illustrative black-hole model.",
+        "Return to the actual QSO1 velocity map and show the scale of the inferred central black hole.",
+        "Pull back to the Webb sample and end on the telescope that will keep studying the early universe.",
+    ]
+    shot_queries = [
+        ["Webb NIRCam Abell 2744 QSO1 deep field", "James Webb Space Telescope segmented gold mirror illustration"],
+        ["Webb six Little Red Dots NIRCam image", "QSO1A Little Red Dot red source Webb NIRCam"],
+        ["Abell 2744 QSO1A QSO1B QSO1C lensed images", "QSO1A gravitational lens galaxy cluster Webb close view"],
+        ["NASA NIRSpec instrument turntable animation", "QSO1 NIRSpec IFU gas velocity map blue orange"],
+        ["QSO1 gas Keplerian rotation velocity map", "black hole accretion disk central mass scientific illustration"],
+        ["QSO1 50 million solar mass black hole velocity map", "James Webb QSO1 red source NIRCam image"],
+        ["Webb Little Red Dots six object NIRCam sample", "James Webb telescope mirror deep space illustration"],
+    ]
+    source_records = [
+        {
+            "title": "NASA — Little Red Dot Abell2744-QSO1 (NIRCam Image)",
+            "year": "2026", "type": "NASA primary-source image and science description",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
+        },
+        {
+            "title": "NASA — Little Red Dot Abell2744-QSO1a (NIRCam Image with NIRSpec IFU Velocity Map)",
+            "year": "2026", "type": "NASA primary-source data visualization",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1a-nircam-image-with-nirspec-ifu-velocity-map/",
+        },
+        {
+            "title": "NASA — Little Red Dots (NIRCam Image)",
+            "year": "2025", "type": "NASA primary-source survey image",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dots-nircam-image/",
+        },
+    ]
+    facts = [
+        "NASA describes QSO1 as a prototypical Little Red Dot in the early universe. The category includes multiple objects; do not imply every red dot is identical.",
+        "NASA's sample page says spectroscopic data for some Little Red Dots suggests many are accreting black holes, while further study is required.",
+        "NASA identifies QSO1 as magnified and triply imaged by the foreground galaxy cluster Abell 2744.",
+        "NASA explains that NIRSpec's integral-field unit measured hydrogen-gas velocities using Doppler shifts; blue and orange show motion toward and away.",
+        "NASA reports Keplerian rotation around a central point and calculates a black-hole mass of roughly 50 million solar masses for QSO1.",
+        "NASA states the black hole is at least two-thirds of the total mass of QSO1. This result is for one object, not all Little Red Dots.",
+        "NASA's Little Red Dots sample notes that more study is required. Keep possible explanations separate from established measurements.",
+    ]
+    scenes = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(shot_queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Use genuine NASA/Webb imagery or the named NASA instrument animation for {query}. "
+                    f"{'Wide establishing composition' if shot_index == 0 else 'Different close-up or explanatory angle'}. "
+                    "Portrait 9:16 edit, preserve scientific image detail, slow deliberate camera move, "
+                    "no fake archival footage. Any model illustration must be labelled illustrative."
+                ),
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": facts[index] + " Source: " + source_records[min(index, 2)]["url"],
+            "shots": shots,
+        })
+    data = {
+        "title": "Webb Found a 50-Million-Solar-Mass Black Hole in a Little Red Dot",
+        "hook": "A tiny red dot may hide a black hole weighing fifty million Suns.",
+        "description": (
+            "NASA's James Webb Space Telescope has revealed a remarkable black hole inside the early-universe object "
+            "Abell2744-QSO1, one of the mysterious Little Red Dots. We follow the real Webb images and gas-velocity "
+            "measurements, while keeping this result distinct from what is still unknown about the wider population."
+        ),
+        "tags": [
+            "James Webb Space Telescope", "NASA Webb", "Little Red Dots", "QSO1",
+            "black hole", "early universe", "NIRSpec", "astronomy", "science documentary",
+        ],
+        "scenes": scenes,
+        "generation_model": "NASA-source-specific Little Red Dot editorial fallback",
+        "research_sources": source_records,
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"NASA Little Red Dot / QSO1 editorial fallback validated: {count} words, "
+        f"{len(source_records)} NASA primary sources.",
+        flush=True,
+    )
+    return data
+
+
 def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str]:
     """Extract meaningful subject words; discard headline glue and generic shot directions."""
     stop = {
@@ -478,6 +587,8 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         str(source.get("title", "")) + " " + str(source.get("abstract", "")[:500])
         for source in sources[:3]
     )).lower()
+    if "little red dot" in searchable_topic or "qso1" in searchable_topic:
+        return _build_little_red_dots_fallback(topic)
     if "hubble" in searchable_topic and any(
         term in searchable_topic for term in ("supernova", "exploding star", "exploding")
     ):
@@ -817,90 +928,95 @@ def main() -> None:
     finally:
         client.close()
 
-    print(f"Researching topic with OpenAlex: {topic}", flush=True)
-    sources = research_topic(topic)
-    print(f"Research sources with abstracts: {len(sources)}", flush=True)
-    try:
-        research_client = make_genai_client()
+    if "little red dot" in topic.lower() or "qso1" in topic.lower():
+        print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
+        data = _build_little_red_dots_fallback(topic)
+        model = data["generation_model"]
+    else:
+        print(f"Researching topic with OpenAlex: {topic}", flush=True)
+        sources = research_topic(topic)
+        print(f"Research sources with abstracts: {len(sources)}", flush=True)
         try:
-            grounded = research_with_google_search(research_client, topic)
-        finally:
-            research_client.close()
-        research_label = "Google Search-grounded primary-source research brief"
-        research_type = "primary-source research synthesis"
-        print("Using Gemini Google Search-grounded research.", flush=True)
-    except Exception as exc:
-        # Gemini quota/availability must not block a sourced documentary draft.
-        # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
-        scholarly = [
-            {"title": item["title"], "url": item["url"]}
-            for item in sources
-            if str(item.get("url", "")).startswith("https://")
-        ]
-        if len(scholarly) < 3:
-            raise RuntimeError(
-                "Gemini grounding failed and fewer than three linked scholarly records "
-                "were available; refusing to generate an unsupported science script."
-            ) from exc
-        grounded = {
-            "summary": (
-                "Gemini Google Search grounding was unavailable for this run. This brief uses "
-                "the linked OpenAlex scholarly records and their abstracts as a limited research "
-                "basis. Treat claims as a cautious synthesis of those papers; verify current "
-                "mission/status facts against the original agency sources before publication. "
-                "A news headline is used only for topic discovery, never as scientific proof."
-            ),
-            "sources": scholarly,
-            "model": "OpenAlex scholarly-record fallback",
-        }
-        research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
-        research_type = "scholarly-record synthesis; human fact-check required"
-        print(
-            f"Gemini research unavailable ({str(exc)[:220]}). "
-            f"Continuing with {len(scholarly)} linked scholarly records.",
-            flush=True,
+            research_client = make_genai_client()
+            try:
+                grounded = research_with_google_search(research_client, topic)
+            finally:
+                research_client.close()
+            research_label = "Google Search-grounded primary-source research brief"
+            research_type = "primary-source research synthesis"
+            print("Using Gemini Google Search-grounded research.", flush=True)
+        except Exception as exc:
+            # Gemini quota/availability must not block a sourced documentary draft.
+            # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
+            scholarly = [
+                {"title": item["title"], "url": item["url"]}
+                for item in sources
+                if str(item.get("url", "")).startswith("https://")
+            ]
+            if len(scholarly) < 3:
+                raise RuntimeError(
+                    "Gemini grounding failed and fewer than three linked scholarly records "
+                    "were available; refusing to generate an unsupported science script."
+                ) from exc
+            grounded = {
+                "summary": (
+                    "Gemini Google Search grounding was unavailable for this run. This brief uses "
+                    "the linked OpenAlex scholarly records and their abstracts as a limited research "
+                    "basis. Treat claims as a cautious synthesis of those papers; verify current "
+                    "mission/status facts against the original agency sources before publication. "
+                    "A news headline is used only for topic discovery, never as scientific proof."
+                ),
+                "sources": scholarly,
+                "model": "OpenAlex scholarly-record fallback",
+            }
+            research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
+            research_type = "scholarly-record synthesis; human fact-check required"
+            print(
+                f"Gemini research unavailable ({str(exc)[:220]}). "
+                f"Continuing with {len(scholarly)} linked scholarly records.",
+                flush=True,
+            )
+        citation_lines = "\n".join(
+            f"- {item['title']}: {item['url']}" for item in grounded["sources"]
         )
-    citation_lines = "\n".join(
-        f"- {item['title']}: {item['url']}" for item in grounded["sources"]
-    )
-    sources.append({
-        "title": research_label,
-        "year": str(datetime.now(timezone.utc).year),
-        "authors": f"Research synthesis ({grounded['model']})",
-        "type": research_type,
-        "url": "; ".join(item["url"] for item in grounded["sources"]),
-        "abstract": grounded["summary"] + "\n\nCited sources:\n" + citation_lines,
-    })
-    try:
-        data, model = generate_script(topic, sources)
-    except Exception as exc:
-        if "roman" in topic.lower() and any(
-            term in topic.lower() for term in ("first image", "first light", "telescope")
-        ):
-            print(
-                f"Gemini script generation failed ({str(exc)[:220]}); "
-                "using the NASA-source-specific Roman first-images storyboard.",
-                flush=True,
-            )
-            data = _build_roman_first_images_fallback(topic)
-            model = data["generation_model"]
-        elif "hubble" in topic.lower() and any(
-            term in topic.lower() for term in ("supernova", "exploding star", "exploding")
-        ):
-            print(
-                f"Gemini script generation failed ({str(exc)[:220]}); using the narrow, researched Hubble fallback.",
-                flush=True,
-            )
-            data = _build_hubble_supernova_fallback(topic)
-            model = data["generation_model"]
-        else:
-            print(
-                f"Gemini script generation unavailable ({str(exc)[:220]}). "
-                "Building the cautious research-template fallback from linked scholarly records.",
-                flush=True,
-            )
-            data = build_fallback_script(topic, sources)
-            model = data["generation_model"]
+        sources.append({
+            "title": research_label,
+            "year": str(datetime.now(timezone.utc).year),
+            "authors": f"Research synthesis ({grounded['model']})",
+            "type": research_type,
+            "url": "; ".join(item["url"] for item in grounded["sources"]),
+            "abstract": grounded["summary"] + "\n\nCited sources:\n" + citation_lines,
+        })
+        try:
+            data, model = generate_script(topic, sources)
+        except Exception as exc:
+            if "roman" in topic.lower() and any(
+                term in topic.lower() for term in ("first image", "first light", "telescope")
+            ):
+                print(
+                    f"Gemini script generation failed ({str(exc)[:220]}); "
+                    "using the NASA-source-specific Roman first-images storyboard.",
+                    flush=True,
+                )
+                data = _build_roman_first_images_fallback(topic)
+                model = data["generation_model"]
+            elif "hubble" in topic.lower() and any(
+                term in topic.lower() for term in ("supernova", "exploding star", "exploding")
+            ):
+                print(
+                    f"Gemini script generation failed ({str(exc)[:220]}); using the narrow, researched Hubble fallback.",
+                    flush=True,
+                )
+                data = _build_hubble_supernova_fallback(topic)
+                model = data["generation_model"]
+            else:
+                print(
+                    f"Gemini script generation unavailable ({str(exc)[:220]}). "
+                    "Building the cautious research-template fallback from linked scholarly records.",
+                    flush=True,
+                )
+                data = build_fallback_script(topic, sources)
+                model = data["generation_model"]
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
     script_path = OUT / "script.json"

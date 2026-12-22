@@ -19,7 +19,7 @@ import edge_tts
 import requests
 from google import genai
 from google.genai import types
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -50,6 +50,7 @@ _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
 _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
+_CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 
 
@@ -874,6 +875,175 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return None
 
 
+
+_LRD_NASA_SOURCES = {
+    "qso1_field": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=960&w=1280",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
+        "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
+    },
+    "velocity": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR4GASQNXTAJGPAFSH2SYSGW.png?crop=faces%2Cfocalpoint&fit=clip&h=782&w=1564",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1a-nircam-image-with-nirspec-ifu-velocity-map/",
+        "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
+    },
+    "lrd_mosaic": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2025/01/STScI-01JFJZNJSD2VR3V9ME4RTRG2RD.png?crop=faces%2Cfocalpoint&fit=clip&h=1032&w=1548",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dots-nircam-image/",
+        "credit": "NASA, ESA, CSA, STScI, Dale Kocevski (Colby College)",
+    },
+    "jwst": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/outreach/migrated/2015/STScI-01H8MP9X8G2ERPRXXK5325JSSZ.png?crop=faces%2Cfocalpoint&fit=clip&h=2880&w=2880",
+        "page": "https://science.nasa.gov/asset/webb/james-webb-space-telescope-front-view/",
+        "credit": "NASA, ESA, CSA, Northrop Grumman",
+    },
+}
+_LRD_NIRSPEC_VIDEO_URL = "https://svs.gsfc.nasa.gov/vis/a010000/a013500/a013597/NIRSPEC_TT.mp4"
+_LRD_NIRSPEC_VIDEO_PAGE = "https://svs.gsfc.nasa.gov/13597"
+_LRD_ASSET_PLAN = {
+    (1, 1): ("qso1_field", None, "QSO1 • NIRCam deep field"),
+    (1, 2): ("jwst", None, "James Webb Space Telescope • artist illustration"),
+    (2, 1): ("lrd_mosaic", None, "Six Little Red Dots • Webb sample"),
+    (2, 2): ("lrd_mosaic", (0.34, 0.00, 0.66, 0.50), "NGDEEP 4321 • one red source"),
+    (3, 1): ("qso1_field", None, "QSO1A, QSO1B and QSO1C • lensed images"),
+    (3, 2): ("qso1_field", (0.75, 0.00, 1.00, 0.34), "QSO1A • magnified source"),
+    (4, 2): ("velocity", None, "NIRSpec / IFU • measured gas velocity"),
+    (5, 1): ("velocity", (0.48, 0.00, 1.00, 1.00), "Toward / away • velocity map"),
+    (6, 1): ("velocity", None, "QSO1 • Keplerian gas rotation"),
+    (6, 2): ("qso1_field", (0.75, 0.00, 1.00, 0.34), "QSO1A • Webb infrared image"),
+    (7, 1): ("lrd_mosaic", None, "Six Webb Little Red Dot sources"),
+    (7, 2): ("jwst", None, "Webb • observing the early universe"),
+}
+
+
+def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
+    """Present a real NASA landscape observation in portrait without cropping away its science."""
+    original = source.convert("RGB")
+    background = ImageOps.fit(
+        original, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+    ).filter(ImageFilter.GaussianBlur(42))
+    background = ImageEnhance.Brightness(background).enhance(0.30).convert("RGBA")
+    canvas = Image.alpha_composite(background, Image.new("RGBA", (W, H), (2, 7, 20, 110)))
+    draw = ImageDraw.Draw(canvas)
+    foreground = original.copy()
+    foreground.thumbnail((W - 72, 1160), Image.Resampling.LANCZOS)
+    x = (W - foreground.width) // 2
+    y = (H - foreground.height) // 2 - 20
+    draw.rounded_rectangle(
+        (x - 7, y - 7, x + foreground.width + 7, y + foreground.height + 7),
+        radius=20, fill=(4, 12, 28, 245), outline=(120, 193, 238, 220), width=3,
+    )
+    canvas.alpha_composite(foreground.convert("RGBA"), (x, y))
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((48, 260, W - 48, 330), radius=18, fill=(4, 18, 39, 225))
+    draw.text((72, 281), label.upper()[:54], font=font(25, True), fill=(220, 239, 255, 255))
+    draw.text((54, 1660), "NASA • JAMES WEBB SPACE TELESCOPE",
+              font=font(22, True), fill=(164, 212, 246, 255))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(destination, "JPEG", quality=94, optimize=True)
+
+
+def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
+    """One clearly labelled illustrative diagram; not presented as telescope imagery."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    random.seed(5062026)
+    image = Image.new("RGB", (W, H), (3, 7, 20))
+    draw = ImageDraw.Draw(image)
+    for y in range(H):
+        fade = int(4 + 14 * (y / H))
+        draw.line((0, y, W, y), fill=(fade, fade + 4, fade + 18))
+    for _ in range(420):
+        x, y = random.randrange(W), random.randrange(H)
+        radius = random.choice((1, 1, 2, 2))
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(105, 135, 172))
+    cx, cy = W // 2, 850
+    for radius in (390, 300, 220):
+        draw.ellipse((cx-radius, cy-radius*0.42, cx+radius, cy+radius*0.42),
+                     outline=(65, 130, 190), width=4)
+    draw.ellipse((cx-365, cy-118, cx+365, cy+118), outline=(255, 139, 52), width=34)
+    draw.ellipse((cx-315, cy-90, cx+315, cy+90), outline=(255, 206, 117), width=12)
+    draw.ellipse((cx-115, cy-115, cx+115, cy+115),
+                 fill=(0, 0, 4), outline=(255, 230, 174), width=5)
+    draw.ellipse((cx-134, cy-134, cx+134, cy+134), outline=(115, 196, 247), width=5)
+    for angle in range(0, 360, 18):
+        a = math.radians(angle)
+        px, py = cx + int(410 * math.cos(a)), cy + int(160 * math.sin(a))
+        draw.ellipse((px-5, py-5, px+5, py+5), fill=(255, 196, 122))
+    draw.text((66, 360), "A BLACK HOLE AT THE CENTRE", font=font(42, True),
+              fill=(238, 245, 255))
+    draw.text((66, 430), "50 MILLION SOLAR MASSES", font=font(35, True),
+              fill=(255, 196, 112))
+    draw.text((66, 1510), "ILLUSTRATIVE MODEL • NOT A DIRECT IMAGE", font=font(24, True),
+              fill=(172, 198, 221))
+    draw.text((66, 1570), "QSO1 • inferred from the measured gas motion", font=font(22),
+              fill=(172, 198, 221))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=94, optimize=True)
+    return destination
+
+
+def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
+    """Download a predetermined NASA source matched to each QSO1 narration beat."""
+    if (scene_no, shot_no) == (4, 1):
+        target = ASSETS / "nasa_curated_scene_04_shot_01.mp4"
+        if not target.exists() or target.stat().st_size < 100_000:
+            safe_download(
+                _LRD_NIRSPEC_VIDEO_URL, target, max_bytes=35_000_000,
+                max_seconds=40, timeout=(10, 25),
+            )
+        media_duration(target)
+        add_credit(
+            "NASA scientific visualization video", target.name,
+            "NASA Goddard Space Flight Center Scientific Visualization Studio",
+            "Michael McClare; animation by Jonathan North",
+            "NASA media; verify any contractor/third-party restrictions before publication",
+            _LRD_NIRSPEC_VIDEO_PAGE,
+            "NIRSpec instrument turntable animation; instrument B-roll, not QSO1 observational footage.",
+        )
+        return target, "video"
+
+    if (scene_no, shot_no) == (5, 2):
+        target = create_lrd_black_hole_diagram(scene_no, shot_no)
+        add_credit(
+            "Original explanatory illustration", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated artwork", "Not applicable",
+            "Clearly labelled illustrative black-hole model; not a NASA image or observation.",
+        )
+        return target, "image"
+
+    source_key, crop_box, label = _LRD_ASSET_PLAN[(scene_no, shot_no)]
+    metadata = _LRD_NASA_SOURCES[source_key]
+    cache_dir = OUT / "source_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    source_path = cache_dir / f"{source_key}.png"
+    if not source_path.exists() or source_path.stat().st_size < 10_000:
+        safe_download(
+            metadata["url"], source_path, max_bytes=30_000_000,
+            max_seconds=30, timeout=(8, 20),
+        )
+    with Image.open(source_path) as opened:
+        opened.verify()
+    with Image.open(source_path) as opened:
+        source_image = opened.convert("RGB")
+    if crop_box:
+        width, height = source_image.size
+        left, top, right, bottom = crop_box
+        source_image = source_image.crop((
+            int(left * width), int(top * height),
+            max(int((left + 0.01) * width), int(right * width)),
+            max(int((top + 0.01) * height), int(bottom * height)),
+        ))
+    target = ASSETS / f"nasa_curated_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    _compose_curated_portrait(source_image, target, label)
+    add_credit(
+        "NASA image or illustration", target.name, "NASA / James Webb Space Telescope",
+        metadata["credit"],
+        "NASA media; check the NASA item page for any third-party restrictions and attribution requirements",
+        metadata["page"], f"Authentic NASA source with a portrait editorial crop. Source: {source_key}.",
+    )
+    return target, "image"
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
@@ -963,7 +1133,16 @@ def discard_visual(path: Path) -> None:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Use relevant footage first, then generated video, relevant stills, Gemini art, and designed art."""
+    """Select authenticated NASA media for the QSO1 film; use discovery for other topics."""
+    if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
+        curated_path, curated_kind = curated_lrd_visual(scene_no, shot_no)
+        print(
+            f"CURATED NASA VISUAL READY scene {scene_no}, shot {shot_no}: "
+            f"{curated_path.name} ({curated_kind})",
+            flush=True,
+        )
+        return curated_path, curated_kind
+
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
@@ -1249,23 +1428,32 @@ def make_ambient_bed(duration: float) -> Path:
         )
         return supplied
     target = OUT / "generated_ambient_bed.mp3"
-    # A restrained original tonal bed; not an external copyrighted music track.
+    # Original cinematic synth bed: layered harmonics, slow evolving upper tones and soft echo.
+    # No external recording or copyrighted commercial track is used.
     source = (
-        "aevalsrc=0.030*sin(2*PI*55*t)+0.019*sin(2*PI*82.41*t)+"
-        "0.010*sin(2*PI*110*t)+0.006*sin(2*PI*164.82*t):s=48000:d="
-        + f"{duration + 5:.3f}"
+        "aevalsrc=exprs='"
+        "0.026*sin(2*PI*55*t)+0.020*sin(2*PI*82.41*t)+"
+        "0.016*sin(2*PI*110*t)+0.012*sin(2*PI*164.81*t)+"
+        "0.008*sin(2*PI*220*t)*(0.55+0.45*sin(2*PI*0.075*t))+"
+        "0.005*sin(2*PI*329.63*t)*(0.55+0.45*sin(2*PI*0.055*t))+"
+        "0.0035*sin(2*PI*440*t)*(0.55+0.45*sin(2*PI*0.045*t))"
+        "':s=48000:d=" + f"{duration + 5:.3f}"
     )
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "lavfi", "-i", source,
-        "-af", "lowpass=f=650,afade=t=in:st=0:d=2,"
-        f"afade=t=out:st={max(0, duration - 3):.3f}:d=3,volume=0.55",
-        "-c:a", "libmp3lame", "-b:a", "160k", str(target),
+        "-af", "highpass=f=38,lowpass=f=1800,"
+        "aecho=0.8:0.65:220|440:0.18|0.10,"
+        "afade=t=in:st=0:d=2,"
+        f"afade=t=out:st={max(0, duration - 3):.3f}:d=3,volume=1.15",
+        "-c:a", "libmp3lame", "-b:a", "192k", str(target),
     ])
     add_credit(
-        "Procedurally generated ambient audio", target.name, "Beyond Tomorrow renderer",
-        "Beyond Tomorrow", "Original generated audio; generated by FFmpeg oscillator synthesis",
-        "Not applicable", "Low-level ambient bed; not a commercial music recording.",
+        "Original procedurally generated cinematic synth score", target.name,
+        "Beyond Tomorrow renderer", "Beyond Tomorrow",
+        "Original generated audio; no external recording or commercial music sample",
+        "Not applicable",
+        "Layered harmonic pad with slow evolving tones and soft echo; mixed below narration with voice-sidechain ducking.",
     )
     return target
 
@@ -1301,8 +1489,9 @@ def assemble_scenes(scenes: list[Path]) -> Path:
     music = make_ambient_bed(total)
     music_input_index = len(scenes)
     command += ["-stream_loop", "-1", "-i", str(music)]
-    graph.append(f"[{music_input_index}:a]aresample=48000,volume=0.16,atrim=duration={total:.3f}[music]")
-    graph.append(f"[{audio_label}][music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
+    graph.append(f"[{music_input_index}:a]aresample=48000,volume=0.52,atrim=duration={total:.3f}[music]")
+    graph.append(f"[music][{audio_label}]sidechaincompress=threshold=0.035:ratio=7:attack=18:release=420[ducked_music]")
+    graph.append(f"[{audio_label}][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
 
     final = OUT / "beyond_tomorrow_short.mp4"
     command += [
@@ -1461,6 +1650,8 @@ async def main() -> None:
     if not script_path.exists():
         raise FileNotFoundError("output/script.json missing. Run main.py first.")
     script = json.loads(script_path.read_text(encoding="utf-8"))
+    global _CURRENT_TOPIC
+    _CURRENT_TOPIC = str(script.get("selected_topic", "")).lower()
     scenes = script.get("scenes", [])
     if len(scenes) != 7:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
