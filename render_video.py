@@ -821,16 +821,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     )
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Build a more human-sounding read with scene intent and phrase-level vocal variation."""
+    """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
-        "curious": (-1, 2),
-        "urgent": (2, 1),
-        "wonder": (-2, 4),
+        "curious": (-1, 5),
+        "urgent": (4, 3),
+        "wonder": (-3, 7),
         "explanatory": (0, 0),
-        "reflective": (-3, -2),
-        "emphatic": (-1, 3),
-        "warm": (-1, 1),
+        "reflective": (-4, -3),
+        "emphatic": (3, 5),
+        "warm": (-1, 2),
     }
     delivery = str(scene.get("delivery", "explanatory")).lower()
     rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
@@ -841,20 +841,28 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     if not phrases:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
+    print(
+        f"VOICE DELIVERY: scene={scene_no} style={delivery} "
+        f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
+        flush=True,
+    )
     pieces: list[Path] = []
     for phrase_no, phrase in enumerate(phrases, 1):
         rate = base_rate + rate_delta
         pitch = pitch_base
         if phrase.endswith("?"):
             pitch += 3
+            rate -= 1
         if phrase.endswith("!"):
             pitch += 4
             rate += 2
-        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only)\b", phrase, re.I):
+        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only|actually)\b", phrase, re.I):
             pitch += 2
-            rate -= 1
-        rate = max(-8, min(8, rate))
-        pitch = max(-6, min(7, pitch))
+            rate += 1
+        if phrase_no == 1 and re.match(r"^(look|imagine|what if|here is|here's)\b", phrase, re.I):
+            pitch += 2
+        rate = max(-10, min(10, rate))
+        pitch = max(-9, min(10, pitch))
         piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
         communicator = edge_tts.Communicate(
             phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
@@ -867,17 +875,19 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     if len(pieces) == 1:
         pieces[0].replace(path)
     else:
-        silence = ASSETS / f"voice_{scene_no:02}_pause.mp3"
-        run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-            "-t", "0.14", "-c:a", "libmp3lame", "-b:a", "96k", str(silence),
-        ])
         concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
         entries = []
         for index, piece in enumerate(pieces):
             entries.append(f"file '{piece.resolve().as_posix()}'")
             if index < len(pieces) - 1:
+                pause_seconds = 0.28 if phrases[index].endswith(("?", "!")) else 0.20
+                silence = ASSETS / f"voice_{scene_no:02}_pause_{index + 1:02}.mp3"
+                run([
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                    "-t", f"{pause_seconds:.2f}", "-c:a", "libmp3lame",
+                    "-b:a", "96k", str(silence),
+                ])
                 entries.append(f"file '{silence.resolve().as_posix()}'")
         concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
         run([
@@ -888,7 +898,6 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     return path
-
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
     """Minimal editorial captions: no opaque panel and no permanent brand banner."""
