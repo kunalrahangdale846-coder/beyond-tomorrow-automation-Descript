@@ -1491,7 +1491,7 @@ def assemble_scenes(scenes: list[Path]) -> Path:
     # FFmpeg filter pads are single-use, so explicitly split the voice signal.
     graph.append(f"[{audio_label}]asplit=2[voice_sc][voice_mix]")
     graph.append("[music][voice_sc]sidechaincompress=threshold=0.035:ratio=7:attack=18:release=420[ducked_music]")
-    graph.append("[voice_mix][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
+    graph.append("[voice_mix][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96,loudnorm=I=-18:TP=-1.0:LRA=7[finala]")
 
     final = OUT / "beyond_tomorrow_short.mp4"
     command += [
