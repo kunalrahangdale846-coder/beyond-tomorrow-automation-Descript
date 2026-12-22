@@ -403,90 +403,76 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate at most one Nano Banana image per scene with a hard 90-second deadline."""
-    global _AI_CLIENT, _AI_DISABLED_REASON
+    """Generate a high-quality 2K portrait still through the Gemini Interactions API."""
+    global _AI_DISABLED_REASON
     if not ENABLE_AI_IMAGES or not AI_KEY or _AI_DISABLED_REASON:
-        if _AI_DISABLED_REASON and scene_no == 1 and shot_no == 1:
-            print(f"Gemini image generation skipped for this run: {_AI_DISABLED_REASON}", flush=True)
         return None
 
     path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
-    if path.is_file() and path.stat().st_size > 1500:
+    if path.is_file() and path.stat().st_size > 10_000:
         return path
 
+    detailed_prompt = (
+        "Create a premium, photorealistic science-documentary image in portrait 9:16. "
+        "High-detail 2K editorial cinematography, one unmistakable focal subject, "
+        "scientifically plausible construction, natural materials and textures, "
+        "atmospheric depth, dramatic but credible lighting, strong composition readable "
+        "on a phone screen. No text, captions, labels, logos, watermarks or UI. "
+        "This is an illustrative visualization, not archival evidence. " + prompt
+    )
     try:
-        from google import genai
-        from google.genai import types
-
-        if _AI_CLIENT is None:
-            _AI_CLIENT = genai.Client(
-                api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=90_000),
-            )
-
-        detailed_prompt = (
-            "Create one premium cinematic science-documentary still in portrait 9:16. "
-            "Photorealistic editorial cinematography, one clear focal subject, physically "
-            "plausible details, rich natural textures, atmospheric depth, dramatic but "
-            "credible lighting, layered composition, readable on a phone screen. "
-            "No text, letters, captions, subtitles, labels, logos, watermarks or UI. "
-            "This is an illustrative visualization, not a claim of real archival footage. "
-            + prompt
+        print(f"Gemini 2K image request started for scene {scene_no}, shot {shot_no}.", flush=True)
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json={
+                "model": IMAGE_MODEL,
+                "input": [{"type": "text", "text": detailed_prompt}],
+                "response_format": {
+                    "type": "image", "aspect_ratio": "9:16", "image_size": "2K",
+                },
+            },
+            timeout=(15, 180),
         )
-        print(f"Gemini image request started for scene {scene_no}; deadline 90 seconds.", flush=True)
-        response = _AI_CLIENT.models.generate_content(
-            model=IMAGE_MODEL,
-            contents=detailed_prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-                image_config=types.ImageConfig(
-                    aspect_ratio="9:16",
-                    image_size="1K",
-                ),
-            ),
-        )
-
+        response.raise_for_status()
+        interaction = response.json()
         image_bytes = None
-        for candidate in (getattr(response, "candidates", None) or []):
-            content = getattr(candidate, "content", None)
-            for part in (getattr(content, "parts", None) or []):
-                inline = getattr(part, "inline_data", None)
-                data = getattr(inline, "data", None) if inline else None
-                if data:
-                    image_bytes = data
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "image" and part.get("data"):
+                    image_bytes = base64.b64decode(part["data"])
                     break
             if image_bytes:
                 break
-
         if not image_bytes:
-            raise RuntimeError("Gemini returned no image part")
-        if isinstance(image_bytes, str):
-            image_bytes = base64.b64decode(image_bytes)
-
+            raise RuntimeError(
+                "Gemini returned no image output. "
+                f"Status={interaction.get('status', 'unknown')}; id={interaction.get('id', 'n/a')}"
+            )
         with Image.open(io.BytesIO(image_bytes)) as image:
-            image.convert("RGB").save(path, "PNG")
+            image.convert("RGB").save(path, "PNG", optimize=True)
         with Image.open(path) as image:
             image.verify()
-
+            width, height = image.size
+        if width < 1000 or height < 1500:
+            raise RuntimeError(f"Gemini image resolution too low: {width}x{height}")
         add_credit(
-            "AI-generated image", path.name,
-            f"Google Gemini image generation ({IMAGE_MODEL})", "AI-generated",
-            "Check Google AI terms and disclose synthetic imagery where applicable",
+            "AI-generated image", path.name, f"Google Gemini image generation ({IMAGE_MODEL})",
+            "AI-generated", "Subject to Google Gemini API terms and billing",
             "https://ai.google.dev/gemini-api/docs/image-generation",
             "Illustrative AI-generated visual; not a real photograph or scientific observation.",
         )
-        print(f"AI IMAGE READY: {path}", flush=True)
+        print(f"GEMINI 2K IMAGE READY: {path} | {width}x{height}", flush=True)
         return path
     except Exception as exc:
         _AI_DISABLED_REASON = str(exc)[:300]
         path.unlink(missing_ok=True)
         print(
             f"Gemini image generation unavailable for this run: {_AI_DISABLED_REASON}. "
-            "Switching to licensed-source or original designed visuals.",
+            "Switching to original designed explanatory visuals.",
             flush=True,
         )
         return None
-
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     """Create a varied, topic-specific science infographic when every image source fails."""
