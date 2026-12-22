@@ -88,6 +88,43 @@ def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, s
     return fallback_topic, headlines
 
 
+def research_with_google_search(client: genai.Client, topic: str) -> dict[str, Any]:
+    """Build a current, source-linked research brief using Gemini's Google Search grounding."""
+    prompt = (
+        "Prepare a fact-checked research brief for a short public science documentary about: "
+        + topic
+        + ". Search the web and prioritize primary/authoritative sources: mission agencies "
+        "(NASA, ESA, NOAA), peer-reviewed papers, universities, and official observatories. "
+        "Cross-check the current mission status, dates, numerical claims, and scientific mechanism. "
+        "Clearly distinguish measured results from forecasts, interpretations, and artist concepts. "
+        "Do not treat a news headline as proof. Return a concise brief with 6-10 numbered factual "
+        "points, uncertainty/caveats, and source titles/URLs. If sources disagree, say so. Do not "
+        "invent a fact or source."
+    )
+    model = os.environ.get("RESEARCH_GROUNDING_MODEL", "gemini-3.8-flash").strip()
+    interaction = client.interactions.create(
+        model=model,
+        input=prompt,
+        tools=[{"type": "google_search"}],
+    )
+    summary = str(getattr(interaction, "output_text", "") or "").strip()
+    citations: list[dict[str, str]] = []
+    for step in (getattr(interaction, "steps", None) or []):
+        for block in (getattr(step, "content", None) or []):
+            for annotation in (getattr(block, "annotations", None) or []):
+                url = str(getattr(annotation, "url", "") or "").strip()
+                title = str(getattr(annotation, "title", "") or "Primary source").strip()
+                if url.startswith("https://") and url not in {item["url"] for item in citations}:
+                    citations.append({"title": title, "url": url})
+    if len(summary) < 300 or not citations:
+        raise RuntimeError(
+            "Grounded primary-source research did not return a sufficiently detailed brief "
+            "with source citations; refusing to create an unverified science script."
+        )
+    print(f"Grounded research brief ready: {len(citations)} cited web sources via {model}.", flush=True)
+    return {"summary": summary, "sources": citations, "model": model}
+
+
 def abstract_from_inverted_index(index: dict[str, list[int]] | None) -> str:
     if not index:
         return ""
@@ -688,6 +725,22 @@ def main() -> None:
     print(f"Researching topic with OpenAlex: {topic}", flush=True)
     sources = research_topic(topic)
     print(f"Research sources with abstracts: {len(sources)}", flush=True)
+    research_client = make_genai_client()
+    try:
+        grounded = research_with_google_search(research_client, topic)
+    finally:
+        research_client.close()
+    citation_lines = "\\n".join(
+        f"- {item['title']}: {item['url']}" for item in grounded["sources"]
+    )
+    sources.append({
+        "title": "Google Search-grounded primary-source research brief",
+        "year": str(datetime.now(timezone.utc).year),
+        "authors": f"Gemini grounded research ({grounded['model']})",
+        "type": "primary-source research synthesis",
+        "url": "; ".join(item["url"] for item in grounded["sources"]),
+        "abstract": grounded["summary"] + "\\n\nCited primary sources:\\n" + citation_lines,
+    })
     try:
         data, model = generate_script(topic, sources)
     except Exception as exc:
