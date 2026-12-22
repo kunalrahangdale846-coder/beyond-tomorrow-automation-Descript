@@ -38,6 +38,9 @@ PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
+ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "ktkP7Nsj67dw2zcplQYt").strip()
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
@@ -1193,8 +1196,140 @@ def srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
 
 
-async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
+def _write_subtitles_from_alignment(
+    narration: str,
+    phrases: list[str],
+    alignment: dict[str, Any] | None,
+    duration: float,
+    scene_no: int,
+) -> None:
+    """Create sentence-level subtitles from character timing when available."""
+    rows: list[tuple[float, float, str]] = []
+    if alignment:
+        characters = alignment.get("characters") or []
+        starts = alignment.get("character_start_times_seconds") or []
+        ends = alignment.get("character_end_times_seconds") or []
+        aligned_text = "".join(str(ch) for ch in characters)
+        if len(starts) == len(characters) == len(ends):
+            offset = aligned_text.find(narration)
+            if offset >= 0:
+                cursor = 0
+                for phrase in phrases:
+                    phrase_at = narration.find(phrase, cursor)
+                    if phrase_at < 0:
+                        rows = []
+                        break
+                    first = offset + phrase_at
+                    last = first + len(phrase) - 1
+                    if last >= len(ends):
+                        rows = []
+                        break
+                    begin = max(0.0, float(starts[first]))
+                    finish = max(begin + 0.12, float(ends[last]))
+                    rows.append((begin, min(duration, finish), phrase))
+                    cursor = phrase_at + len(phrase)
+
+    if len(rows) != len(phrases):
+        # Use measured audio duration if provider normalization changes the text map.
+        total_weight = max(1, sum(len(item) for item in phrases))
+        cursor = 0.0
+        for phrase in phrases:
+            share = duration * len(phrase) / total_weight
+            rows.append((cursor, min(duration, cursor + share), phrase))
+            cursor += share
+
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
+        for index, (begin, finish, text) in enumerate(rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+
+
+async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
+    """Generate a performed, lifelike narration take with character-level timing."""
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    # Gentle variation makes the same speaker sound like a presenter, not a metronome.
+    profiles = {
+        "curious": (0.38, 0.18, 0.98),
+        "urgent": (0.43, 0.22, 1.02),
+        "wonder": (0.34, 0.22, 0.95),
+        "explanatory": (0.48, 0.12, 0.98),
+        "reflective": (0.54, 0.08, 0.95),
+        "emphatic": (0.36, 0.24, 1.00),
+        "warm": (0.44, 0.16, 0.97),
+    }
+    stability, style, speed = profiles.get(delivery, profiles["explanatory"])
+    payload = {
+        "text": narration,
+        "model_id": ELEVENLABS_MODEL,
+        "voice_settings": {
+            "stability": stability,
+            "similarity_boost": 0.82,
+            "style": style,
+            "speed": speed,
+            "use_speaker_boost": True,
+        },
+        "apply_text_normalization": "auto",
+    }
+    endpoint = (
+        "https://api.elevenlabs.io/v1/text-to-speech/"
+        + ELEVENLABS_VOICE_ID + "/with-timestamps"
+    )
+    print(
+        f"ELEVENLABS VOICE: scene={scene_no} model={ELEVENLABS_MODEL} "
+        f"voice_id={ELEVENLABS_VOICE_ID} delivery={delivery}",
+        flush=True,
+    )
+
+    def request_audio() -> dict[str, Any]:
+        response = _SESSION.post(
+            endpoint,
+            params={"output_format": "mp3_44100_128"},
+            headers={
+                "xi-api-key": ELEVENLABS_API_KEY,
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=(12, 150),
+        )
+        if not response.ok:
+            raise RuntimeError(
+                f"ElevenLabs speech request failed with HTTP {response.status_code}: "
+                f"{response.text[:360]}"
+            )
+        return response.json()
+
+    result = await asyncio.to_thread(request_audio)
+    encoded_audio = result.get("audio_base64")
+    if not encoded_audio:
+        raise RuntimeError("ElevenLabs returned no audio_base64 payload")
+    audio = base64.b64decode(encoded_audio, validate=True)
+    if len(audio) < 1000:
+        raise RuntimeError("ElevenLabs returned an unexpectedly small narration file")
+    path.write_bytes(audio)
+    duration = media_duration(path)
+    alignment = result.get("alignment") or result.get("normalized_alignment")
+    _write_subtitles_from_alignment(narration, phrases, alignment, duration, scene_no)
+    add_credit(
+        "AI-generated human-style narration", path.name,
+        f"ElevenLabs API ({ELEVENLABS_MODEL})",
+        f"Licensed synthetic voice ({ELEVENLABS_VOICE_ID})",
+        "Generated using the configured ElevenLabs account; check applicable plan and commercial-use terms",
+        "https://elevenlabs.io/text-to-speech-api",
+        f"Expressive delivery: {delivery}; character-level timing used for SRT subtitles.",
+    )
+    return path
+
+
+async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
+    """Fallback narration when the more expressive voice service is not configured."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
         "curious": (-1, 5),
@@ -1215,7 +1350,7 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
     print(
-        f"VOICE DELIVERY: scene={scene_no} style={delivery} "
+        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
         f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
         flush=True,
     )
@@ -1279,11 +1414,39 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
     subtitle_text = "\n\n".join(
-        f"{index}\n{srt_timestamp(start)} --> {srt_timestamp(end)}\n{text}"
-        for index, (start, end, text) in enumerate(subtitle_rows, 1)
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
+        for index, (begin, finish, text) in enumerate(subtitle_rows, 1)
     ) + "\n"
     subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    add_credit(
+        "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
+        VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
+        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
+        f"Fallback delivery: {delivery}; sentence-level pacing and pauses.",
+    )
     return path
+
+
+async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Prefer expressive ElevenLabs narration and safely fall back to Edge TTS."""
+    if ELEVENLABS_API_KEY:
+        try:
+            return await _create_elevenlabs_voice(scene, scene_no)
+        except Exception as exc:
+            print(
+                f"ELEVENLABS FALLBACK for scene {scene_no}: {str(exc)[:360]}. "
+                "Using Edge TTS for this scene.",
+                flush=True,
+            )
+    else:
+        print(
+            "ELEVENLABS_API_KEY is not configured; using Edge TTS. "
+            "Add the repository Actions secret to enable the more lifelike narrator.",
+            flush=True,
+        )
+    return await _create_edge_tts_voice(scene, scene_no)
+
+
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
     """Minimal editorial captions: no opaque panel and no permanent brand banner."""

@@ -172,6 +172,9 @@ jobs:
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
+          ELEVENLABS_MODEL: eleven_v4
           VIDEO_TOPIC: ${{ inputs.topic || 'NASA Webb Little Red Dots and the QSO1 black hole' }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py

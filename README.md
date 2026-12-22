@@ -38,6 +38,10 @@ The artifact includes:
 - `asset_credits.txt` and `asset_credits.json`.
 - `assets/` — source media, generated visuals, narration and preview frames.
 
+## More natural narration
+
+The renderer can use **ElevenLabs v4** for a more lifelike, performed presenter voice. Enable it by adding an Actions secret named `ELEVENLABS_API_KEY` under the repository's **Settings → Secrets and variables → Actions**. The default voice is **Lawrence — Bright and Informative**. You can override it with an Actions variable named `ELEVENLABS_VOICE_ID` after auditioning a voice in ElevenLabs. Character-level timing from the API is used to align the sentence subtitles. If the secret is absent or the service is unavailable, the existing Edge TTS voice remains the fallback.
+
 ## Review before publication
 
 A green workflow result means technical checks passed; it does not prove that the video is editorially excellent, scientifically flawless, or guaranteed to perform well. Before uploading, watch the complete MP4 and check:
