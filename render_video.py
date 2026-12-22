@@ -27,6 +27,7 @@ ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-nano-banana-3").strip()
+PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -144,6 +145,63 @@ def relevant_nasa_item(query: str, metadata: dict) -> bool:
     title = str(metadata.get("title", "")).lower()
     title_matches = sum(1 for token in tokens if token in title)
     return title_matches >= 1 or relevance_score(query, metadata) >= 2
+
+
+def pexels_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Fetch a portrait stock-video clip from Pexels when an API key is configured."""
+    if not PEXELS_API_KEY:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://api.pexels.com/videos/search",
+            params={"query": query, "orientation": "portrait", "per_page": 12},
+            headers={"Authorization": PEXELS_API_KEY},
+            timeout=(6, 12),
+        )
+        response.raise_for_status()
+        videos = response.json().get("videos", [])
+        query_terms = {
+            token for token in re.findall(r"[a-z0-9]+", query.lower())
+            if len(token) > 3 and token not in {"video", "footage", "science", "shot", "view"}
+        }
+        ranked = []
+        for item in videos:
+            usable = [
+                file for file in item.get("video_files", [])
+                if file.get("file_type") == "video/mp4"
+                and file.get("link") and int(file.get("height") or 0) >= 720
+            ]
+            if not usable:
+                continue
+            chosen = max(usable, key=lambda file: (
+                int(file.get("height") or 0) >= int(file.get("width") or 0),
+                int(file.get("height") or 0), int(file.get("width") or 0)
+            ))
+            description = str(item.get("url", "")) + " " + str(item.get("user", {}).get("name", ""))
+            score = sum(1 for token in query_terms if token in description.lower())
+            ranked.append((score, chosen, item))
+        ranked.sort(key=lambda row: (row[0], int(row[1].get("height") or 0)), reverse=True)
+        for score, chosen, item in ranked[:4]:
+            target = ASSETS / f"pexels_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            try:
+                safe_download(chosen["link"], target, max_bytes=45_000_000,
+                              max_seconds=24, timeout=(6, 14))
+                if media_duration(target) < 2:
+                    raise ValueError("Pexels clip is shorter than 2 seconds")
+                creator = str(item.get("user", {}).get("name", "Pexels contributor"))
+                add_credit(
+                    "Pexels stock video", target.name, "Pexels", creator,
+                    "Pexels license; verify current terms and source page before publication",
+                    str(item.get("url", "https://www.pexels.com/license/")),
+                    "Stock footage; search query: " + query,
+                )
+                print(f"PEXELS VIDEO READY: {target} | creator={creator}", flush=True)
+                return target
+            except Exception as exc:
+                print(f"Pexels candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Pexels video search unavailable for '{query}': {exc}", flush=True)
+    return None
 
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
@@ -325,7 +383,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             print(f"Gemini image generation skipped for this run: {_AI_DISABLED_REASON}", flush=True)
         return None
 
-    path = ASSETS / f"ai_scene_{scene_no:02}.png"
+    path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
     if path.is_file() and path.stat().st_size > 1500:
         return path
 
@@ -668,27 +726,22 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
+    """Resolve every storyboard shot independently; never recycle one still across a scene."""
     query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
     prompt = shot.get("visual_prompt", query)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
 
-    # One still per scene is sufficient for the second shot; FFmpeg applies a
-    # different camera move to it. This caps image-generation calls at seven.
-    if shot_no == 2 and scene_no in _SCENE_STILL_CACHE:
-        return _SCENE_STILL_CACHE[scene_no]
-
-    if shot_no == 1:
-        path = nasa_video(query, scene_no, shot_no)
+    # Moving footage is preferred for every shot, not just the first shot of a scene.
+    for provider in (pexels_video, nasa_video):
+        path = provider(query, scene_no, shot_no)
         if path:
             return path, "video"
 
+    # Distinct generated stills are a fallback, never silently reused for adjacent shots.
     path = gemini_image(prompt, scene_no, shot_no)
     if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
         return path, "image"
 
-    # Abstract technical concepts are illustrated with a clean, topic-specific
-    # graphic instead of an unrelated archive photograph or labelled diagram.
     technical_terms = (
         "plot", "diagram", "structure", "coronagraph", "schematic",
         "baryon", "acoustic", "oscillation", "timeline", "evolution",
@@ -696,26 +749,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         "circumbinary", "planetary", "dynamics", "simulation",
         "ejection", "lagrange",
     )
-    if any(term in query.lower() for term in technical_terms):
-        path = create_fallback_visual(shot, scene_no, shot_no)
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
+    if not any(term in query.lower() for term in technical_terms):
+        path = nasa_image(query, scene_no, shot_no)
+        if path:
+            return path, "image"
+        path = commons_image(query, scene_no, shot_no)
+        if path:
+            return path, "image"
 
-    path = nasa_image(query, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    path = commons_image(query, scene_no, shot_no)
-    if path:
-        _SCENE_STILL_CACHE[scene_no] = (path, "image")
-        return path, "image"
-
-    # Never abort a whole video because NASA, Gemini or Commons is unavailable.
     path = create_fallback_visual(shot, scene_no, shot_no)
-    _SCENE_STILL_CACHE[scene_no] = (path, "image")
     return path, "image"
-
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -727,39 +770,38 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
+    """Minimal editorial captions: no opaque panel and no permanent brand banner."""
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-    # Brand strip
-    draw.rounded_rectangle((48, 54, 590, 145), radius=24, fill=(3, 12, 30, 198), outline=(68, 189, 255, 175), width=2)
-    draw.text((76, 78), "BEYOND TOMORROW", font=font(32, True), fill=(95, 210, 255, 255))
-    draw.text((75, 168), f"SCIENCE DOCUMENTARY  •  {scene_no:02}/{total:02}", font=font(22, True), fill=(240, 246, 255, 245))
-
-    # High-contrast bottom caption, sized for mobile readability.
-    draw.rounded_rectangle((48, 1325, 1032, 1715), radius=42, fill=(2, 8, 23, 220), outline=(55, 172, 245, 235), width=4)
-    caption = re.sub(r"\s+", " ", scene.get("caption", "SCIENCE EXPLAINED")).strip().upper()
-    face = font(66, True)
-    lines: list[str] = []
-    current = ""
-    for word in caption.split():
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=face)[2] <= 850:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 1430 if len(lines) <= 2 else 1370
-    for line in lines[:3]:
-        box = draw.textbbox((0, 0), line, font=face)
-        line_width = box[2] - box[0]
-        draw.text(((W - line_width) / 2, y), line, font=face, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
-        y += 92
+    caption = re.sub(r"\s+", " ", scene.get("caption", "")).strip()
+    if caption:
+        face = font(54, True)
+        lines: list[str] = []
+        current = ""
+        for word in caption.split():
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=face)[2] <= 900:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        line_height = 68
+        y = 1510 - (len(lines) - 1) * line_height / 2
+        for line in lines[:2]:
+            bounds = draw.textbbox((0, 0), line, font=face, stroke_width=4)
+            width = bounds[2] - bounds[0]
+            x = (W - width) / 2
+            draw.text((x + 2, y + 3), line, font=face, fill=(0, 0, 0, 170),
+                      stroke_width=7, stroke_fill=(0, 0, 0, 190))
+            draw.text((x, y), line, font=face, fill=(255, 255, 255, 250),
+                      stroke_width=2, stroke_fill=(8, 15, 24, 230))
+            y += line_height
     path = ASSETS / f"caption_{scene_no:02}.png"
     canvas.save(path)
     return path
-
 
 def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot_no: int) -> None:
     if kind == "video":
@@ -793,34 +835,45 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
 async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
-    # Two equal-length shots with a short visual crossfade; total is voice duration.
-    shot_seconds = (voice_seconds + SHOT_TRANSITION) / 2
+    shots = scene.get("shots", [])
+    if len(shots) < 4:
+        raise ValueError(f"Scene {scene_no} needs four distinct shots; found {len(shots)}")
+
+    transition = min(SHOT_TRANSITION, 0.18)
+    shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
     shot_files: list[Path] = []
-    for shot_no, shot in enumerate(scene["shots"], 1):
+    for shot_no, shot in enumerate(shots, 1):
         visual, kind = get_visual(shot, scene_no, shot_no)
         shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
         render_shot(visual, kind, shot_seconds, shot_path, shot_no)
         shot_files.append(shot_path)
 
     stitched = CLIPS / f"scene_visual_{scene_no:02}.mp4"
-    offset = shot_seconds - SHOT_TRANSITION
-    run([
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(shot_files[0]), "-i", str(shot_files[1]),
-        "-filter_complex",
-        f"[0:v][1:v]xfade=transition=fade:duration={SHOT_TRANSITION}:offset={offset:.3f},format=yuv420p[v]",
-        "-map", "[v]", "-t", f"{voice_seconds:.3f}",
-        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(shot_files[0])]
+    graph: list[str] = []
+    previous = "0:v"
+    offset = shot_seconds - transition
+    for index, shot_path in enumerate(shot_files[1:], start=1):
+        command += ["-i", str(shot_path)]
+        label = f"vx{index}"
+        graph.append(
+            f"[{previous}][{index}:v]xfade=transition=fade:duration={transition:.3f}:"
+            f"offset={offset:.3f}[{label}]"
+        )
+        previous = label
+        offset += shot_seconds - transition
+    graph.append(f"[{previous}]format=yuv420p[v]")
+    command += [
+        "-filter_complex", ";".join(graph), "-map", "[v]",
+        "-t", f"{voice_seconds:.3f}", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
         "-pix_fmt", "yuv420p", str(stitched),
-    ])
+    ]
+    run(command)
 
     overlay = create_caption_overlay(scene, scene_no, total)
     result = CLIPS / f"scene_{scene_no:02}.mp4"
-    filter_graph = (
-        "[0:v]format=yuv420p[base];"
-        "[2:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[cap];"
-        "[base][cap]overlay=0:0:shortest=1[v]"
-    )
+    filter_graph = "[0:v]format=yuv420p[base];[2:v]format=rgba[cap];[base][cap]overlay=0:0:shortest=1[v]"
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(stitched), "-i", str(voice),
@@ -832,7 +885,6 @@ async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
         "-movflags", "+faststart", str(result),
     ])
     return result
-
 
 def make_ambient_bed(duration: float) -> Path:
     music_folder = Path("audio/music")
@@ -1046,8 +1098,8 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: relevance-filtered NASA/Commons imagery, topic-aware infographics, bounded requests", flush=True)
-    print("Visual priority: relevant NASA footage, Gemini stills, NASA stills, licensed Commons, then custom science infographics.", flush=True)
+    print("BEYOND TOMORROW RENDERER: 28 independent shots, Pexels/NASA motion footage, clean captions", flush=True)
+    print("Visual priority per shot: Pexels footage (if configured), relevant NASA video, unique Gemini still, NASA/Commons image, then custom graphic.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
     print("The workflow checks all seven fallback infographic styles and the thumbnail before research begins.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1064,8 +1116,8 @@ async def main() -> None:
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
-        if len(scene.get("shots", [])) != 2:
-            raise ValueError(f"Scene {scene_no} must contain 2 shots")
+        if len(scene.get("shots", [])) != 4:
+            raise ValueError(f"Scene {scene_no} must contain 4 distinct shots")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
 
@@ -1075,7 +1127,7 @@ async def main() -> None:
         for pattern in (
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
-            "ai_scene_01.png",
+            "ai_scene_01_shot_01.png",
             # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "commons_scene_01_shot_*.jpg",
