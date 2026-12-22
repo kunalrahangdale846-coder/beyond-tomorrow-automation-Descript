@@ -1377,26 +1377,33 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     if not phrases:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
-    # Gentle variation makes the same speaker sound like a presenter, not a metronome.
-    profiles = {
-        "curious": (0.38, 0.18, 0.98),
-        "urgent": (0.43, 0.22, 1.02),
-        "wonder": (0.34, 0.22, 0.95),
-        "explanatory": (0.48, 0.12, 0.98),
-        "reflective": (0.54, 0.08, 0.95),
-        "emphatic": (0.36, 0.24, 1.00),
-        "warm": (0.44, 0.16, 0.97),
+    # Eleven v4 uses natural-language audio tags for performed delivery.
+    # Its current API does not support the legacy style/speed voice-setting sliders.
+    delivery_tags = {
+        "curious": "[curious, conversationally] ",
+        "urgent": "[with urgency and energy] ",
+        "wonder": "[with awe and wonder] ",
+        "explanatory": "[clear, warm documentary presenter delivery] ",
+        "reflective": "[thoughtfully, with a measured pace] ",
+        "emphatic": "[with conviction and emphasis] ",
+        "warm": "[warmly, as if explaining something fascinating to a friend] ",
     }
-    stability, style, speed = profiles.get(delivery, profiles["explanatory"])
+    stability_by_delivery = {
+        "curious": 0.40,
+        "urgent": 0.43,
+        "wonder": 0.36,
+        "explanatory": 0.48,
+        "reflective": 0.54,
+        "emphatic": 0.38,
+        "warm": 0.44,
+    }
+    tagged_narration = delivery_tags.get(delivery, delivery_tags["explanatory"]) + narration
     payload = {
-        "text": narration,
+        "text": tagged_narration,
         "model_id": ELEVENLABS_MODEL,
         "voice_settings": {
-            "stability": stability,
+            "stability": stability_by_delivery.get(delivery, 0.48),
             "similarity_boost": 0.82,
-            "style": style,
-            "speed": speed,
-            "use_speaker_boost": True,
         },
         "apply_text_normalization": "auto",
     }
