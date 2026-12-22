@@ -7,6 +7,7 @@ A review-first production pipeline for vertical science explainers. It creates a
 - Seven-scene science story, normally 125–155 spoken words (about one minute).
 - Two distinct explanatory visual beats per scene (14 total): relevant stock footage first, then short Gemini-generated video, relevant NASA/Wikimedia stills, Gemini-generated images, and finally original designed explanatory artwork.
 - Still images receive slow camera movement so the result remains an explainer rather than a static slideshow.
+- Full phrase-level narration subtitles are timed to the synthesized speech, burned into the video, and saved as seven SRT sidecars; short scene headings remain separate.
 - Expressive scene-level and phrase-level Edge TTS delivery, pauses, on-screen scene captions, transitions and an original low-level ambient bed.
 - Vertical H.264/AAC output with 1080×1920 resolution and fast-start MP4 metadata.
 - A frame-level Gemini visual review now inspects actual frames from externally sourced stock clips and stills against the exact narration and shot prompt. Unrelated stock footage is rejected rather than accepted on keyword overlap alone. If visual review cannot run, external stock assets fail closed and the pipeline falls back to generated/original explanatory visuals.
