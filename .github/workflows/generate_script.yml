@@ -341,8 +341,8 @@ jobs:
                '-af', 'ebur128=peak=true', '-f', 'null', '-'],
               capture_output=True, text=True, check=True,
           )
-          integrated_values = re.findall(r'I:\\s*(-?\\d+(?:\\.\\d+)?) LUFS', loudness_check.stderr)
-          true_peak_values = re.findall(r'Peak:\\s*(-?\\d+(?:\\.\\d+)?) dBFS', loudness_check.stderr)
+          integrated_values = re.findall(r'I:\s*(-?\d+(?:\.\d+)?) LUFS', loudness_check.stderr)
+          true_peak_values = re.findall(r'Peak:\s*(-?\d+(?:\.\d+)?) dBFS', loudness_check.stderr)
           if not integrated_values or not true_peak_values:
               raise SystemExit('Could not measure integrated loudness and true peak.')
           integrated_lufs = float(integrated_values[-1])
