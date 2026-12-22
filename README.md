@@ -1,200 +1,65 @@
-Beyond Tomorrow — AI Science Video Automation
+# Beyond Tomorrow — AI Science Video Automation
 
-This package replaces the earlier two-file prototype with a review-first production pipeline:
+A review-first production pipeline for vertical science explainers. It creates a 1080×1920 MP4, a thumbnail, a visual contact sheet, narration, research references and asset credits. Generation never publishes to YouTube automatically.
 
+## Current production approach
 
+- Seven-scene science story, normally 125–155 spoken words (about one minute).
+- Two distinct explanatory visual beats per scene (14 total): relevant stock footage first, then short Gemini-generated video, relevant NASA/Wikimedia stills, Gemini-generated images, and finally original designed explanatory artwork.
+- Still images receive slow camera movement so the result remains an explainer rather than a static slideshow.
+- Expressive scene-level and phrase-level Edge TTS delivery, pauses, on-screen scene captions, transitions and an original low-level ambient bed.
+- Vertical H.264/AAC output with 1080×1920 resolution and fast-start MP4 metadata.
+- A frame-level Gemini visual review now inspects actual frames from externally sourced stock clips and stills against the exact narration and shot prompt. Unrelated stock footage is rejected rather than accepted on keyword overlap alone. If visual review cannot run, external stock assets fail closed and the pipeline falls back to generated/original explanatory visuals.
+- The workflow creates a review artifact only. A separate manually triggered upload workflow is kept separate.
 
-A topic is supplied manually, or left blank to choose a recent science topic from Google News RSS headlines.
+## Required GitHub Actions secrets
 
-The topic is researched through OpenAlex scholarly metadata and accessible abstracts.
+In repository Settings → Secrets and variables → Actions:
 
-Gemini generates a 7-scene, approximately 60-second script and a four-shot storyboard for every scene.
+- `GEMINI_API_KEY` — Google Gemini API key for script generation, visual review, and generated visual fallbacks.
+- `PIXABAY_API_KEY` — optional key for Pixabay stock video. If absent, the pipeline uses NASA and other supported visual fallbacks.
 
-Each scene contains four distinct visual beats (28 per Short). Every beat searches for footage tied to the exact sentence and concrete subject being narrated in that scene. Pixabay candidates must match multiple specific query terms; NASA candidates must pass a metadata relevance check. **Every final shot must be moving video. Static images, generated illustrations, diagrams and fallback graphics are disabled in the final render.** If a sufficiently relevant clip cannot be found, the render stops instead of filling the gap with unrelated footage.
+Never paste API keys into chat, source code, workflow files, or commit history.
 
-Captions are lightweight outlined text with no opaque caption panel, keeping the footage visible. The renderer uses frequent cuts, camera motion, and crossfades.
+## Generate a review video
 
-Edge TTS generates narration with scene-specific delivery (curiosity, urgency, wonder, explanation, reflection, emphasis or warmth), small phrase-level pitch/rate changes and natural sentence pauses. FFmpeg creates vertical 1080×1920 video with motion, shot transitions, on-screen captions, ambient audio, and scene transitions.
+1. Open the repository's Actions tab.
+2. Select **Beyond Tomorrow - Generate Review Video**.
+3. Choose **Run workflow**.
+4. Enter a specific science topic, or leave it blank to select a recent science topic.
+5. Wait for the workflow to finish and download the `beyond-tomorrow-review-RUN_ID` artifact.
 
-The pipeline creates an MP4, thumbnail, visual contact sheet, script, metadata and attribution files.
+The artifact includes:
 
-The generated workflow artifact is for human review. A separate, manually triggered workflow uploads the selected run to YouTube (Unlisted by default).
+- `beyond_tomorrow_short.mp4` — review video.
+- `thumbnail.jpg` and `visual_contact_sheet.jpg`.
+- `script.json` and `video_metadata.json`.
+- `asset_credits.txt` and `asset_credits.json`.
+- `assets/` — source media, generated visuals, narration and preview frames.
 
+## Review before publication
 
-Files
+A green workflow result means technical checks passed; it does not prove that the video is editorially excellent, scientifically flawless, or guaranteed to perform well. Before uploading, watch the complete MP4 and check:
 
+1. Every visual matches the sentence being narrated; inspect the contact sheet and any AI-generated scenes.
+2. Each factual claim is supported by the cited research or primary source; remove or qualify claims that go beyond the evidence.
+3. The first seconds establish a clear curiosity gap without misleading clickbait.
+4. Captions are readable on a phone and do not cover important visual information or YouTube interface areas.
+5. Narration is clear and natural; music never masks speech; the ending feels intentional.
+6. Asset licences and attribution are suitable for the intended commercial use.
+7. If realistic synthetic scenes are present, apply YouTube's altered/synthetic-content disclosure as required.
 
-main.py — optional recent-topic selection, OpenAlex research, script and storyboard.
+## YouTube upload
 
-render_video.py — relevance-checked Pixabay / NASA moving footage, expressive Edge TTS narration, FFmpeg, thumbnail and credits.
+The separate **Beyond Tomorrow - Upload Approved Video to YouTube** workflow is manually triggered and requires the run ID of a reviewed generation. It does not upload automatically after generation. YouTube OAuth credentials must be configured as repository secrets. Keep the first upload unlisted until the uploaded video and metadata have been checked.
 
-authorize_youtube.py — one-time local OAuth authorization.
+## Technical notes
 
-upload_youtube.py — uploads a reviewed artifact through YouTube Data API v3.
-
-.github/workflows/generate_script.yml — creates a review package.
-
-.github/workflows/upload_youtube.yml — separately uploads a selected review artifact.
-
-
-1. Replace the repository files
-
-Copy these files/folders into the same locations in your repository. Disable or delete the old .github/workflows/generate_script.yml workflow so you do not accidentally run the old workflow.
-
-
-main.py
-render_video.py
-requirements.txt
-authorize_youtube.py
-upload_youtube.py
-README.md
-.gitignore
-.github/workflows/generate_script.yml
-.github/workflows/upload_youtube.yml
-
-Commit the changes to your default branch.
-
-
-2. Add the Gemini API key
-
-In GitHub: Settings → Secrets and variables → Actions → New repository secret.
-
-
-
-Name: GEMINI_API_KEY
-
-Value: your Google AI Studio API key.
-
-For genuine stock footage beyond NASA's space and aviation archive, optionally add another repository secret:
-
-Name: PIXABAY_API_KEY
-
-Value: your free Pixabay API key from https://www.pixabay.com/api/docs/ . Without it, the renderer tries NASA moving footage only. If no suitable moving clip exists for a shot, the render fails rather than inserting a still image.
-
-
-The script writer uses the configured Gemini text model and falls back to a research-based storyboard when Gemini is temporarily unavailable. The final video renderer uses moving Pixabay/NASA footage only; it does not replace missing clips with AI still images or generic graphics.
-
-
-3. Generate a review video
-
-
-Open the repository's Actions tab.
-
-Choose Beyond Tomorrow - Generate Review Video.
-
-Select Run workflow.
-
-Enter a science topic. Leave the topic blank to select one from recent Google News science headlines.
-
-Run the workflow and wait for it to finish.
-
-Open the completed run and download the artifact named beyond-tomorrow-review-RUN_ID.
-
-
-Copy the numeric run ID from the workflow run URL. The artifact includes:
-
-
-
-beyond_tomorrow_short.mp4 — the video to watch and review.
-
-thumbnail.jpg — a generated landscape thumbnail.
-
-visual_contact_sheet.jpg — preview frames extracted from the moving clips for quick visual review; these frames are not used as still-image shots.
-
-script.json and video_metadata.json.
-
-asset_credits.txt and asset_credits.json.
-
-assets/ — downloaded moving video clips, preview frames, voice tracks, and supporting render assets.
-
-
-The generator intentionally does not upload to YouTube.
-
-
-4. Authorize your own YouTube channel (one time)
-
-YouTube uploads require OAuth 2.0 user authorization. An API key alone cannot upload to a channel. Follow Google's official YouTube upload guide and OAuth authorization guide.
-
-
-
-Open Google Cloud Console, create/select a project, and enable YouTube Data API v3.
-
-
-Configure the OAuth consent screen and add your own Google account as a test user if the app is still in Testing.
-
-
-Create an OAuth 2.0 Desktop app client ID and download the client JSON.
-
-
-On your own computer, install the dependencies:
-
-python -m pip install -r requirements.txt
-
-Save the downloaded file as client_secret.json in this folder, then run:
-
-python authorize_youtube.py --client-secrets client_secret.json --output youtube_token.json
-
-Complete the browser consent using the Google account that owns/manages the Beyond Tomorrow channel. The script saves youtube_token.json with a refresh token.
-
-
-In GitHub repository Settings → Secrets and variables → Actions, create:
-
-YOUTUBE_CLIENT_SECRETS_JSON — paste the full contents of client_secret.json.
-YOUTUBE_TOKEN_JSON — paste the full contents of youtube_token.json.
-
-
-Never commit either JSON file to GitHub. Keep the OAuth token secret. If you revoke access or Google expires the refresh token, repeat the authorization and update the GitHub secret.
-
-
-5. Upload a reviewed video
-
-
-First watch the MP4 and inspect the credits and thumbnail from the generation artifact.
-
-Open Actions → Beyond Tomorrow - Upload Approved Video to YouTube.
-
-Click Run workflow.
-
-Enter the numeric video_run_id from the successful generation workflow URL.
-
-Leave privacy as unlisted for the first upload. Select public only after you have reviewed the finished upload and confirmed the channel settings.
-
-Choose the correct Made for Kids answer for the content. The default is false; change it when the video is specifically directed to children.
-
-Review Contains Synthetic Media. The default is true because this pipeline may use realistic AI-generated imagery. Keep it enabled when the finished video contains realistic synthetic scenes covered by YouTube's disclosure policy; only select false when that disclosure does not apply.
-
-Run the workflow. The result log prints the YouTube URL.
-
-
-The upload workflow can only upload the video artifact from the specified completed run. It does not publish automatically after video generation.
-
-
-6. Local smoke checks
-
-Python syntax checks:
-
-
-python -m py_compile main.py render_video.py authorize_youtube.py upload_youtube.py
-
-System tools required by the renderer: ffmpeg and ffprobe.
-
-
-Important limits and publishing checks
-
-
-This is automated production, not a guarantee of virality or audience retention. Review each MP4 before making it public.
-
-OpenAlex records are research discovery sources; check the cited papers and claims before publication. Headlines used for topic selection are not treated as scientific evidence.
-
-NASA media items can contain third-party restrictions. Check each NASA item page. Wikimedia images include captured licence/creator details; comply with the licence shown in the credits.
-
-AI-generated visuals are illustrations, not real evidence. Clearly label reconstructions/artist impressions when needed.
-
-Edge TTS uses a network service; the runner needs outbound internet access.
-
-The renderer requires 28 relevant moving clips. Stricter relevance checks can cause a run to stop when a provider returns unrelated results; this is intentional because irrelevant footage should not be inserted just to complete a video.
-
-The uploader includes YouTube's status.containsSyntheticMedia disclosure. The upload workflow defaults this to true because realistic AI-generated imagery may appear; review the final video and make the disclosure truthful. See the YouTube video resource and policy revision notes.
-
-The uploader is designed to upload your own content to your own authorized channel. Do not use it for other people's channels or content without permission.
-
+- Renderer: `render_video.py`.
+- Script and research: `main.py`.
+- FFmpeg and ffprobe are required.
+- Google Gemini image generation uses `gemini-3.1-flash-image`; short-video generation uses `gemini-omni-1.2-flash`; visual review uses `gemini-3.1-flash-lite`.
+- Gemini video generation is capped per run to control latency and API usage.
+- NASA and Wikimedia assets can have item-specific attribution or licence requirements; verify the source page before publication.
+- AI-generated imagery is illustrative, not archival evidence or a real scientific observation.
+- The pipeline is an automated production aid, not a guarantee of virality, monetization, or audience retention.
