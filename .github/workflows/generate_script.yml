@@ -167,7 +167,7 @@ jobs:
           AI_VIDEO_MODEL: gemini-omni-1.2-flash
           AI_VIDEO_MAX_CLIPS: '4'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          AI_IMAGE_MODEL: gemini-nano-banana-3
+          AI_IMAGE_MODEL: gemini-3.1-flash-image
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
         run: python -u render_video.py
@@ -239,7 +239,7 @@ jobs:
               }:
                   raise SystemExit(f'Scene {index} has missing/invalid narration delivery')
               if len(scene.get('shots', [])) != 2:
-              raise SystemExit(f'Scene {index} must have 2 explanatory visuals')
+                  raise SystemExit(f'Scene {index} must have 2 explanatory visuals')
 
           assets_dir = Path('output/assets')
           video_assets = [p for p in assets_dir.iterdir()
