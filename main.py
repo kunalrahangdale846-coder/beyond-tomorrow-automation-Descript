@@ -874,11 +874,21 @@ def main() -> None:
     try:
         data, model = generate_script(topic, sources)
     except Exception as exc:
-        if "hubble" in topic.lower() and any(
+        if "roman" in topic.lower() and any(
+            term in topic.lower() for term in ("first image", "first light", "telescope")
+        ):
+            print(
+                f"Gemini script generation failed ({str(exc)[:220]}); "
+                "using the NASA-source-specific Roman first-images storyboard.",
+                flush=True,
+            )
+            data = _build_roman_first_images_fallback(topic)
+            model = data["generation_model"]
+        elif "hubble" in topic.lower() and any(
             term in topic.lower() for term in ("supernova", "exploding star", "exploding")
         ):
             print(
-                f"Gemini script generation failed ({exc}); using the narrow, researched Hubble fallback.",
+                f"Gemini script generation failed ({str(exc)[:220]}); using the narrow, researched Hubble fallback.",
                 flush=True,
             )
             data = _build_hubble_supernova_fallback(topic)

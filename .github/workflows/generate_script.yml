@@ -33,20 +33,24 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Install FFmpeg and fonts
-        timeout-minutes: 15
+      - name: Verify runner media tools
+        timeout-minutes: 2
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
-          else
-            echo "FFmpeg, ffprobe and DejaVu fonts already available; skipping package installation."
+          # GitHub's Ubuntu hosted image includes FFmpeg. Do not run apt-get here:
+          # mirror downloads can consume the whole job timeout before rendering starts.
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "::error::FFmpeg is not preinstalled on this runner; refusing a slow, unbounded apt install."
+            exit 1
           fi
-          command -v ffmpeg
-          command -v ffprobe
-          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          ffmpeg -version
-          ffprobe -version
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            echo "::error::ffprobe is not available with FFmpeg."
+            exit 1
+          fi
+          echo "Using runner-provided media tools:"
+          ffmpeg -version | head -n 2
+          ffprobe -version | head -n 2
+          # render_video.py has a built-in Pillow font fallback, so system fonts
+          # are optional and must not block video generation.
 
       - name: Install Python dependencies
         run: |
