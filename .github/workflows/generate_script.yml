@@ -120,7 +120,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           AI_IMAGE_MODEL: gemini-nano-banana-3
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
