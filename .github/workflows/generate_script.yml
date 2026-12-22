@@ -84,9 +84,15 @@ jobs:
           expanded = visual_query_variants({
               "search_query": "distant red celestial point"
           })
-          assert len(expanded) == 2
+          assert len(expanded) >= 2
           assert "galaxy" in expanded[1].lower() and "stars" in expanded[1].lower()
-          print("Abstract visual-query expansion preflight passed:", expanded[1])
+          technical = visual_query_variants({
+              "search_query": "cleanroom scientist camera sensor"
+          })
+          assert len(technical) >= 2
+          assert any("detector" in query.lower() or "imaging" in query.lower()
+                     for query in technical)
+          print("Visual-query expansion preflight passed:", expanded, technical)
 
           test_queries = [
               "gravitational lensing starlight",
