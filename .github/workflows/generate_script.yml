@@ -187,6 +187,11 @@ jobs:
           for index, scene in enumerate(scenes, 1):
               if not scene.get('narration') or not scene.get('caption'):
                   raise SystemExit(f'Scene {index} lacks narration/caption')
+              if scene.get('delivery') not in {
+                  'curious', 'urgent', 'wonder', 'explanatory',
+                  'reflective', 'emphatic', 'warm'
+              }:
+                  raise SystemExit(f'Scene {index} has missing/invalid narration delivery')
               if len(scene.get('shots', [])) != 4:
                   raise SystemExit(f'Scene {index} must have 4 shots')
 
