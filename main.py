@@ -725,21 +725,56 @@ def main() -> None:
     print(f"Researching topic with OpenAlex: {topic}", flush=True)
     sources = research_topic(topic)
     print(f"Research sources with abstracts: {len(sources)}", flush=True)
-    research_client = make_genai_client()
     try:
-        grounded = research_with_google_search(research_client, topic)
-    finally:
-        research_client.close()
+        research_client = make_genai_client()
+        try:
+            grounded = research_with_google_search(research_client, topic)
+        finally:
+            research_client.close()
+        research_label = "Google Search-grounded primary-source research brief"
+        research_type = "primary-source research synthesis"
+        print("Using Gemini Google Search-grounded research.", flush=True)
+    except Exception as exc:
+        # Gemini quota/availability must not block a sourced documentary draft.
+        # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
+        scholarly = [
+            {"title": item["title"], "url": item["url"]}
+            for item in sources
+            if str(item.get("url", "")).startswith("https://")
+        ]
+        if len(scholarly) < 3:
+            raise RuntimeError(
+                "Gemini grounding failed and fewer than three linked scholarly records "
+                "were available; refusing to generate an unsupported science script."
+            ) from exc
+        grounded = {
+            "summary": (
+                "Gemini Google Search grounding was unavailable for this run. This brief uses "
+                "the linked OpenAlex scholarly records and their abstracts as a limited research "
+                "basis. Treat claims as a cautious synthesis of those papers; verify current "
+                "mission/status facts against the original agency sources before publication. "
+                "A news headline is used only for topic discovery, never as scientific proof."
+            ),
+            "sources": scholarly,
+            "model": "OpenAlex scholarly-record fallback",
+        }
+        research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
+        research_type = "scholarly-record synthesis; human fact-check required"
+        print(
+            f"Gemini research unavailable ({str(exc)[:220]}). "
+            f"Continuing with {len(scholarly)} linked scholarly records.",
+            flush=True,
+        )
     citation_lines = "\n".join(
         f"- {item['title']}: {item['url']}" for item in grounded["sources"]
     )
     sources.append({
-        "title": "Google Search-grounded primary-source research brief",
+        "title": research_label,
         "year": str(datetime.now(timezone.utc).year),
-        "authors": f"Gemini grounded research ({grounded['model']})",
-        "type": "primary-source research synthesis",
+        "authors": f"Research synthesis ({grounded['model']})",
+        "type": research_type,
         "url": "; ".join(item["url"] for item in grounded["sources"]),
-        "abstract": grounded["summary"] + "\\n\nCited primary sources:\\n" + citation_lines,
+        "abstract": grounded["summary"] + "\n\nCited sources:\n" + citation_lines,
     })
     try:
         data, model = generate_script(topic, sources)
@@ -754,11 +789,13 @@ def main() -> None:
             data = _build_hubble_supernova_fallback(topic)
             model = data["generation_model"]
         else:
-            raise RuntimeError(
-                "Gemini could not produce a valid research-grounded script. "
-                "Refusing to create a generic filler video for this topic. "
-                f"Underlying error: {exc}"
-            ) from exc
+            print(
+                f"Gemini script generation unavailable ({str(exc)[:220]}). "
+                "Building the cautious research-template fallback from linked scholarly records.",
+                flush=True,
+            )
+            data = build_fallback_script(topic, sources)
+            model = data["generation_model"]
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
     script_path = OUT / "script.json"
