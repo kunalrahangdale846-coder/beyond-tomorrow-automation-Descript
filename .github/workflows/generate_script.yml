@@ -79,6 +79,17 @@ jobs:
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
 
+          hubble = build_fallback_script("NASA's Hubble Catches an Exploding Star", [])
+          assert hubble["generation_model"] == "researched-topic-fallback"
+          assert len(hubble["scenes"]) == 7
+          assert all(len(scene["shots"]) == 4 for scene in hubble["scenes"])
+          assert 125 <= hubble["narration_word_count"] <= 155
+          assert "2023ONO" in " ".join(scene["narration"] for scene in hubble["scenes"])
+          assert "standard candle" in " ".join(scene["narration"] for scene in hubble["scenes"]).lower()
+          assert all("wide documentary view" not in shot["search_query"]
+                     for scene in hubble["scenes"] for shot in scene["shots"])
+          print("Hubble topic-specific fallback preflight passed:", hubble["narration_word_count"])
+
           from render_video import create_fallback_visual, create_thumbnail, visual_query_variants
 
           expanded = visual_query_variants({
