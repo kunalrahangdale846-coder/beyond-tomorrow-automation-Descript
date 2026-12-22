@@ -191,8 +191,8 @@ def validate_script(data: dict[str, Any]) -> int:
         if delivery not in allowed_delivery:
             raise ValueError(f"Scene {scene_no} delivery must be one of {sorted(allowed_delivery)}")
         shots = scene.get("shots")
-        if not isinstance(shots, list) or len(shots) != 4:
-            raise ValueError(f"Scene {scene_no} must contain exactly 4 shots")
+        if not isinstance(shots, list) or len(shots) != 2:
+            raise ValueError(f"Scene {scene_no} must contain exactly 2 shots")
         for shot_no, shot in enumerate(shots, 1):
             for key in ("visual_prompt", "search_query"):
                 if not isinstance(shot.get(key), str) or not shot[key].strip():
@@ -265,7 +265,7 @@ def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
     visual_styles = [
         "wide cinematic establishing footage with a slow forward camera move",
         "moving scientific visualization with a clear focal subject and realistic orbital motion",
-        "close moving documentary footage of telescope hardware and observations",
+        "close documentary visual of telescope hardware and observations",
         "slow tracking view through luminous interstellar dust and galaxy structure",
     ]
     scenes: list[dict[str, Any]] = []
@@ -277,7 +277,7 @@ def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
     }
     for index, narration in enumerate(narrations):
         shots = []
-        for shot_index, query in enumerate(queries[index]):
+        for shot_index, query in enumerate(queries[index][:2]):
             shots.append({
                 "visual_prompt": (
                     f"Create a scientifically grounded moving documentary shot of {query}; "
@@ -426,13 +426,13 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
             "shots": [
                 {
                     "visual_prompt": (
-                        f"Cinematic moving documentary footage of {query_templates[shot_index]}; "
+                        f"Cinematic documentary visual of {query_templates[shot_index]}; "
                         "clear real subject, distinct framing, physical motion, portrait 9:16, "
                         "natural lighting, no text or logos."
                     ),
                     "search_query": query_templates[shot_index],
                 }
-                for shot_index in range(4)
+                for shot_index in range(2)
             ],
         })
 
@@ -467,7 +467,7 @@ Create one original, accurate, highly engaging vertical science documentary shor
 
 TOPIC: {topic}
 TARGET LENGTH: 125-155 spoken words, approximately one minute.
-STRUCTURE: exactly 7 scenes, exactly 4 distinct shots in every scene.
+STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
 
 RESEARCH PACK (use this as the factual basis; do not invent papers or findings):
@@ -486,7 +486,7 @@ STORY RULES:
 - Count narration words carefully before returning JSON.
 - Never return a short or incomplete narration.
 - Captions must be 2-5 short words, not full sentences.
-- Make all four shots in each scene visually different: change framing, subject, setting,
+- Make both shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
 - CRITICAL VISUAL MATCH: every shot must illustrate the exact spoken sentence or a specific
   concrete noun/action in that scene's narration. Do not use generic space, laboratory,
@@ -527,10 +527,10 @@ Return ONLY valid JSON with this exact shape:
       "visual_direction": "Overall visual plan for this scene",
       "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
       "shots": [
-        {{"visual_prompt": "Wide cinematic establishing footage, vertical 9:16, no text", "search_query": "Concrete real footage search"}},
-        {{"visual_prompt": "Distinct moving medium shot, vertical 9:16, no text", "search_query": "Different concrete footage search"}},
-        {{"visual_prompt": "Active close-up or experiment in motion, vertical 9:16, no text", "search_query": "Different real footage search"}},
-        {{"visual_prompt": "Extreme macro detail or dramatic reveal, vertical 9:16, no text", "search_query": "Different real footage search"}}
+        {{"visual_prompt": "Wide cinematic establishing visual, vertical 9:16, no text", "search_query": "Concrete real footage search"}},
+        {{"visual_prompt": "Distinct explanatory close-up, vertical 9:16, no text", "search_query": ""}},
+        {{"visual_prompt": "", "search_query": ""}},
+        {{"visual_prompt": "Extreme macro detail or dramatic reveal, vertical 9:16, no text", "search_query": ""}}
       ]
     }}
   ]
@@ -582,16 +582,16 @@ TOPIC: {topic}
 
 STRICT REQUIREMENTS:
 - Exactly 7 scenes.
-- Exactly 4 distinct shots per scene.
+- Exactly 2 distinct shots per scene.
 - Total narration: 130-150 words.
 - Each scene: approximately 19-22 spoken words.
 - Preserve the required JSON schema.
 - Every scene needs narration, delivery, caption, visual_direction,
-  fact_note and four shots.
+  fact_note and two shots.
 - delivery must be one of curious, urgent, wonder, explanatory, reflective, emphatic, warm.
 - Each shot must directly illustrate the exact narration in its own scene. Do not use
   generic footage that is only loosely related to the overall topic.
-- Each of the four shots needs a distinct visual_prompt and search_query with 3-6
+- Each of the two shots needs a distinct visual_prompt and search_query with 3-6
   concrete filmable nouns/actions that are directly supported by that scene's narration.
 - Preserve scientific accuracy and uncertainty.
 - Do not invent research findings.
