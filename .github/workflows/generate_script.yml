@@ -158,7 +158,7 @@ jobs:
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
-      - name: Render 60-second live-footage documentary
+      - name: Render 60-second science explainer
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -230,11 +230,24 @@ jobs:
 
           script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
           research_sources = script.get('research_sources', [])
-          grounded = [item for item in research_sources
-                      if 'Google Search-grounded' in item.get('title', '')]
-          if not grounded or not grounded[0].get('url', '').startswith('https://'):
-              raise SystemExit('Missing current Google Search-grounded research citations.')
-          print('Current grounded research brief and source URLs: PASS')
+          research_briefs = [
+              item for item in research_sources
+              if ('Google Search-grounded' in item.get('title', '')
+                  or 'OpenAlex scholarly research fallback' in item.get('title', ''))
+          ]
+          if not research_briefs:
+              raise SystemExit('Missing labelled research brief and source URLs.')
+          source_urls = [
+              url.strip() for url in research_briefs[0].get('url', '').split(';')
+              if url.strip().startswith('https://')
+          ]
+          if len(source_urls) < 3:
+              raise SystemExit('Research brief must include at least three linked scholarly/primary sources.')
+          if 'fallback' in research_briefs[0].get('title', '').lower():
+              print('Research mode: scholarly fallback; human fact-check required before upload.')
+          else:
+              print('Research mode: Google Search-grounded brief.')
+          print(f'Research citations: {len(source_urls)} linked sources: PASS')
 
           scenes = script.get('scenes', [])
           if len(scenes) != 7:
