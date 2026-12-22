@@ -8,13 +8,13 @@ A topic is supplied manually, or left blank to choose a recent science topic fro
 
 The topic is researched through OpenAlex scholarly metadata and accessible abstracts.
 
-Gemini generates a 7-scene, approximately 60-second script and a two-shot storyboard for every scene.
+Gemini generates a 7-scene, approximately 60-second script and a four-shot storyboard for every scene.
 
-Each scene contains four distinct visual beats (28 per Short). Every beat independently searches Pixabay stock footage (when PIXABAY_API_KEY is configured) and relevant NASA moving footage. **Every final shot must be moving video. Static images, generated illustrations, diagrams and fallback graphics are disabled in the final render.** If a suitable clip cannot be found for any shot, the render stops with a clear error instead of silently producing a slideshow.
+Each scene contains four distinct visual beats (28 per Short). Every beat searches for footage tied to the exact sentence and concrete subject being narrated in that scene. Pixabay candidates must match multiple specific query terms; NASA candidates must pass a metadata relevance check. **Every final shot must be moving video. Static images, generated illustrations, diagrams and fallback graphics are disabled in the final render.** If a sufficiently relevant clip cannot be found, the render stops instead of filling the gap with unrelated footage.
 
 Captions are lightweight outlined text with no opaque caption panel, keeping the footage visible. The renderer uses frequent cuts, camera motion, and crossfades.
 
-Edge TTS generates narration. FFmpeg creates vertical 1080×1920 video with motion, shot transitions, on-screen captions, ambient audio, and scene transitions.
+Edge TTS generates narration with scene-specific delivery (curiosity, urgency, wonder, explanation, reflection, emphasis or warmth), small phrase-level pitch/rate changes and natural sentence pauses. FFmpeg creates vertical 1080×1920 video with motion, shot transitions, on-screen captions, ambient audio, and scene transitions.
 
 The pipeline creates an MP4, thumbnail, visual contact sheet, script, metadata and attribution files.
 
@@ -26,7 +26,7 @@ Files
 
 main.py — optional recent-topic selection, OpenAlex research, script and storyboard.
 
-render_video.py — NASA / Gemini / Wikimedia assets, Edge TTS, FFmpeg, thumbnail and credits.
+render_video.py — relevance-checked Pixabay / NASA moving footage, expressive Edge TTS narration, FFmpeg, thumbnail and credits.
 
 authorize_youtube.py — one-time local OAuth authorization.
 
@@ -72,7 +72,7 @@ Name: PIXABAY_API_KEY
 Value: your free Pixabay API key from https://www.pixabay.com/api/docs/ . Without it, the renderer tries NASA moving footage only. If no suitable moving clip exists for a shot, the render fails rather than inserting a still image.
 
 
-The script writer uses the configured Gemini text model and falls back to a research-based storyboard when Gemini is temporarily unavailable. Image generation defaults to gemini-nano-banana-3 through the Google Gen AI Interactions API. Your project/API key must have access and sufficient quota for the image model. If image generation is unavailable, the renderer tries suitable NASA or Wikimedia assets; if no licensed/usable visual can be obtained for a shot, the job fails with an actionable error rather than silently substituting generic star graphics.
+The script writer uses the configured Gemini text model and falls back to a research-based storyboard when Gemini is temporarily unavailable. The final video renderer uses moving Pixabay/NASA footage only; it does not replace missing clips with AI still images or generic graphics.
 
 
 3. Generate a review video
@@ -99,13 +99,13 @@ beyond_tomorrow_short.mp4 — the video to watch and review.
 
 thumbnail.jpg — a generated landscape thumbnail.
 
-visual_contact_sheet.jpg — a visual overview of the still images used.
+visual_contact_sheet.jpg — preview frames extracted from the moving clips for quick visual review; these frames are not used as still-image shots.
 
 script.json and video_metadata.json.
 
 asset_credits.txt and asset_credits.json.
 
-assets/ — downloaded/generated images, voice tracks, and visual assets used in rendering.
+assets/ — downloaded moving video clips, preview frames, voice tracks, and supporting render assets.
 
 
 The generator intentionally does not upload to YouTube.
@@ -192,7 +192,7 @@ AI-generated visuals are illustrations, not real evidence. Clearly label reconst
 
 Edge TTS uses a network service; the runner needs outbound internet access.
 
-Gemini image generation can consume quota/cost. Seven scenes with two shots each can request up to fourteen visual assets; a NASA video or Commons fallback reduces image-generation calls.
+The renderer requires 28 relevant moving clips. Stricter relevance checks can cause a run to stop when a provider returns unrelated results; this is intentional because irrelevant footage should not be inserted just to complete a video.
 
 The uploader includes YouTube's status.containsSyntheticMedia disclosure. The upload workflow defaults this to true because realistic AI-generated imagery may appear; review the final video and make the disclosure truthful. See the YouTube video resource and policy revision notes.
 
