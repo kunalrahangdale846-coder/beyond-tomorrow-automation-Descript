@@ -10,7 +10,7 @@ The topic is researched through OpenAlex scholarly metadata and accessible abstr
 
 Gemini generates a 7-scene, approximately 60-second script and a two-shot storyboard for every scene.
 
-Each scene contains four distinct visual beats (28 per Short). Every beat independently searches Pexels stock footage (when PEXELS_API_KEY is configured), NASA moving footage, a unique Gemini image, NASA stills or licensed Wikimedia Commons. No still is reused for a second shot.
+Each scene contains four distinct visual beats (28 per Short). Every beat independently searches Pixabay stock footage (when PIXABAY_API_KEY is configured), NASA moving footage, a unique Gemini image, NASA stills or licensed Wikimedia Commons. No still is reused for a second shot.
 
 Captions are lightweight outlined text with no opaque caption panel, keeping the footage visible. The renderer uses frequent cuts, camera motion, and crossfades.
 
@@ -67,9 +67,9 @@ Value: your Google AI Studio API key.
 
 For genuine stock footage beyond NASA's space and aviation archive, optionally add another repository secret:
 
-Name: PEXELS_API_KEY
+Name: PIXABAY_API_KEY
 
-Value: your free Pexels API key from https://www.pexels.com/api/ . Without it, the renderer still tries NASA moving footage, then unique stills with camera motion.
+Value: your free Pixabay API key from https://www.pixabay.com/api/docs/ . Without it, the renderer still tries NASA moving footage, then unique stills with camera motion.
 
 
 The script writer uses the configured Gemini text model and falls back to a research-based storyboard when Gemini is temporarily unavailable. Image generation defaults to gemini-nano-banana-3 through the Google Gen AI Interactions API. Your project/API key must have access and sufficient quota for the image model. If image generation is unavailable, the renderer tries suitable NASA or Wikimedia assets; if no licensed/usable visual can be obtained for a shot, the job fails with an actionable error rather than silently substituting generic star graphics.
