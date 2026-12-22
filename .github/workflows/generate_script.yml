@@ -168,6 +168,7 @@ jobs:
           AI_VIDEO_MAX_CLIPS: '4'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           AI_IMAGE_MODEL: gemini-3.1-flash-image
+          VISUAL_QA_MODEL: gemini-3.1-flash-lite
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
         run: python -u render_video.py
