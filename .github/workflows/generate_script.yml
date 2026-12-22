@@ -75,7 +75,7 @@ jobs:
               }]
           )
           assert len(sample["scenes"]) == 7
-          assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
+          assert all(len(scene["shots"]) == 4 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
 
@@ -120,6 +120,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           AI_IMAGE_MODEL: gemini-nano-banana-3
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
