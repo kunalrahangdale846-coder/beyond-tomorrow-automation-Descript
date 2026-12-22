@@ -492,7 +492,7 @@ STORY RULES:
   concrete noun/action in that scene's narration. Do not use generic space, laboratory,
   scientist, rocket or telescope footage unless that exact subject is being discussed.
 - For each scene, identify its key visual subject and action from the narration first.
-  All four search queries must stay tightly tied to that scene-specific subject/action;
+  Both search queries must stay tightly tied to that scene-specific subject/action;
   do not pad every query with the overall video topic.
 - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
   documentary-quality, with subject, environment, lighting and camera framing.
@@ -500,9 +500,8 @@ STORY RULES:
   supported by the narration, not abstract terms such as "future", "evidence" or "uncertainty".
 - Avoid abstract-only searches and avoid requesting labelled diagrams, screenshots, charts,
   timelines or text-heavy infographics as archival-footage targets.
-- Use four distinct shot types around the SAME relevant subject: wide establishing footage,
-  moving medium shot, close-up detail, and a dynamic reveal or reaction. Variety must not
-  change the subject into something unrelated.
+- Use two complementary visual types around the SAME relevant subject: one establishing view
+  and one explanatory close-up or process view. Keep both directly relevant.
 - Add a scene-level delivery field chosen from: curious, urgent, wonder, explanatory,
   reflective, emphatic, warm. Choose it to match the emotional purpose of that narration.
 - Narration must sound spoken, not written: use contractions where natural, varied sentence
@@ -527,10 +526,8 @@ Return ONLY valid JSON with this exact shape:
       "visual_direction": "Overall visual plan for this scene",
       "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
       "shots": [
-        {{"visual_prompt": "Wide cinematic establishing visual, vertical 9:16, no text", "search_query": "Concrete real footage search"}},
-        {{"visual_prompt": "Distinct explanatory close-up, vertical 9:16, no text", "search_query": ""}},
-        {{"visual_prompt": "", "search_query": ""}},
-        {{"visual_prompt": "Extreme macro detail or dramatic reveal, vertical 9:16, no text", "search_query": ""}}
+        {{"visual_prompt": "Wide cinematic establishing visual, vertical 9:16, no text", "search_query": "Concrete subject and environment"}},
+        {{"visual_prompt": "Distinct explanatory close-up or process view, vertical 9:16, no text", "search_query": "Specific detail or action"}}
       ]
     }}
   ]
