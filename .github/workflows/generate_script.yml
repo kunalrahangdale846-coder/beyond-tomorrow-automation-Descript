@@ -255,6 +255,15 @@ jobs:
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
           print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
                 f'{len(still_assets)} still images/illustrations: PASS')
+          subtitle_files = sorted(assets_dir.glob('subtitles_*.srt'))
+          if len(subtitle_files) != 7 or any(p.stat().st_size < 20 for p in subtitle_files):
+              raise SystemExit('Expected seven non-empty timed narration subtitle files.')
+          for subtitle in subtitle_files:
+              content = subtitle.read_text(encoding='utf-8')
+              if '-->' not in content or not any(line.strip() for line in content.splitlines()[2:]):
+                  raise SystemExit(f'Invalid subtitle timing/content: {subtitle.name}')
+          print('Burned-in narration subtitles and seven SRT sidecars: PASS')
+
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
