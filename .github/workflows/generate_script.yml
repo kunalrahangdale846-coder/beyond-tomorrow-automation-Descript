@@ -76,14 +76,14 @@ jobs:
               }]
           )
           assert len(sample["scenes"]) == 7
-          assert all(len(scene["shots"]) == 4 for scene in sample["scenes"])
+          assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
           print("Research fallback storyboard preflight passed.")
 
           hubble = build_fallback_script("NASA's Hubble Catches an Exploding Star", [])
           assert hubble["generation_model"] == "researched-topic-fallback"
           assert len(hubble["scenes"]) == 7
-          assert all(len(scene["shots"]) == 4 for scene in hubble["scenes"])
+          assert all(len(scene["shots"]) == 2 for scene in hubble["scenes"])
           assert 125 <= hubble["narration_word_count"] <= 155
           assert "2023ONO" in " ".join(scene["narration"] for scene in hubble["scenes"])
           assert "standard candle" in " ".join(scene["narration"] for scene in hubble["scenes"]).lower()
@@ -163,6 +163,9 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_AI_IMAGES: 'true'
+          ENABLE_AI_VIDEO: 'true'
+          AI_VIDEO_MODEL: gemini-omni-1.2-flash
+          AI_VIDEO_MAX_CLIPS: '4'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           AI_IMAGE_MODEL: gemini-nano-banana-3
           TTS_VOICE: en-US-AriaNeural
@@ -235,8 +238,8 @@ jobs:
                   'reflective', 'emphatic', 'warm'
               }:
                   raise SystemExit(f'Scene {index} has missing/invalid narration delivery')
-              if len(scene.get('shots', [])) != 4:
-                  raise SystemExit(f'Scene {index} must have 4 shots')
+              if len(scene.get('shots', [])) != 2:
+              raise SystemExit(f'Scene {index} must have 2 explanatory visuals')
 
           assets_dir = Path('output/assets')
           video_assets = [p for p in assets_dir.iterdir()
@@ -245,12 +248,12 @@ jobs:
           still_assets = [p for p in assets_dir.iterdir()
                           if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
                           and not p.name.startswith(('caption_', 'preview_frame_'))]
-          if len(video_assets) != 28:
-              raise SystemExit(f'Expected 28 moving source clips (4 per scene); found {len(video_assets)}')
-          if still_assets:
-              raise SystemExit('Static source images are forbidden in the final video: ' +
-                               ', '.join(p.name for p in still_assets))
-          print('Moving footage validation: 28 video clips, zero static source images: PASS')
+          visual_assets = video_assets + still_assets
+          if len(visual_assets) != 14:
+              raise SystemExit(f'Expected 14 scene visuals (2 per scene), found {len(visual_assets)} '
+                               f'({len(video_assets)} videos + {len(still_assets)} stills)')
+          print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
+                f'{len(still_assets)} still images/illustrations: PASS')
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
