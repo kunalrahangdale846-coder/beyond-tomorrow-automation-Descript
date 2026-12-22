@@ -27,7 +27,7 @@ ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-nano-banana-3").strip()
-PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -147,61 +147,70 @@ def relevant_nasa_item(query: str, metadata: dict) -> bool:
     return title_matches >= 1 or relevance_score(query, metadata) >= 2
 
 
-def pexels_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Fetch a portrait stock-video clip from Pexels when an API key is configured."""
-    if not PEXELS_API_KEY:
+def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Search Pixabay's official video API; no scraping or browser automation."""
+    if not PIXABAY_API_KEY:
         return None
     try:
         response = _SESSION.get(
-            "https://api.pexels.com/videos/search",
-            params={"query": query, "orientation": "portrait", "per_page": 12},
-            headers={"Authorization": PEXELS_API_KEY},
-            timeout=(6, 12),
+            "https://pixabay.com/api/videos/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query[:100],
+                "video_type": "film",
+                "safesearch": "true",
+                "per_page": 20,
+            },
+            timeout=(6, 14),
         )
         response.raise_for_status()
-        videos = response.json().get("videos", [])
+        payload = response.json()
+        if "hits" not in payload:
+            raise RuntimeError("Pixabay API response did not contain video results")
         query_terms = {
             token for token in re.findall(r"[a-z0-9]+", query.lower())
             if len(token) > 3 and token not in {"video", "footage", "science", "shot", "view"}
         }
         ranked = []
-        for item in videos:
-            usable = [
-                file for file in item.get("video_files", [])
-                if file.get("file_type") == "video/mp4"
-                and file.get("link") and int(file.get("height") or 0) >= 720
-            ]
-            if not usable:
+        for item in payload.get("hits", []):
+            videos = item.get("videos") or {}
+            candidates = []
+            for quality in ("large", "medium", "small", "tiny"):
+                video = videos.get(quality) or {}
+                url = video.get("url")
+                width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+                if url and width >= 480 and height >= 360:
+                    candidates.append((width * height, video))
+            if not candidates:
                 continue
-            chosen = max(usable, key=lambda file: (
-                int(file.get("height") or 0) >= int(file.get("width") or 0),
-                int(file.get("height") or 0), int(file.get("width") or 0)
-            ))
-            description = str(item.get("url", "")) + " " + str(item.get("user", {}).get("name", ""))
-            score = sum(1 for token in query_terms if token in description.lower())
-            ranked.append((score, chosen, item))
-        ranked.sort(key=lambda row: (row[0], int(row[1].get("height") or 0)), reverse=True)
-        for score, chosen, item in ranked[:4]:
-            target = ASSETS / f"pexels_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            _, chosen = max(candidates, key=lambda row: row[0])
+            tags = str(item.get("tags", ""))
+            score = sum(1 for token in query_terms if token in tags.lower())
+            ranked.append((score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0), chosen, item))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        for _, _, chosen, item in ranked[:5]:
+            target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             try:
-                safe_download(chosen["link"], target, max_bytes=45_000_000,
+                safe_download(chosen["url"], target, max_bytes=45_000_000,
                               max_seconds=24, timeout=(6, 14))
                 if media_duration(target) < 2:
-                    raise ValueError("Pexels clip is shorter than 2 seconds")
-                creator = str(item.get("user", {}).get("name", "Pexels contributor"))
+                    raise ValueError("Pixabay clip is shorter than 2 seconds")
+                creator = str(item.get("user", "Pixabay contributor"))
+                page_url = "https://pixabay.com/videos/id-" + str(item.get("id", "")) + "/"
                 add_credit(
-                    "Pexels stock video", target.name, "Pexels", creator,
-                    "Pexels license; verify current terms and source page before publication",
-                    str(item.get("url", "https://www.pexels.com/license/")),
-                    "Stock footage; search query: " + query,
+                    "Pixabay stock video", target.name, "Pixabay", creator,
+                    "Pixabay Content License; verify current license and item page before publication",
+                    page_url, "Stock footage; search query: " + query,
                 )
-                print(f"PEXELS VIDEO READY: {target} | creator={creator}", flush=True)
+                print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
                 return target
             except Exception as exc:
-                print(f"Pexels candidate skipped: {exc}", flush=True)
+                print(f"Pixabay candidate skipped: {exc}", flush=True)
     except Exception as exc:
-        print(f"Pexels video search unavailable for '{query}': {exc}", flush=True)
+        print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
+
+
 
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
@@ -732,7 +741,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
 
     # Moving footage is preferred for every shot, not just the first shot of a scene.
-    for provider in (pexels_video, nasa_video):
+    for provider in (pixabay_video, nasa_video):
         path = provider(query, scene_no, shot_no)
         if path:
             return path, "video"
