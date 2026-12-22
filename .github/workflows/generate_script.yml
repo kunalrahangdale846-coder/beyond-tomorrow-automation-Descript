@@ -319,12 +319,20 @@ jobs:
           topic = str(script.get('selected_topic', '')).lower()
           if 'little red dot' in topic or 'qso1' in topic:
               curated = list(assets_dir.glob('nasa_curated_scene_*'))
-              curated_videos = [p for p in curated if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}]
-              if len(curated) < 13 or not curated_videos:
+              ai_motion = list(assets_dir.glob('ai_image_video_scene_*.mp4'))
+              curated_and_derived = curated + ai_motion
+              curated_videos = [
+                  p for p in curated_and_derived
+                  if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
+              ]
+              if len(curated_and_derived) < 13 or not curated_videos:
                   raise SystemExit(
-                      f'QSO1 film requires 13 curated NASA media assets including a moving clip; found {len(curated)} assets and {len(curated_videos)} videos.'
+                      f'QSO1 film requires 13 NASA-curated or NASA-reference-derived assets including a moving clip; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
                   )
-              print(f'NASA visual quality gate: {len(curated)} curated NASA assets including {len(curated_videos)} moving clip(s): PASS')
+              print(
+                  f'NASA visual quality gate: {len(curated_and_derived)} source-linked NASA media assets '
+                  f'including {len(curated_videos)} moving clip(s): PASS'
+              )
 
           audio_check = subprocess.run(
               ['ffmpeg', '-hide_banner', '-i', required[0], '-map', '0:a:0',

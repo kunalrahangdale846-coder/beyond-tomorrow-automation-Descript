@@ -1044,6 +1044,102 @@ def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
     return target, "image"
 
 
+def gemini_image_to_video(
+    reference_image: Path,
+    prompt: str,
+    scene_no: int,
+    shot_no: int,
+    source_page: str,
+) -> Path | None:
+    """Animate an authenticated NASA source image into a short portrait motion clip."""
+    global _AI_VIDEO_COUNT, _AI_VIDEO_ATTEMPTS
+    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_ATTEMPTS >= AI_VIDEO_MAX_CLIPS:
+        return None
+    if not reference_image.is_file() or reference_image.stat().st_size < 10_000:
+        print(f"Skipping image-to-video: reference image missing or too small ({reference_image}).", flush=True)
+        return None
+
+    path = ASSETS / f"ai_image_video_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if path.is_file() and path.stat().st_size > 50_000:
+        return path
+
+    mime_type = "image/png" if reference_image.suffix.lower() == ".png" else "image/jpeg"
+    reference_data = base64.b64encode(reference_image.read_bytes()).decode("ascii")
+    motion_prompt = (
+        "Create a premium, realistic science-documentary motion shot from the supplied NASA image. "
+        "Preserve the exact scientific subject, galaxy shapes, star positions, object count, colours, "
+        "map markings, contours and all visible data. Do not add, remove, relabel, reshape or invent "
+        "any astronomical object, gas structure, measurement or data. Use only restrained camera "
+        "motion: a slow push-in, subtle depth drift and gentle parallax. No melting, morphing, sudden "
+        "zooms, text, captions, logos, watermarks, music or speech. This is an AI-generated motion "
+        "treatment of an existing NASA still, not new telescope footage or a scientific observation. "
+        "Portrait 9:16, 720p, 6 seconds. " + prompt
+    )
+    body = {
+        "model": VIDEO_MODEL,
+        "store": False,
+        "input": [
+            {"type": "image", "data": reference_data, "mime_type": mime_type},
+            {"type": "text", "text": motion_prompt},
+        ],
+        "response_format": {
+            "type": "video", "duration": "6s", "resolution": "720p",
+            "aspect_ratio": "9:16",
+        },
+    }
+    try:
+        _AI_VIDEO_ATTEMPTS += 1
+        print(
+            f"Gemini image-to-video attempt {_AI_VIDEO_ATTEMPTS}/{AI_VIDEO_MAX_CLIPS} "
+            f"for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).",
+            flush=True,
+        )
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json=body,
+            timeout=(15, 240),
+        )
+        response.raise_for_status()
+        interaction = response.json()
+        video_bytes = None
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "video" and part.get("data"):
+                    video_bytes = base64.b64decode(part["data"])
+                    break
+            if video_bytes:
+                break
+        if not video_bytes:
+            raise RuntimeError(
+                "Gemini returned no inline video. "
+                f"Status={interaction.get('status', 'unknown')}; "
+                f"error={str(interaction.get('error', 'none'))[:220]}"
+            )
+        path.write_bytes(video_bytes)
+        if path.stat().st_size < 50_000 or media_duration(path) < 2.5:
+            raise RuntimeError("Gemini returned an unusably short or small motion clip")
+        _AI_VIDEO_COUNT += 1
+        add_credit(
+            "AI-generated image-to-video motion treatment", path.name,
+            f"Google Gemini Interactions API ({VIDEO_MODEL})",
+            "AI-generated from a NASA reference image",
+            "Subject to Google Gemini API terms; underlying NASA image attribution retained",
+            source_page,
+            "AI-generated motion treatment of the cited NASA still; not original NASA video or new observational data.",
+        )
+        print(f"GEMINI IMAGE-TO-VIDEO READY: {path} | {media_duration(path):.1f}s", flush=True)
+        return path
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        print(
+            f"Gemini image-to-video unavailable for scene {scene_no}, shot {shot_no}: "
+            f"{str(exc)[:500]}",
+            flush=True,
+        )
+        return None
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
@@ -1133,9 +1229,35 @@ def discard_visual(path: Path) -> None:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Select authenticated NASA media for the QSO1 film; use discovery for other topics."""
+    """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
     if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
         curated_path, curated_kind = curated_lrd_visual(scene_no, shot_no)
+        # Limit image-to-video to four key beats to control quota, cost and render time.
+        motion_shots = {(1, 1), (2, 1), (3, 1), (6, 1)}
+        if curated_kind == "image" and (scene_no, shot_no) in motion_shots:
+            source_key, _, _ = _LRD_ASSET_PLAN[(scene_no, shot_no)]
+            reference = OUT / "source_cache" / f"{source_key}.png"
+            source_page = _LRD_NASA_SOURCES[source_key]["page"]
+            motion = gemini_image_to_video(
+                reference,
+                str(shot.get("visual_prompt") or shot.get("search_query") or ""),
+                scene_no, shot_no, source_page,
+            )
+            if motion:
+                if visual_matches_narration(motion, shot, scene_no, shot_no):
+                    # Keep the AI motion clip instead of a duplicate static portrait.
+                    discard_visual(curated_path)
+                    print(
+                        f"AI MOTION + VISUAL QA PASS scene {scene_no} shot {shot_no}",
+                        flush=True,
+                    )
+                    return motion, "video"
+                print(
+                    f"AI motion did not pass strict visual review; retaining the NASA still "
+                    f"for scene {scene_no} shot {shot_no}.",
+                    flush=True,
+                )
+                discard_visual(motion)
         print(
             f"CURATED NASA VISUAL READY scene {scene_no}, shot {shot_no}: "
             f"{curated_path.name} ({curated_kind})",
