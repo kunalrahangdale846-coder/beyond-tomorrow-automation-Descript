@@ -31,6 +31,7 @@ VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
 ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "true").lower() == "true"
 AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
 _AI_VIDEO_COUNT = 0
+_AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -799,8 +800,8 @@ def visual_query_variants(shot: dict) -> list[str]:
 
 def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a short portrait clip through the Gemini Interactions API when stock video fails."""
-    global _AI_VIDEO_COUNT
-    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_COUNT >= AI_VIDEO_MAX_CLIPS:
+    global _AI_VIDEO_COUNT, _AI_VIDEO_ATTEMPTS
+    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_ATTEMPTS >= AI_VIDEO_MAX_CLIPS:
         return None
 
     path = ASSETS / f"ai_video_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
@@ -827,11 +828,12 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         "generation_config": {"video_config": {"task": "text_to_video"}},
     }
     try:
-        print(f"Gemini video fallback started for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).", flush=True)
+        _AI_VIDEO_ATTEMPTS += 1
+        print(f"Gemini video fallback attempt {_AI_VIDEO_ATTEMPTS}/{AI_VIDEO_MAX_CLIPS} for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).", flush=True)
         response = _SESSION.post(
             "https://generativelanguage.googleapis.com/v1beta/interactions",
             headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
-            json=request_body, timeout=(15, 420),
+            json=request_body, timeout=(15, 240),
         )
         response.raise_for_status()
         interaction = response.json()
