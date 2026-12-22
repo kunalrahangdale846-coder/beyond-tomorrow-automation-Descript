@@ -774,6 +774,9 @@ def visual_query_variants(shot: dict) -> list[str]:
         (r"cleanroom", "space telescope assembly integration cleanroom"),
         (r"segmented telescope mirror", "space telescope gold hexagonal mirror"),
         (r"robotic telescope mirror actuators", "space telescope mirror robotic assembly"),
+        (r"deformable mirror adaptive optics", "telescope mirror optical laboratory optics laser"),
+        (r"adaptive optics", "telescope mirror optical laboratory laser optics"),
+        (r"deformable mirror", "telescope mirror optical laboratory precision mirror"),
         (r"solar panel deployment spacecraft", "satellite solar array deployment in orbit"),
         (r"multi layer insulation gold foil", "spacecraft gold thermal blanket insulation"),
     ]
@@ -805,6 +808,8 @@ def visual_query_variants(shot: dict) -> list[str]:
         candidates.append("space telescope assembly testing instrument")
     if "camera" in words or "sensor" in words:
         candidates.append("space telescope imaging detector testing")
+    if "mirror" in words or "optics" in words:
+        candidates.extend(["telescope mirror optical laboratory", "precision optics mirror testing"])
     for candidate in candidates:
         normalized = " ".join(candidate.split()[:12])
         if normalized and normalized.lower() not in {value.lower() for value in variants}:
