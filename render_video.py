@@ -1102,10 +1102,10 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_text = "\\n\\n".join(
-        f"{index}\\n{srt_timestamp(start)} --> {srt_timestamp(end)}\\n{text}"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(start)} --> {srt_timestamp(end)}\n{text}"
         for index, (start, end, text) in enumerate(subtitle_rows, 1)
-    ) + "\\n"
+    ) + "\n"
     subtitle_path.write_text(subtitle_text, encoding="utf-8")
     return path
 
