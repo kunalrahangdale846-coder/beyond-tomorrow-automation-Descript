@@ -169,6 +169,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           AI_IMAGE_MODEL: gemini-3.1-flash-image
           VISUAL_QA_MODEL: gemini-3.1-flash-lite
+          RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
           TTS_VOICE: en-US-AriaNeural
           TTS_RATE: '-2%'
         run: python -u render_video.py
@@ -228,6 +229,13 @@ jobs:
           print('MP4 streams: 1080x1920 video + audio: PASS')
 
           script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
+          research_sources = script.get('research_sources', [])
+          grounded = [item for item in research_sources
+                      if 'Google Search-grounded' in item.get('title', '')]
+          if not grounded or not grounded[0].get('url', '').startswith('https://'):
+              raise SystemExit('Missing current Google Search-grounded research citations.')
+          print('Current grounded research brief and source URLs: PASS')
+
           scenes = script.get('scenes', [])
           if len(scenes) != 7:
               raise SystemExit(f'Expected 7 scenes; found {len(scenes)}')
