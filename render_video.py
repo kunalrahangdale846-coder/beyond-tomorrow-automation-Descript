@@ -788,6 +788,9 @@ def visual_query_variants(shot: dict) -> list[str]:
         (("deformable mirror", "adaptive optics"), "telescope mirror optical laboratory"),
         (("cleanroom", "camera sensor"), "space telescope detector assembly"),
         (("solar array", "solar panel"), "satellite solar array deployment"),
+        (("sunshield", "sun shield"), "spacecraft sunshield deployment"),
+        (("reflective foil", "thermal blanket", "multilayer insulation", "multi layer insulation"), "satellite thermal blanket gold foil"),
+        (("spacecraft insulation",), "space telescope thermal protection blanket"),
         (("rocket launch",), "rocket launching spacecraft"),
     ]
     for triggers, alias in aliases:
