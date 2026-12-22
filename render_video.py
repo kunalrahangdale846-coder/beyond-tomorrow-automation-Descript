@@ -748,19 +748,72 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     return path
 
 
-def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Require genuine moving footage for every shot; never substitute a still image."""
-    query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
-    print(f"Live-footage selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
+def visual_query_variants(shot: dict) -> list[str]:
+    """Expand abstract narration phrases into concrete, searchable subjects."""
+    raw = str(shot.get("search_query", "")).strip()
+    clean = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", raw).split()[:12])
+    if not clean:
+        clean = "science documentary footage"
 
+    expanded = clean.lower()
+    phrase_aliases = [
+        (r"little red dots?", "red galaxies deep field telescope"),
+        (r"red celestial points?", "red galaxy deep space stars"),
+        (r"celestial points?", "galaxy stars deep space"),
+        (r"celestial bodies", "planets moons"),
+        (r"deep field", "galaxy cluster star field"),
+        (r"black hole", "black hole accretion disk galaxy"),
+        (r"dark matter", "galaxy cluster gravitational lensing"),
+        (r"dark energy", "distant galaxies space telescope"),
+        (r"scientific uncertainty", "scientist laboratory experiment"),
+        (r"research evidence", "scientist laboratory research"),
+        (r"data analysis", "scientist computer research laboratory"),
+        (r"future technology", "space technology satellite engineering"),
+    ]
+    for pattern, alias in phrase_aliases:
+        if re.search(pattern, expanded):
+            expanded = re.sub(pattern, alias, expanded)
+    token_aliases = {
+        "distant": "deep space",
+        "celestial": "galaxy",
+        "point": "star",
+        "dots": "galaxies",
+        "dot": "galaxy",
+        "uncertainty": "experiment",
+        "evidence": "research",
+        "mechanism": "instrument",
+        "phenomenon": "galaxy",
+    }
+    expanded = " ".join(token_aliases.get(word, word) for word in expanded.split())
+    expanded = " ".join(expanded.split()[:12])
+
+    variants: list[str] = []
+    for candidate in (clean, expanded):
+        normalized = " ".join(candidate.split())
+        if normalized and normalized.lower() not in {value.lower() for value in variants}:
+            variants.append(normalized)
+    return variants
+
+
+def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
+    """Require relevant moving footage; try a concrete expanded query before failing."""
+    queries = visual_query_variants(shot)
+    print(
+        f"Live-footage selection scene {scene_no}, shot {shot_no}: "
+        + " | ".join(queries),
+        flush=True,
+    )
+
+    # Search all Pixabay variants before using NASA, retaining the same strict tag checks.
     for provider in (pixabay_video, nasa_video):
-        path = provider(query, scene_no, shot_no)
-        if path:
-            return path, "video"
+        for query in queries:
+            path = provider(query, scene_no, shot_no)
+            if path:
+                return path, "video"
 
     raise RuntimeError(
         f"No suitable moving video footage found for scene {scene_no}, shot {shot_no} "
-        f"({query!r}). Static-image fallbacks are disabled by design. "
+        f"(tried {queries!r}). Static-image fallbacks are disabled by design. "
         "Use a more filmable topic/search query or add suitable licensed footage."
     )
 
