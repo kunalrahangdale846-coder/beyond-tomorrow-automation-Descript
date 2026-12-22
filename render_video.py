@@ -1,4 +1,4 @@
-"""Create a cinematic 9:16 science short with real footage, AI images and Edge TTS."""
+"""Create a cinematic 9:16 science short using moving footage only and Edge TTS."""
 from __future__ import annotations
 
 import asyncio
@@ -735,39 +735,20 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Resolve every storyboard shot independently; never recycle one still across a scene."""
+    """Require genuine moving footage for every shot; never substitute a still image."""
     query = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", shot.get("search_query", "science")).split()[:12])
-    prompt = shot.get("visual_prompt", query)
-    print(f"Visual selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
+    print(f"Live-footage selection scene {scene_no}, shot {shot_no}: {query}", flush=True)
 
-    # Moving footage is preferred for every shot, not just the first shot of a scene.
     for provider in (pixabay_video, nasa_video):
         path = provider(query, scene_no, shot_no)
         if path:
             return path, "video"
 
-    # Distinct generated stills are a fallback, never silently reused for adjacent shots.
-    path = gemini_image(prompt, scene_no, shot_no)
-    if path:
-        return path, "image"
-
-    technical_terms = (
-        "plot", "diagram", "structure", "coronagraph", "schematic",
-        "baryon", "acoustic", "oscillation", "timeline", "evolution",
-        "cosmic", "web", "filament", "chart", "graph", "binary",
-        "circumbinary", "planetary", "dynamics", "simulation",
-        "ejection", "lagrange",
+    raise RuntimeError(
+        f"No suitable moving video footage found for scene {scene_no}, shot {shot_no} "
+        f"({query!r}). Static-image fallbacks are disabled by design. "
+        "Use a more filmable topic/search query or add suitable licensed footage."
     )
-    if not any(term in query.lower() for term in technical_terms):
-        path = nasa_image(query, scene_no, shot_no)
-        if path:
-            return path, "image"
-        path = commons_image(query, scene_no, shot_no)
-        if path:
-            return path, "image"
-
-    path = create_fallback_visual(shot, scene_no, shot_no)
-    return path, "image"
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -1107,10 +1088,10 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: 28 independent shots, Pexels/NASA motion footage, clean captions", flush=True)
-    print("Visual priority per shot: Pexels footage (if configured), relevant NASA video, unique Gemini still, NASA/Commons image, then custom graphic.", flush=True)
+    print("BEYOND TOMORROW RENDERER: 28 independent moving-footage shots, Pixabay/NASA, clean captions", flush=True)
+    print("Visual policy: moving Pixabay or relevant NASA video for every shot; static-image fallbacks are disabled.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
-    print("The workflow checks all seven fallback infographic styles and the thumbnail before research begins.", flush=True)
+    print("A missing moving-footage match fails the render instead of creating a slideshow.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
