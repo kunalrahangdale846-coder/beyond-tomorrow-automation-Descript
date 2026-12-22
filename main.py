@@ -187,8 +187,8 @@ def validate_script(data: dict[str, Any]) -> int:
             if not isinstance(scene.get(key), str) or not scene[key].strip():
                 raise ValueError(f"Scene {scene_no} is missing {key}")
         shots = scene.get("shots")
-        if not isinstance(shots, list) or len(shots) != 2:
-            raise ValueError(f"Scene {scene_no} must contain exactly 2 shots")
+        if not isinstance(shots, list) or len(shots) != 4:
+            raise ValueError(f"Scene {scene_no} must contain exactly 4 shots")
         for shot_no, shot in enumerate(shots, 1):
             for key in ("visual_prompt", "search_query"):
                 if not isinstance(shot.get(key), str) or not shot[key].strip():
@@ -259,14 +259,32 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
             "layered depth, strong focal subject, refined documentary colour grading, "
             "vertical 9:16 composition, no text, labels or watermarks."
         )
+        shot_three = (
+            f"An active documentary moment showing {search_base} in motion; "
+            "natural environmental movement, real-world camera perspective, "
+            "handheld or tracking camera, vertical 9:16, no text or logos."
+        )
+        shot_four = (
+            f"An extreme close-up or dramatic reveal of a different detail of {search_base}; "
+            "macro lens, tactile texture, shallow depth of field, cinematic movement, "
+            "vertical 9:16, no text or watermarks."
+        )
+        scene_queries = [
+            f"{search_base} {['observatory','research instrument','scientific measurement','laboratory','data analysis','scientific uncertainty','space science'][index]}",
+            f"{search_base} {['wide documentary view','technical close up','scientist at work','research facility','evidence comparison','instrument detail','future science concept'][index]}",
+            f"{search_base} {['spacecraft moving in orbit','scientist operating equipment','laboratory experiment in progress','field research footage','telescope night sky tracking','scientist examining samples','rocket or satellite in motion'][index]}",
+            f"{search_base} {['macro mechanical detail','close-up instrument movement','hands adjusting scientific controls','scientific sample macro','lens mirror reflection','researcher close-up','dramatic cinematic reveal'][index]}",
+        ]
         scenes.append({
             "narration": narration,
             "caption": captions[index],
             "visual_direction": visual_directions[index],
             "fact_note": source_note,
             "shots": [
-                {"visual_prompt": shot_one, "search_query": f"{search_base} {['observatory','research instrument','scientific measurement','laboratory','data analysis','scientific uncertainty','space science'][index]}"},
-                {"visual_prompt": shot_two, "search_query": f"{search_base} {['wide documentary view','technical close up','scientist at work','research facility','evidence comparison','instrument detail','future science concept'][index]}"},
+                {"visual_prompt": shot_one, "search_query": scene_queries[0]},
+                {"visual_prompt": shot_two, "search_query": scene_queries[1]},
+                {"visual_prompt": shot_three, "search_query": scene_queries[2]},
+                {"visual_prompt": shot_four, "search_query": scene_queries[3]},
             ],
         })
 
@@ -303,7 +321,7 @@ Create one original, accurate, highly engaging vertical science documentary shor
 
 TOPIC: {topic}
 TARGET LENGTH: 125-155 spoken words, approximately one minute.
-STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
+STRUCTURE: exactly 7 scenes, exactly 4 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
 
 RESEARCH PACK (use this as the factual basis; do not invent papers or findings):
@@ -322,7 +340,7 @@ STORY RULES:
 - Count narration words carefully before returning JSON.
 - Never return a short or incomplete narration.
 - Captions must be 2-5 short words, not full sentences.
-- Make the two shots in each scene visually different: change framing, subject, setting,
+- Make all four shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
 - Visual prompts must be detailed, cinematic, vertical 9:16, physically plausible,
   documentary-quality, with subject, environment, lighting and camera framing.
@@ -330,7 +348,7 @@ STORY RULES:
   spacecraft, observatories, planets, researchers, instruments or real scientific locations.
 - Avoid abstract-only photo searches and avoid requesting labelled diagrams, screenshots,
   charts, timelines or text-heavy infographics as archival-image targets.
-- Vary each pair of shots: one establishing view and one close-up/detail, not the same framing.
+- Use four distinct shot types per scene: wide establishing footage, moving medium shot, macro/detail, and a dynamic reveal or reaction. Never repeat a source or framing.
 - AI image prompts must not request text, labels, logos, watermarks or subtitles.
 - For a real scientific process, avoid presenting a purely artistic visualization as real footage.
 - Write a short YouTube description and 8-12 useful search tags.
@@ -348,8 +366,10 @@ Return ONLY valid JSON with this exact shape:
       "visual_direction": "Overall visual plan for this scene",
       "fact_note": "Specific claim and source title/URL; note uncertainty where relevant",
       "shots": [
-        {{"visual_prompt": "Detailed vertical 9:16 shot prompt with no text", "search_query": "Short query for genuine footage or image"}},
-        {{"visual_prompt": "A clearly different detailed vertical 9:16 shot prompt with no text", "search_query": "Different concise search query"}}
+        {{"visual_prompt": "Wide cinematic establishing footage, vertical 9:16, no text", "search_query": "Concrete real footage search"}},
+        {{"visual_prompt": "Distinct moving medium shot, vertical 9:16, no text", "search_query": "Different concrete footage search"}},
+        {{"visual_prompt": "Active close-up or experiment in motion, vertical 9:16, no text", "search_query": "Different real footage search"}},
+        {{"visual_prompt": "Extreme macro detail or dramatic reveal, vertical 9:16, no text", "search_query": "Different real footage search"}}
       ]
     }}
   ]
@@ -401,13 +421,13 @@ TOPIC: {topic}
 
 STRICT REQUIREMENTS:
 - Exactly 7 scenes.
-- Exactly 2 distinct shots per scene.
+- Exactly 4 distinct shots per scene.
 - Total narration: 130-150 words.
 - Each scene: approximately 19-22 spoken words.
 - Preserve the required JSON schema.
 - Every scene needs narration, caption, visual_direction,
-  fact_note and two shots.
-- Each shot needs visual_prompt and search_query.
+  fact_note and four shots.
+- Each of the four shots needs a distinct visual_prompt and search_query.
 - Preserve scientific accuracy and uncertainty.
 - Do not invent research findings.
 - Return ONLY valid JSON.
