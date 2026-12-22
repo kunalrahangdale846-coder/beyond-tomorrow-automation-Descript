@@ -206,103 +206,244 @@ def validate_script(data: dict[str, Any]) -> int:
     return count
 
 
+def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
+    """A researched, topic-specific storyboard for the Hubble Type Ia supernova story."""
+    narrations = [
+        "Look closely: Hubble’s new image places a tiny blue supernova beside the spiral galaxy ESO 480-G11, almost lost in the galaxy’s glow.",
+        "That point of light is supernova 2023ONO, a Type Ia explosion from a binary system containing a white dwarf.",
+        "Hubble is observing around one hundred Type Ia supernovae in ultraviolet, visible, and infrared light to compare their colors across wavelengths.",
+        "Why three kinds of light? Dust in a distant galaxy can dim and redden a supernova, hiding its true brightness.",
+        "Astronomers compare observations before and after the supernova fades, subtracting the galaxy’s glow to isolate the explosion’s light more accurately.",
+        "Once its true brightness is known, a Type Ia supernova becomes a standard candle: a tool for estimating cosmic distance.",
+        "Those distances help measure the Hubble constant, revealing how quickly the universe expands—and why every new measurement matters.",
+    ]
+    captions = [
+        "THE BLUE DOT", "A TYPE IA SUPERNOVA", "THREE LIGHT BANDS",
+        "COSMIC DUST", "ISOLATING THE LIGHT", "STANDARD CANDLES",
+        "MEASURING EXPANSION",
+    ]
+    deliveries = ["curious", "urgent", "wonder", "explanatory", "emphatic", "reflective", "warm"]
+    directions = [
+        "Reveal the faint supernova beside its edge-on host galaxy, then move into a rich star field.",
+        "Explain the binary white-dwarf system and the thermonuclear stellar explosion with clearly illustrative moving space animation.",
+        "Show a space telescope and distinct ultraviolet, visible-light, and infrared observations.",
+        "Show spiral-galaxy dust lanes and how dust changes the light reaching a telescope.",
+        "Show astronomers examining telescope observations and comparing the galaxy before and after the supernova faded.",
+        "Visualize a bright supernova as a calibrated distance marker against a field of galaxies.",
+        "Pull back through deep-space galaxies to illustrate cosmic expansion.",
+    ]
+    queries = [
+        [
+            "Hubble space telescope orbit", "spiral galaxy deep space",
+            "blue supernova star space", "edge on galaxy star field",
+        ],
+        [
+            "binary white dwarf stars orbit", "white dwarf star animation",
+            "Type Ia supernova explosion", "supernova expanding nebula",
+        ],
+        [
+            "Hubble space telescope observatory", "space telescope ultraviolet imaging",
+            "infrared telescope space observation", "NASA telescope instruments",
+        ],
+        [
+            "spiral galaxy dust lanes", "interstellar dust nebula space",
+            "galaxy infrared astronomy", "ultraviolet star field astronomy",
+        ],
+        [
+            "spiral galaxy telescope observation", "Hubble deep space galaxy",
+            "astronomer analyzing telescope image", "space telescope star field imaging",
+        ],
+        [
+            "supernova bright star explosion", "distant galaxy astronomy telescope",
+            "astronomical distance space visualization", "supernova standard candle animation",
+        ],
+        [
+            "expanding universe galaxies animation", "galaxy redshift deep space animation",
+            "cosmic expansion space visualization", "deep space galaxies telescope field",
+        ],
+    ]
+    visual_styles = [
+        "wide cinematic establishing footage with a slow forward camera move",
+        "moving scientific visualization with a clear focal subject and realistic orbital motion",
+        "close moving documentary footage of telescope hardware and observations",
+        "slow tracking view through luminous interstellar dust and galaxy structure",
+    ]
+    scenes: list[dict[str, Any]] = []
+    nasa_source = {
+        "title": "NASA’s Hubble Catches an Exploding Star",
+        "year": "2026",
+        "type": "NASA mission article",
+        "url": "https://science.nasa.gov/missions/hubble/nasas-hubble-catches-an-exploding-star/",
+    }
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(queries[index]):
+            shots.append({
+                "visual_prompt": (
+                    f"Create a scientifically grounded moving documentary shot of {query}; "
+                    f"{visual_styles[shot_index]}; portrait 9:16 framing, natural cinematic lighting, "
+                    "realistic astronomical colour, no text, labels, logos or watermarks. "
+                    "Any simulation must be understood as an illustration, not archival footage."
+                ),
+                "search_query": query,
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": (
+                "NASA Hubble mission article, published December 16, 2026. The image identifies "
+                "Type Ia supernova 2023ONO in galaxy ESO 480-G11. Hubble observing program 17410 "
+                "uses ultraviolet, visible and infrared observations of about 100 Type Ia "
+                "supernovae to improve brightness measurements and their use as standard candles."
+            ),
+            "shots": shots,
+        })
+    data: dict[str, Any] = {
+        "title": "Hubble’s Supernova Clue: Measuring the Expanding Universe",
+        "hook": "Look closely: a tiny blue point beside a galaxy could help measure the universe.",
+        "description": (
+            "A one-minute science documentary about Hubble’s observation of Type Ia supernova "
+            "2023ONO and how multiwavelength measurements help astronomers refine cosmic distances."
+        ),
+        "tags": [
+            "Hubble", "NASA", "supernova", "Type Ia", "white dwarf",
+            "Hubble constant", "astronomy", "space science", "Beyond Tomorrow",
+        ],
+        "scenes": scenes,
+        "generation_model": "researched-topic-fallback",
+        "research_sources": [nasa_source],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"Gemini text generation unavailable; using researched Hubble supernova storyboard: {count} words.",
+        flush=True,
+    )
+    return data
+
+
+def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str]:
+    """Extract meaningful subject words; discard headline glue and generic shot directions."""
+    stop = {
+        "about", "after", "against", "among", "and", "are", "around", "catches",
+        "could", "from", "have", "how", "into", "more", "new", "over", "study",
+        "that", "the", "their", "this", "through", "using", "what", "when",
+        "where", "with", "without", "your", "nasa", "science", "scientists",
+    }
+    words = re.findall(r"[a-z0-9]+", topic.lower())
+    useful = [word for word in words if len(word) > 2 and word not in stop]
+    for source in sources[:3]:
+        title_words = re.findall(r"[a-z0-9]+", str(source.get("title", "")).lower())
+        useful.extend(word for word in title_words if len(word) > 3 and word not in stop)
+    unique: list[str] = []
+    for word in useful:
+        if word not in unique:
+            unique.append(word)
+    return unique[:4] or ["science", "research"]
+
+
 def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str, Any]:
-    """Create a cautious research-led storyboard if Gemini text generation is unavailable."""
-    topic_phrase = " ".join(topic.split()[:5]) or "this scientific development"
+    """Create a subject-aware, cinematic storyboard when Gemini text generation is unavailable."""
+    searchable_topic = (topic + " " + " ".join(
+        str(source.get("title", "")) + " " + str(source.get("abstract", "")[:500])
+        for source in sources[:3]
+    )).lower()
+    if "hubble" in searchable_topic and any(
+        term in searchable_topic for term in ("supernova", "exploding star", "exploding")
+    ):
+        return _build_hubble_supernova_fallback(topic)
+
+    topic_terms = _fallback_topic_terms(topic, sources)
+    topic_phrase = " ".join(topic.split()[:7]) or "this scientific development"
+    topic_core = " ".join(topic_terms[:3])
     source_records = sources or []
     narrations = [
-        f"What if {topic_phrase} changes more than we expect? The real story begins with a question scientists are still testing. Not every possibility is proven.",
-        "Recent research gives us evidence to examine, not a final answer. That distinction matters when a new idea makes headlines.",
-        f"To understand {topic_phrase}, researchers measure what happens, compare observations with predictions, and check whether results repeat. That is how evidence advances.",
-        "A second study adds another perspective. Different methods can reveal different parts of the same scientific puzzle.",
-        "When independent measurements agree, confidence grows. When they disagree, scientists investigate the assumptions behind each result. Careful replication makes the difference.",
-        "Important uncertainties remain: instruments have limits, samples may be incomplete, and correlation alone does not prove cause.",
-        "The future is still open, but the evidence is building. Follow Beyond Tomorrow for science without the hype.",
+        f"Here is the surprising question behind {topic_phrase}: what does the new evidence actually show, and what is still unknown?",
+        f"Researchers are examining {topic_core} with measurements that can be checked, compared, and repeated.",
+        f"The key is watching the real process: how {topic_core} behaves, changes, or interacts under measurable conditions.",
+        "Different instruments reveal different parts of the same process, so one image or measurement is never the whole story.",
+        "When independent observations agree, confidence improves. When they differ, scientists test the assumptions and improve the experiment.",
+        "There are still limits: instruments have uncertainty, samples can be incomplete, and a promising result needs careful testing.",
+        f"The next breakthrough will come from better evidence about {topic_core}, not from the loudest headline. Follow Beyond Tomorrow.",
     ]
-    if source_records:
-        primary = source_records[0]
-        source_title = " ".join(primary.get("title", "recent research").split()[:4])
-        summary_words = primary.get("abstract", "").split()[:8]
-        if summary_words:
-            summary = " ".join(summary_words).rstrip(".,;:")
-            narrations[1] = (
-                f"A recent paper, {source_title}, notes: “{summary}…” "
-                "Treat it as evidence, not a final answer."
-            )
-
     captions = [
-        "THE BIG QUESTION", "WHAT RESEARCH SAYS", "TEST THE EVIDENCE",
-        "ANOTHER PERSPECTIVE", "CHECK THE RESULTS", "WHERE UNCERTAINTY REMAINS",
+        "THE BIG QUESTION", "WHAT RESEARCH SHOWS", "WATCH THE PROCESS",
+        "ANOTHER ANGLE", "CHECK THE EVIDENCE", "WHAT REMAINS UNKNOWN",
         "WHAT COMES NEXT",
     ]
     deliveries = ["curious", "explanatory", "urgent", "wonder", "emphatic", "reflective", "warm"]
-    visual_directions = [
-        "A dramatic wide establishing view that introduces the scientific topic.",
-        "A close-up of the research subject, instrument or physical system.",
-        "A clear visual metaphor for measurement and scientific testing.",
-        "A contrasting laboratory or observational setting.",
-        "A cinematic comparison of independent measurements and evidence.",
-        "A restrained visual showing uncertainty, limitations and open questions.",
-        "A memorable wide finale that returns to the central scientific question.",
+    directions = [
+        f"A clear, dramatic establishing view of {topic_core}.",
+        f"A close moving view of the actual subject: {topic_core}.",
+        f"Show {topic_core} in a real process, experiment or observable change.",
+        f"Show a different instrument or environment directly connected to {topic_core}.",
+        f"Show researchers comparing real measurements of {topic_core}.",
+        f"Reveal a limitation or small detail in the study of {topic_core}.",
+        f"End with a wide, memorable view of {topic_core} and its wider context.",
     ]
+    if any(term in searchable_topic for term in ("telescope", "galaxy", "star", "planet", "space", "astronomy")):
+        query_templates = [
+            f"{topic_core} space telescope", f"{topic_core} galaxy stars",
+            f"{topic_core} observatory astronomy", f"{topic_core} space animation",
+        ]
+    elif any(term in searchable_topic for term in ("climate", "ocean", "ice", "weather", "earth", "environment")):
+        query_templates = [
+            f"{topic_core} earth satellite", f"{topic_core} ocean climate",
+            f"{topic_core} field research", f"{topic_core} weather satellite",
+        ]
+    elif any(term in searchable_topic for term in ("cell", "gene", "dna", "virus", "biology", "medical", "health")):
+        query_templates = [
+            f"{topic_core} microscope cells", f"{topic_core} DNA biology",
+            f"{topic_core} laboratory experiment", f"{topic_core} medical research",
+        ]
+    elif any(term in searchable_topic for term in ("robot", "artificial intelligence", " AI ", "computer", "chip", "quantum")):
+        query_templates = [
+            f"{topic_core} robotics technology", f"{topic_core} computer chip",
+            f"{topic_core} laboratory technology", f"{topic_core} engineering robot",
+        ]
+    else:
+        query_templates = [
+            f"{topic_core} experiment", f"{topic_core} scientific instrument",
+            f"{topic_core} laboratory research", f"{topic_core} research demonstration",
+        ]
+
     scenes: list[dict[str, Any]] = []
     for index, narration in enumerate(narrations):
         source = source_records[min(index, len(source_records) - 1)] if source_records else {}
         source_note = (
             f"Research context: {source.get('title', 'OpenAlex research records')} "
             f"({source.get('year', 'year not specified')}); {source.get('url', 'source URL unavailable')}. "
-            "This narration is a cautious synthesis, not a claim that one paper proves the entire topic."
+            "This is a cautious synthesis, not a claim that one paper proves the entire topic."
         )
-        search_base = " ".join(topic_phrase.split()[:5])
-        shot_one = (
-            f"Premium science documentary establishing shot about {search_base}; "
-            f"{visual_directions[index]} Photorealistic but scientifically plausible, "
-            "natural cinematic lighting, vertical 9:16 composition, no text or logos."
-        )
-        shot_two = (
-            f"A distinctly different close-up or conceptual angle about {search_base}; "
-            "layered depth, strong focal subject, refined documentary colour grading, "
-            "vertical 9:16 composition, no text, labels or watermarks."
-        )
-        shot_three = (
-            f"An active documentary moment showing {search_base} in motion; "
-            "natural environmental movement, real-world camera perspective, "
-            "handheld or tracking camera, vertical 9:16, no text or logos."
-        )
-        shot_four = (
-            f"An extreme close-up or dramatic reveal of a different detail of {search_base}; "
-            "macro lens, tactile texture, shallow depth of field, cinematic movement, "
-            "vertical 9:16, no text or watermarks."
-        )
-        scene_queries = [
-            f"{search_base} {['observatory','research instrument','scientific measurement','laboratory','data analysis','scientific uncertainty','space science'][index]}",
-            f"{search_base} {['wide documentary view','technical close up','scientist at work','research facility','evidence comparison','instrument detail','future science concept'][index]}",
-            f"{search_base} {['spacecraft moving in orbit','scientist operating equipment','laboratory experiment in progress','field research footage','telescope night sky tracking','scientist examining samples','rocket or satellite in motion'][index]}",
-            f"{search_base} {['macro mechanical detail','close-up instrument movement','hands adjusting scientific controls','scientific sample macro','lens mirror reflection','researcher close-up','dramatic cinematic reveal'][index]}",
-        ]
         scenes.append({
             "narration": narration,
             "delivery": deliveries[index],
             "caption": captions[index],
-            "visual_direction": visual_directions[index],
+            "visual_direction": directions[index],
             "fact_note": source_note,
             "shots": [
-                {"visual_prompt": shot_one, "search_query": scene_queries[0]},
-                {"visual_prompt": shot_two, "search_query": scene_queries[1]},
-                {"visual_prompt": shot_three, "search_query": scene_queries[2]},
-                {"visual_prompt": shot_four, "search_query": scene_queries[3]},
+                {
+                    "visual_prompt": (
+                        f"Cinematic moving documentary footage of {query_templates[shot_index]}; "
+                        "clear real subject, distinct framing, physical motion, portrait 9:16, "
+                        "natural lighting, no text or logos."
+                    ),
+                    "search_query": query_templates[shot_index],
+                }
+                for shot_index in range(4)
             ],
         })
 
-    data: dict[str, Any] = {
-        "title": f"{topic_phrase[:50]}: What the Evidence Says",
+    data = {
+        "title": f"{topic_phrase[:50]}: What the Evidence Shows",
         "hook": narrations[0].split("?")[0] + "?",
         "description": (
             f"A research-led one-minute explainer about {topic_phrase}. "
-            "This backup storyboard was assembled from the cited research records because Gemini text generation was temporarily unavailable. "
-            "It separates evidence from uncertainty and avoids presenting predictions as established facts."
+            "This subject-aware backup storyboard was used because Gemini text generation was unavailable."
         ),
-        "tags": ["science", "research", "technology", "space", "discovery", "Beyond Tomorrow", "science explained"],
+        "tags": ["science", "research", "technology", "discovery", *topic_terms, "Beyond Tomorrow"],
         "scenes": scenes,
         "generation_model": "research-template-fallback",
         "research_sources": [
@@ -313,11 +454,10 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
     count = validate_script(data)
     data["narration_word_count"] = count
     print(
-        f"Gemini text generation unavailable; validated research-template fallback: {count} words.",
+        f"Gemini text generation unavailable; subject-aware fallback storyboard: {count} words.",
         flush=True,
     )
     return data
-
 
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
