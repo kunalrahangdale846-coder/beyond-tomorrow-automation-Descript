@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   generate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - name: Checkout repository
@@ -34,16 +34,17 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install FFmpeg and fonts
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            sudo apt-get install -y ffmpeg fonts-dejavu-core || {
-              sudo apt-get update
-              sudo apt-get install -y ffmpeg fonts-dejavu-core
-            }
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
           else
-            echo "FFmpeg and DejaVu fonts already available; skipping package installation."
+            echo "FFmpeg, ffprobe and DejaVu fonts already available; skipping package installation."
           fi
+          command -v ffmpeg
+          command -v ffprobe
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           ffmpeg -version
           ffprobe -version
 
