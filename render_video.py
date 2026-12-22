@@ -749,73 +749,54 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
 
 
 def visual_query_variants(shot: dict) -> list[str]:
-    """Expand abstract narration phrases into concrete, searchable subjects."""
+    """Turn scene-specific language into compact, subject-faithful stock-footage searches."""
     raw = str(shot.get("search_query", "")).strip()
-    clean = " ".join(re.sub(r"[^A-Za-z0-9 ]", " ", raw).split()[:12])
-    if not clean:
-        clean = "science documentary footage"
-
-    expanded = clean.lower()
-    phrase_aliases = [
-        (r"little red dots?", "red galaxies deep field telescope"),
-        (r"red celestial points?", "red galaxy deep space stars"),
-        (r"celestial points?", "galaxy stars deep space"),
-        (r"celestial bodies", "planets moons"),
-        (r"deep field", "galaxy cluster star field"),
-        (r"black hole", "black hole accretion disk galaxy"),
-        (r"dark matter", "galaxy cluster gravitational lensing"),
-        (r"dark energy", "distant galaxies space telescope"),
-        (r"scientific uncertainty", "scientist laboratory experiment"),
-        (r"research evidence", "scientist laboratory research"),
-        (r"data analysis", "scientist computer research laboratory"),
-        (r"future technology", "space technology satellite engineering"),
-        (r"cleanroom scientist camera sensor", "space telescope camera detector cleanroom assembly"),
-        (r"camera sensor", "telescope imaging detector camera"),
-        (r"cleanroom", "space telescope assembly integration cleanroom"),
-        (r"segmented telescope mirror", "space telescope gold hexagonal mirror"),
-        (r"robotic telescope mirror actuators", "space telescope mirror robotic assembly"),
-        (r"deformable mirror adaptive optics", "telescope mirror optical laboratory optics laser"),
-        (r"adaptive optics", "telescope mirror optical laboratory laser optics"),
-        (r"deformable mirror", "telescope mirror optical laboratory precision mirror"),
-        (r"solar panel deployment spacecraft", "satellite solar array deployment in orbit"),
-        (r"multi layer insulation gold foil", "spacecraft gold thermal blanket insulation"),
-    ]
-    for pattern, alias in phrase_aliases:
-        if re.search(pattern, expanded):
-            expanded = re.sub(pattern, alias, expanded)
-    token_aliases = {
-        "distant": "deep space",
-        "celestial": "galaxy",
-        "point": "star",
-        "dots": "galaxies",
-        "dot": "galaxy",
-        "uncertainty": "experiment",
-        "evidence": "research",
-        "mechanism": "instrument",
-        "phenomenon": "galaxy",
+    stop = {
+        "a", "an", "and", "at", "by", "close", "cinematic", "documentary",
+        "footage", "for", "from", "in", "into", "of", "on", "shot", "the",
+        "through", "to", "view", "wide", "with", "moving", "real", "vertical",
+        "portrait", "camera", "angle", "detail", "macro", "dramatic",
     }
-    expanded = " ".join(token_aliases.get(word, word) for word in expanded.split())
-    expanded = " ".join(expanded.split()[:12])
+    words = [
+        word.lower() for word in re.findall(r"[A-Za-z0-9]+", raw)
+        if len(word) > 2 and word.lower() not in stop
+    ]
+    clean = " ".join(words[:7]) or "science documentary"
+    lower = clean.lower()
+    candidates: list[str] = [clean]
 
-    # Keep several semantically close query shapes: stock libraries often tag a
-    # real clip with a synonym (detector/imager, cleanroom/integration, etc.).
-    variants: list[str] = []
-    candidates = [clean, expanded]
-    words = clean.lower().split()
+    # Focused aliases broaden a technical phrase without changing its subject.
+    aliases = [
+        (("type ia", "type 1a"), "type ia supernova white dwarf"),
+        (("white dwarf",), "white dwarf binary star"),
+        (("supernova",), "supernova star explosion"),
+        (("standard candle",), "supernova bright star galaxy"),
+        (("hubble constant",), "expanding universe galaxy redshift"),
+        (("hubble",), "Hubble space telescope"),
+        (("spiral galaxy",), "spiral galaxy deep space"),
+        (("galaxy dust", "dust lanes", "interstellar dust"), "spiral galaxy dust lanes"),
+        (("ultraviolet",), "ultraviolet astronomy telescope"),
+        (("infrared",), "infrared space telescope astronomy"),
+        (("expanding universe", "cosmic expansion"), "expanding universe galaxy animation"),
+        (("binary star",), "binary stars orbit space"),
+        (("deformable mirror", "adaptive optics"), "telescope mirror optical laboratory"),
+        (("cleanroom", "camera sensor"), "space telescope detector assembly"),
+        (("solar array", "solar panel"), "satellite solar array deployment"),
+        (("rocket launch",), "rocket launching spacecraft"),
+    ]
+    for triggers, alias in aliases:
+        if any(trigger in lower for trigger in triggers):
+            candidates.append(alias)
+
+    # Retain a compact noun-led subset as a final search, not headline filler.
     if len(words) >= 4:
-        candidates.append(" ".join(words[:3] + words[-1:]))
-    if "telescope" in words:
-        candidates.append("space telescope assembly testing instrument")
-    if "camera" in words or "sensor" in words:
-        candidates.append("space telescope imaging detector testing")
-    if "mirror" in words or "optics" in words:
-        candidates.extend(["telescope mirror optical laboratory", "precision optics mirror testing"])
+        candidates.append(" ".join(words[:3]))
+    variants: list[str] = []
     for candidate in candidates:
-        normalized = " ".join(candidate.split()[:12])
+        normalized = " ".join(candidate.split()[:6])
         if normalized and normalized.lower() not in {value.lower() for value in variants}:
             variants.append(normalized)
     return variants[:4]
-
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Require relevant moving footage; try a concrete expanded query before failing."""
