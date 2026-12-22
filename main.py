@@ -730,7 +730,7 @@ def main() -> None:
         grounded = research_with_google_search(research_client, topic)
     finally:
         research_client.close()
-    citation_lines = "\\n".join(
+    citation_lines = "\n".join(
         f"- {item['title']}: {item['url']}" for item in grounded["sources"]
     )
     sources.append({
@@ -744,13 +744,21 @@ def main() -> None:
     try:
         data, model = generate_script(topic, sources)
     except Exception as exc:
-        print(
-            f"WARNING: Gemini script generation failed ({exc}). "
-            "Building a cautious storyboard from the retrieved research records.",
-            flush=True,
-        )
-        data = build_fallback_script(topic, sources)
-        model = data["generation_model"]
+        if "hubble" in topic.lower() and any(
+            term in topic.lower() for term in ("supernova", "exploding star", "exploding")
+        ):
+            print(
+                f"Gemini script generation failed ({exc}); using the narrow, researched Hubble fallback.",
+                flush=True,
+            )
+            data = _build_hubble_supernova_fallback(topic)
+            model = data["generation_model"]
+        else:
+            raise RuntimeError(
+                "Gemini could not produce a valid research-grounded script. "
+                "Refusing to create a generic filler video for this topic. "
+                f"Underlying error: {exc}"
+            ) from exc
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
     script_path = OUT / "script.json"
