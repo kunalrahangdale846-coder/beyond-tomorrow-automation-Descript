@@ -361,6 +361,97 @@ def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
     return data
 
 
+def _build_roman_first_images_fallback(topic: str) -> dict[str, Any]:
+    """Specific, NASA-sourced fallback storyboard for Roman's December 2026 first images."""
+    narrations = [
+        "Seven first images from NASA’s Roman telescope reveal a new kind of cosmic survey: enormous sky views packed with detail.",
+        "Its Carina Nebula mosaic contains about a billion pixels, captured in just nine hours across a region rich with newborn stars.",
+        "Roman also sees distant galaxy clusters, where hundreds of galaxies trace the universe’s vast cosmic web and its hidden dark matter.",
+        "The secret is its field of view: Roman sees at least a hundred times more sky than Hubble at comparable sharpness.",
+        "A mosaic of the Milky Way’s core contains roughly three hundred million stars, creating a time-lapse laboratory for changing objects.",
+        "One coronagraph test even suppresses a bright star’s glare, demonstrating technology designed to help reveal much fainter orbiting worlds.",
+        "These are commissioning images, not the full survey. Roman’s coming observations could transform how we study dark energy and distant planets.",
+    ]
+    captions = [
+        "SEVEN FIRST VIEWS", "A BILLION PIXELS", "THE COSMIC WEB",
+        "A WIDER WINDOW", "300 MILLION STARS", "HIDING STARLIGHT",
+        "THE SURVEY BEGINS",
+    ]
+    directions = [
+        "Open on the Roman observatory, then reveal the seven first-image targets as a sweeping gallery.",
+        "Push into the Carina Nebula and Gum 31 bubble, then show the scale of its billion-pixel mosaic.",
+        "Reveal Abell 3128 and Fornax A, then pull back to show a web of galaxy clusters.",
+        "Compare Roman's wide-field view with a smaller Hubble-like field, clearly labelled as a field-of-view comparison.",
+        "Pan across the Milky Way core and highlight the dense field of individual stars.",
+        "Show the Beta Carinae coronagraph demonstration: central starlight suppressed, faint surrounding space visible.",
+        "End with a forward-looking survey map linking galaxies, dark energy and exoplanet searches.",
+    ]
+    shot_queries = [
+        ["Nancy Grace Roman telescope first images", "Roman Carina Nebula complex infrared mosaic"],
+        ["Roman Carina Nebula Gum 31 billion pixels", "Roman infrared star formation Carina mosaic"],
+        ["Roman Abell 3128 galaxy cluster", "Roman Fornax A galaxy merger shells"],
+        ["Roman wide field instrument Hubble comparison", "Roman 288 megapixel infrared camera"],
+        ["Roman Milky Way core 300 million stars", "Roman Galactic Bulge Survey variable stars"],
+        ["Roman coronagraph Beta Carinae starlight suppression", "Roman coronagraph dark hole demonstration"],
+        ["Roman dark energy galaxy survey cosmic web", "Roman exoplanet microlensing planet survey"],
+    ]
+    source_urls = [
+        "https://science.nasa.gov/mission/roman-space-telescope/first-images/",
+        "https://www.nasa.gov/news-release/nasa-releases-first-images-from-nancy-grace-roman-space-telescope/",
+        "https://science.nasa.gov/mission/roman-space-telescope/frequently-asked-questions/",
+    ]
+    source_titles = [
+        "NASA Science — Roman's First Images (December 2026)",
+        "NASA — Roman First Images Release (December 7, 2026)",
+        "NASA Science — Roman Space Telescope Frequently Asked Questions",
+    ]
+    scenes = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(shot_queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Scientifically accurate documentary visual of {query}; "
+                    f"{'wide establishing view' if shot_index == 0 else 'distinct explanatory close-up or data detail'}; "
+                    "vertical 9:16, rich but natural astronomical colour, slow camera movement, no text, "
+                    "labels, logos or watermarks. Use genuine NASA imagery when available; otherwise "
+                    "make a clearly illustrative scientific visualization, never archival-looking fake footage."
+                ),
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": ["curious", "wonder", "explanatory", "emphatic", "wonder", "urgent", "reflective"][index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": (
+                "NASA primary source: " + source_titles[0] + " — " + source_urls[0]
+                + ". Check instrument details and commissioning status against the NASA FAQ."
+            ),
+            "shots": shots,
+        })
+    data = {
+        "title": "NASA’s Roman Telescope Just Revealed the Universe in a New Way",
+        "hook": "Seven first images reveal why NASA’s Roman telescope could change how we map the universe.",
+        "description": (
+            "NASA’s Nancy Grace Roman Space Telescope has released seven first images, previewing its wide-field "
+            "infrared surveys and coronagraph technology demonstration. This explainer distinguishes commissioning "
+            "results from the science surveys still to come."
+        ),
+        "tags": ["NASA", "Roman Space Telescope", "first images", "Carina Nebula", "galaxies", "dark energy", "exoplanets", "astronomy", "Beyond Tomorrow"],
+        "scenes": scenes,
+        "generation_model": "NASA-source-specific editorial fallback",
+        "research_sources": [
+            {"title": title, "year": "2026", "type": "NASA primary source", "url": url}
+            for title, url in zip(source_titles, source_urls)
+        ],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(f"NASA Roman first-images fallback validated: {count} words, 3 NASA sources.", flush=True)
+    return data
+
+
 def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str]:
     """Extract meaningful subject words; discard headline glue and generic shot directions."""
     stop = {
@@ -391,6 +482,10 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         term in searchable_topic for term in ("supernova", "exploding star", "exploding")
     ):
         return _build_hubble_supernova_fallback(topic)
+    if "roman" in searchable_topic and any(
+        term in searchable_topic for term in ("first image", "first light", "telescope")
+    ):
+        return _build_roman_first_images_fallback(topic)
 
     topic_terms = _fallback_topic_terms(topic, sources)
     topic_phrase = " ".join(topic.split()[:7]) or "this scientific development"
