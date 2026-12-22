@@ -769,6 +769,13 @@ def visual_query_variants(shot: dict) -> list[str]:
         (r"research evidence", "scientist laboratory research"),
         (r"data analysis", "scientist computer research laboratory"),
         (r"future technology", "space technology satellite engineering"),
+        (r"cleanroom scientist camera sensor", "space telescope camera detector cleanroom assembly"),
+        (r"camera sensor", "telescope imaging detector camera"),
+        (r"cleanroom", "space telescope assembly integration cleanroom"),
+        (r"segmented telescope mirror", "space telescope gold hexagonal mirror"),
+        (r"robotic telescope mirror actuators", "space telescope mirror robotic assembly"),
+        (r"solar panel deployment spacecraft", "satellite solar array deployment in orbit"),
+        (r"multi layer insulation gold foil", "spacecraft gold thermal blanket insulation"),
     ]
     for pattern, alias in phrase_aliases:
         if re.search(pattern, expanded):
@@ -787,12 +794,22 @@ def visual_query_variants(shot: dict) -> list[str]:
     expanded = " ".join(token_aliases.get(word, word) for word in expanded.split())
     expanded = " ".join(expanded.split()[:12])
 
+    # Keep several semantically close query shapes: stock libraries often tag a
+    # real clip with a synonym (detector/imager, cleanroom/integration, etc.).
     variants: list[str] = []
-    for candidate in (clean, expanded):
-        normalized = " ".join(candidate.split())
+    candidates = [clean, expanded]
+    words = clean.lower().split()
+    if len(words) >= 4:
+        candidates.append(" ".join(words[:3] + words[-1:]))
+    if "telescope" in words:
+        candidates.append("space telescope assembly testing instrument")
+    if "camera" in words or "sensor" in words:
+        candidates.append("space telescope imaging detector testing")
+    for candidate in candidates:
+        normalized = " ".join(candidate.split()[:12])
         if normalized and normalized.lower() not in {value.lower() for value in variants}:
             variants.append(normalized)
-    return variants
+    return variants[:4]
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
