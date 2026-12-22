@@ -768,6 +768,11 @@ def visual_query_variants(shot: dict) -> list[str]:
     # Focused aliases broaden a technical phrase without changing its subject.
     aliases = [
         (("celestial point", "red celestial"), "red galaxy deep space stars"),
+        (("little red dots", "red dots"), "red galaxy deep field"),
+        (("expanding gas", "gas shell"), "nebula gas cloud"),
+        (("dust cloud",), "nebula dust cloud"),
+        (("nebula",), "nebula star field"),
+        (("deep field",), "deep field galaxy cluster"),
         (("type ia", "type 1a"), "type ia supernova white dwarf"),
         (("white dwarf",), "white dwarf binary star"),
         (("supernova",), "supernova star explosion"),
