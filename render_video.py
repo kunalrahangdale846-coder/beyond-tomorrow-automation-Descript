@@ -17,6 +17,8 @@ from urllib.parse import quote, urlparse
 
 import edge_tts
 import requests
+from google import genai
+from google.genai import types
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -46,6 +48,8 @@ _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
+_VISION_CLIENT = None
+_VISION_DISABLED_REASON = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 
 
@@ -201,7 +205,8 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             _, chosen = max(candidates, key=lambda row: row[0])
             tags = str(item.get("tags", "")).lower()
-            score = sum(1 for token in query_terms if token in tags)
+            tag_tokens = set(re.findall(r"[a-z0-9]+", tags))
+            score = sum(1 for token in query_terms if token in tag_tokens)
             # A high-resolution but unrelated stock clip is worse than a missing clip.
             if score < 2:
                 continue
@@ -869,6 +874,94 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return None
 
 
+def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
+    """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
+    global _VISION_CLIENT, _VISION_DISABLED_REASON
+    if not AI_KEY or _VISION_DISABLED_REASON:
+        print("VISUAL QA unavailable; rejecting unverified external footage.", flush=True)
+        return False
+    try:
+        frames: list[Image.Image] = []
+        if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+            duration = media_duration(path)
+            for fraction in (0.30, 0.72):
+                timestamp = max(0.1, min(duration - 0.1, duration * fraction))
+                result = subprocess.run(
+                    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
+                     f"{timestamp:.2f}", "-i", str(path), "-frames:v", "1",
+                     "-vf", "scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+                    capture_output=True, timeout=25, check=True,
+                )
+                frames.append(Image.open(io.BytesIO(result.stdout)).convert("RGB"))
+        else:
+            with Image.open(path) as source:
+                frames.append(source.convert("RGB").copy())
+
+        if not frames:
+            return False
+        tile_w, tile_h = 640, 640
+        board = Image.new("RGB", (tile_w * len(frames), tile_h), (8, 12, 24))
+        for index, frame in enumerate(frames):
+            fitted = ImageOps.fit(frame, (tile_w, tile_h), method=Image.Resampling.LANCZOS)
+            board.paste(fitted, (index * tile_w, 0))
+        image_buffer = io.BytesIO()
+        board.save(image_buffer, format="JPEG", quality=82, optimize=True)
+
+        if _VISION_CLIENT is None:
+            _VISION_CLIENT = genai.Client(
+                api_key=AI_KEY,
+                http_options=types.HttpOptions(timeout=45_000),
+            )
+        prompt = (
+            "You are a strict visual fact-checker for a science documentary. Inspect the supplied "
+            "frame(s), which are actual frames from one candidate asset. Compare what is visibly "
+            "depicted with the exact narration and shot search query below. Reject generic space "
+            "backgrounds, generic technology footage, unrelated animals/objects, and clips that "
+            "match only a broad keyword. A stylized animation is acceptable only if it clearly "
+            "depicts the named subject/process. Do not infer unseen content from metadata. "
+            "Return JSON only with keys relevant (boolean), score (0 to 1), depicted (short phrase), "
+            "reason (short phrase). Require a direct visual match, not a thematic association.\n"
+            f"NARRATION: {shot.get('narration', '')}\n"
+            f"SHOT QUERY: {shot.get('search_query', '')}\n"
+            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
+        )
+        response = _VISION_CLIENT.models.generate_content(
+            model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
+            contents=[
+                prompt,
+                types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
+            ],
+            config={"response_mime_type": "application/json", "temperature": 0},
+        )
+        verdict = json.loads(response.text or "{}")
+        score = float(verdict.get("score", 0))
+        relevant = verdict.get("relevant") is True and score >= 0.72
+        print(
+            f"VISUAL QA scene {scene_no} shot {shot_no}: "
+            f"{'PASS' if relevant else 'REJECT'} score={score:.2f}; "
+            f"depicted={str(verdict.get('depicted', 'unknown'))[:100]}; "
+            f"reason={str(verdict.get('reason', ''))[:160]}",
+            flush=True,
+        )
+        return relevant
+    except Exception as exc:
+        _VISION_DISABLED_REASON = str(exc)[:300]
+        print(
+            f"VISUAL QA failed closed for external footage: {_VISION_DISABLED_REASON}",
+            flush=True,
+        )
+        return False
+
+
+def discard_visual(path: Path) -> None:
+    """Remove rejected candidate files and their provisional attribution records."""
+    path.unlink(missing_ok=True)
+    for item in list(CREDITS):
+        if item.get("filename") == path.name:
+            CREDITS.remove(item)
+            _CREDITED.discard((item.get("type", ""), item.get("filename", "")))
+
+
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use relevant footage first, then generated video, relevant stills, Gemini art, and designed art."""
     queries = visual_query_variants(shot)
@@ -878,7 +971,10 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         for query in queries:
             path = provider(query, scene_no, shot_no)
             if path:
-                return path, "video"
+                if visual_matches_narration(path, shot, scene_no, shot_no):
+                    return path, "video"
+                print(f"Rejected externally sourced video after frame inspection: {path.name}", flush=True)
+                discard_visual(path)
 
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
@@ -888,10 +984,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     for query in queries[:2]:
         path = nasa_image(query, scene_no, shot_no)
         if path:
-            return path, "image"
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
         path = commons_image(query, scene_no, shot_no)
         if path:
-            return path, "image"
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Commons still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
 
     generated_image = gemini_image(prompt, scene_no, shot_no)
     if generated_image:
@@ -1060,7 +1162,8 @@ async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
     shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
     shot_files: list[Path] = []
     for shot_no, shot in enumerate(shots, 1):
-        visual, kind = get_visual(shot, scene_no, shot_no)
+        shot_context = dict(shot, narration=str(scene.get("narration", "")))
+        visual, kind = get_visual(shot_context, scene_no, shot_no)
         shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
         render_shot(visual, kind, shot_seconds, shot_path, shot_no)
         shot_files.append(shot_path)
