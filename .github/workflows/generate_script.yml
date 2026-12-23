@@ -168,6 +168,44 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
+      - name: Verify ElevenLabs narrator credentials and voice
+        timeout-minutes: 3
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
+          ELEVENLABS_MODEL: eleven_v4
+        run: |
+          python - <<'PY'
+          import os
+          import requests
+
+          api_key = os.environ.get('ELEVENLABS_API_KEY', '').strip()
+          voice_id = os.environ.get('ELEVENLABS_VOICE_ID', '').strip()
+          model = os.environ.get('ELEVENLABS_MODEL', 'eleven_v4').strip()
+          if not api_key:
+              raise SystemExit('ELEVENLABS_API_KEY is not available to this workflow. Check the repository Actions secret name and PR permissions.')
+          if not voice_id:
+              raise SystemExit('ELEVENLABS_VOICE_ID is empty.')
+          headers = {'xi-api-key': api_key}
+          response = requests.get(f'https://api.elevenlabs.io/v1/voices/{voice_id}', headers=headers, timeout=(10, 25))
+          if not response.ok:
+              raise SystemExit(f'ElevenLabs voice check failed: HTTP {response.status_code}: {response.text[:280]}')
+          voice = response.json()
+          if voice.get('voice_id') != voice_id:
+              raise SystemExit('ElevenLabs returned a different voice ID than the configured narrator.')
+          print(f"ElevenLabs access verified: voice='{voice.get('name', 'configured voice')}', model={model}.")
+          subscription = requests.get('https://api.elevenlabs.io/v1/user/subscription', headers=headers, timeout=(10, 25))
+          if subscription.ok:
+              account = subscription.json()
+              limit = account.get('character_limit')
+              used = account.get('character_count')
+              if isinstance(limit, int) and isinstance(used, int):
+                  remaining = limit - used
+                  print(f'ElevenLabs available characters: {remaining}.')
+                  if remaining < 1600:
+                      raise SystemExit('ElevenLabs account has fewer than 1,600 characters remaining; refusing to start an incomplete seven-scene narration render.')
+          PY
+
       - name: Research topic and generate script/storyboard
         timeout-minutes: 20
         env:
@@ -183,6 +221,10 @@ jobs:
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
+          ELEVENLABS_MODEL: eleven_v4
+          REQUIRE_ELEVENLABS: 'true'
           ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'true'
           AI_VIDEO_MODEL: gemini-omni-1.2-flash
@@ -325,9 +367,9 @@ jobs:
                   p for p in curated_and_derived
                   if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
               ]
-              if len(curated_and_derived) < 13 or not curated_videos:
+              if len(curated_and_derived) < 13 or len(curated_videos) < 4:
                   raise SystemExit(
-                      f'QSO1 film requires 13 NASA-curated or NASA-reference-derived assets including a moving clip; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
+                      f'QSO1 film requires 13 NASA-curated or NASA-reference-derived assets including at least 4 genuine moving clips; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
                   )
               print(
                   f'NASA visual quality gate: {len(curated_and_derived)} source-linked NASA media assets '
@@ -376,6 +418,16 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+          voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
+          voice_credits = [item for item in credits
+                           if item.get('type') == 'AI-generated human-style narration'
+                           and 'ElevenLabs API' in item.get('source', '')]
+          if len(voice_files) != 7 or len(voice_credits) != 7:
+              raise SystemExit(
+                  f'Production narrator gate failed: expected 7 ElevenLabs MP3 tracks and credits; '
+                  f'found {len(voice_files)} tracks and {len(voice_credits)} ElevenLabs credits.'
+              )
+          print('Narration QA: all seven scenes use the configured ElevenLabs model and voice: PASS')
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY

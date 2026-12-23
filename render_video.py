@@ -41,6 +41,7 @@ VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "ktkP7Nsj67dw2zcplQYt").strip()
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
+REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
@@ -919,31 +920,114 @@ _LRD_ASSET_PLAN = {
 }
 
 
+_LRD_MOVING_ASSETS = {
+    "webb_mirror": {
+        "filename": "nasa_webb_primary_mirror_deployment.mp4",
+        "url": "https://svs.gsfc.nasa.gov/vis/a020000/a020300/a020339/WEBB_PMA_midShot_4k_30fps_h264.mp4",
+        "page": "https://svs.gsfc.nasa.gov/20339",
+        "creator": "NASA Goddard Space Flight Center Scientific Visualization Studio; visualizations by Adriana Manrique Gutierrez; directed by Michael Lentz",
+        "notes": "NASA engineering animation of the primary mirror deployment; telescope engineering B-roll, not QSO1 observational footage.",
+    },
+    "webb_360": {
+        "filename": "nasa_webb_deployed_360_studio.mp4",
+        "url": "https://svs.gsfc.nasa.gov/vis/a020000/a020300/a020339/WEBB_360_4k_30fps_Sudio_h264.mp4",
+        "page": "https://svs.gsfc.nasa.gov/20339",
+        "creator": "NASA Goddard Space Flight Center Scientific Visualization Studio; visualizations by Adriana Manrique Gutierrez; directed by Michael Lentz",
+        "notes": "NASA 360-degree studio animation of the deployed Webb observatory; illustrative observatory B-roll.",
+    },
+    "nirspec_graph": {
+        "filename": "nasa_nirspec_ifu_light_path_graph.mp4",
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a010000/a014100/a014112/NIRSPEC_IFU_with_graph_v3.mp4",
+        "page": "https://science.nasa.gov/svs/webbs-near-infrared-spectrograph-nirspec-instrument-light-path-animation/",
+        "creator": "European Space Agency (ESA)",
+        "notes": "NASA-hosted NIRSpec IFU light-path animation with simulated science data; explanatory animation, not a QSO1 observational movie.",
+    },
+    "nirspec_principle": {
+        "filename": "nasa_nirspec_ifu_principle.mp4",
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a010000/a014100/a014112/NIRSPEC_IFU_principle.mp4",
+        "page": "https://science.nasa.gov/svs/webbs-near-infrared-spectrograph-nirspec-instrument-light-path-animation/",
+        "creator": "European Space Agency (ESA)",
+        "notes": "NASA-hosted explanatory animation of simulated NIRSpec science data; not a direct observation of QSO1.",
+    },
+}
+_LRD_MOVING_SHOT_PLAN = {
+    (1, 2): "webb_mirror",
+    (4, 2): "nirspec_graph",
+    (5, 1): "nirspec_principle",
+    (7, 2): "webb_360",
+}
+
+
+def nasa_moving_visual(video_key: str, scene_no: int, shot_no: int) -> Path | None:
+    """Download a source-linked NASA/ESA animation for a specific storyboard beat."""
+    metadata = _LRD_MOVING_ASSETS[video_key]
+    target = ASSETS / f"nasa_curated_scene_{scene_no:02}_shot_{shot_no:02}_{video_key}.mp4"
+    if not target.is_file() or target.stat().st_size < 50_000:
+        target.unlink(missing_ok=True)
+        try:
+            safe_download(
+                metadata["url"], target, max_bytes=55_000_000,
+                max_seconds=55, timeout=(12, 30),
+            )
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            print(
+                f"NASA moving asset unavailable ({video_key}) for scene {scene_no}, "
+                f"shot {shot_no}: {str(exc)[:260]}. Retaining the curated NASA still.",
+                flush=True,
+            )
+            return None
+    try:
+        duration = media_duration(target)
+        if target.stat().st_size < 50_000 or duration < 2.5:
+            raise RuntimeError("Downloaded NASA animation is too small or too short")
+        add_credit(
+            "NASA/ESA scientific visualization video",
+            target.name,
+            "NASA Goddard Space Flight Center Scientific Visualization Studio",
+            metadata["creator"],
+            "NASA-hosted media; ESA attribution retained where applicable; check the source page for third-party restrictions",
+            metadata["page"],
+            metadata["notes"],
+        )
+        print(
+            f"NASA MOVING VISUAL READY scene {scene_no}, shot {shot_no}: "
+            f"{target.name} | {duration:.1f}s",
+            flush=True,
+        )
+        return target
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        print(
+            f"NASA moving asset failed media validation ({video_key}): {str(exc)[:260]}. "
+            "Retaining the curated NASA still.",
+            flush=True,
+        )
+        return None
+
+
 def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
-    """Present a real NASA landscape observation in portrait without cropping away its science."""
+    """Present authenticated NASA imagery as a clean full-width portrait editorial frame."""
     original = source.convert("RGB")
     background = ImageOps.fit(
         original, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
-    ).filter(ImageFilter.GaussianBlur(42))
-    background = ImageEnhance.Brightness(background).enhance(0.30).convert("RGBA")
-    canvas = Image.alpha_composite(background, Image.new("RGBA", (W, H), (2, 7, 20, 110)))
-    draw = ImageDraw.Draw(canvas)
+    ).filter(ImageFilter.GaussianBlur(38))
+    background = ImageEnhance.Brightness(background).enhance(0.44).convert("RGBA")
+    tint = Image.new("RGBA", (W, H), (2, 7, 20, 82))
+    canvas = Image.alpha_composite(background, tint)
+
     foreground = original.copy()
-    foreground.thumbnail((W - 72, 1160), Image.Resampling.LANCZOS)
+    foreground.thumbnail((W - 28, 1260), Image.Resampling.LANCZOS)
     x = (W - foreground.width) // 2
-    y = (H - foreground.height) // 2 - 20
+    y = (H - foreground.height) // 2
+    draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle(
-        (x - 7, y - 7, x + foreground.width + 7, y + foreground.height + 7),
-        radius=20, fill=(4, 12, 28, 245), outline=(120, 193, 238, 220), width=3,
+        (x - 4, y - 4, x + foreground.width + 4, y + foreground.height + 4),
+        radius=18, fill=(4, 12, 28, 248), outline=(120, 193, 238, 205), width=2,
     )
     canvas.alpha_composite(foreground.convert("RGBA"), (x, y))
-    draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle((48, 260, W - 48, 330), radius=18, fill=(4, 18, 39, 225))
-    draw.text((72, 281), label.upper()[:54], font=font(25, True), fill=(220, 239, 255, 255))
-    draw.text((54, 1660), "NASA • JAMES WEBB SPACE TELESCOPE",
-              font=font(22, True), fill=(164, 212, 246, 255))
     destination.parent.mkdir(parents=True, exist_ok=True)
-    canvas.convert("RGB").save(destination, "JPEG", quality=94, optimize=True)
+    canvas.convert("RGB").save(destination, "JPEG", quality=95, optimize=True)
 
 
 def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
@@ -983,7 +1067,12 @@ def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
 
 
 def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Download a predetermined NASA source matched to each QSO1 narration beat."""
+    """Use source-linked NASA animations where available, otherwise verified source images."""
+    moving_key = _LRD_MOVING_SHOT_PLAN.get((scene_no, shot_no))
+    if moving_key:
+        moving = nasa_moving_visual(moving_key, scene_no, shot_no)
+        if moving:
+            return moving, "video"
     if (scene_no, shot_no) == (4, 1):
         target = ASSETS / "nasa_curated_scene_04_shot_01.mp4"
         if not target.exists() or target.stat().st_size < 100_000:
@@ -1418,22 +1507,44 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     )
 
     def request_audio() -> dict[str, Any]:
-        response = _SESSION.post(
-            endpoint,
-            params={"output_format": "mp3_44100_128"},
-            headers={
-                "xi-api-key": ELEVENLABS_API_KEY,
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=(12, 150),
-        )
-        if not response.ok:
+        for attempt in range(3):
+            response = _SESSION.post(
+                endpoint,
+                params={"output_format": "mp3_44100_128"},
+                headers={
+                    "xi-api-key": ELEVENLABS_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=(12, 150),
+            )
+            if response.ok:
+                return response.json()
+            if response.status_code == 429 and attempt < 2:
+                retry_after = response.headers.get("Retry-After", "")
+                try:
+                    delay = min(12.0, max(2.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = 3.0 * (attempt + 1)
+                print(
+                    f"ElevenLabs rate limit for scene {scene_no}; retrying once after {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            if response.status_code >= 500 and attempt < 2:
+                delay = 2.0 * (attempt + 1)
+                print(
+                    f"ElevenLabs server error for scene {scene_no}; retrying after {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
             raise RuntimeError(
                 f"ElevenLabs speech request failed with HTTP {response.status_code}: "
                 f"{response.text[:360]}"
             )
-        return response.json()
+        raise RuntimeError(f"ElevenLabs speech request failed after bounded retries for scene {scene_no}")
 
     result = await asyncio.to_thread(request_audio)
     encoded_audio = result.get("audio_base64")
@@ -1557,20 +1668,32 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Prefer expressive ElevenLabs narration and safely fall back to Edge TTS."""
+    """Use the configured expressive narrator; production mode never silently downgrades."""
+    if REQUIRE_ELEVENLABS:
+        if not ELEVENLABS_API_KEY:
+            raise RuntimeError(
+                "REQUIRE_ELEVENLABS is enabled, but ELEVENLABS_API_KEY is missing from the render job."
+            )
+        if not ELEVENLABS_VOICE_ID or not ELEVENLABS_MODEL:
+            raise RuntimeError("ElevenLabs voice ID/model configuration is incomplete.")
+        print(
+            f"REQUIRED NARRATOR: ElevenLabs scene={scene_no} model={ELEVENLABS_MODEL}",
+            flush=True,
+        )
+        return await _create_elevenlabs_voice(scene, scene_no)
+
     if ELEVENLABS_API_KEY:
         try:
             return await _create_elevenlabs_voice(scene, scene_no)
         except Exception as exc:
             print(
                 f"ELEVENLABS FALLBACK for scene {scene_no}: {str(exc)[:360]}. "
-                "Using Edge TTS for this scene.",
+                "Using Edge TTS because production enforcement is disabled.",
                 flush=True,
             )
     else:
         print(
-            "ELEVENLABS_API_KEY is not configured; using Edge TTS. "
-            "Add the repository Actions secret to enable the more lifelike narrator.",
+            "ELEVENLABS_API_KEY is not configured; using Edge TTS in local-development mode.",
             flush=True,
         )
     return await _create_edge_tts_voice(scene, scene_no)
@@ -1614,21 +1737,37 @@ def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
 def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot_no: int) -> None:
     if kind == "video":
         source = ["-stream_loop", "-1", "-i", str(visual)]
-    else:
-        source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
-    # Alternating subtle camera motion keeps the adjacent shots visually distinct.
+        filter_graph = (
+            f"[0:v]fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H},boxblur=24:2,eq=brightness=-0.16:saturation=1.08[bg];"
+            f"[0:v]fps={FPS},scale={W}:-2:force_original_aspect_ratio=decrease,"
+            "eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.30:5:5:0.0[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[v]"
+        )
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *source,
+            "-filter_complex", filter_graph, "-map", "[v]", "-t", f"{seconds:.3f}",
+            "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(destination),
+        ])
+        media_duration(destination)
+        return
+
+    source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
+    # Stronger but restrained Ken Burns motion gives still frames visible camera travel.
     if shot_no % 2:
-        zoom = "min(zoom+0.00065,1.12)"
-        x_expr = "iw/2-(iw/zoom/2)"
-        y_expr = "ih/2-(ih/zoom/2)"
+        zoom = "min(zoom+0.00082,1.16)"
+        x_expr = "iw/2-(iw/zoom/2)+18*sin(on/48)"
+        y_expr = "ih/2-(ih/zoom/2)-12*sin(on/62)"
     else:
-        zoom = "min(zoom+0.00048,1.10)"
-        x_expr = "iw/2-(iw/zoom/2)+10*sin(on/40)"
-        y_expr = "ih/2-(ih/zoom/2)-8*sin(on/55)"
+        zoom = "min(zoom+0.00068,1.13)"
+        x_expr = "iw/2-(iw/zoom/2)-20*sin(on/54)"
+        y_expr = "ih/2-(ih/zoom/2)+15*sin(on/68)"
     vf = (
         f"fps={FPS},scale=1200:2134:force_original_aspect_ratio=increase,"
         f"crop={W}:{H},zoompan=z='{zoom}':x='{x_expr}':y='{y_expr}':"
-        f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.14:gamma=1.01,"
+        f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.12:gamma=1.01,"
         "unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
     )
     run([
