@@ -168,8 +168,8 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
-      - name: Verify ElevenLabs narrator credentials and voice
-        timeout-minutes: 3
+      - name: Verify ElevenLabs TTS configuration
+        timeout-minutes: 1
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
@@ -177,33 +177,19 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          import requests
 
           api_key = os.environ.get('ELEVENLABS_API_KEY', '').strip()
           voice_id = os.environ.get('ELEVENLABS_VOICE_ID', '').strip()
           model = os.environ.get('ELEVENLABS_MODEL', 'eleven_v4').strip()
           if not api_key:
               raise SystemExit('ELEVENLABS_API_KEY is not available to this workflow. Check the repository Actions secret name and PR permissions.')
-          if not voice_id:
-              raise SystemExit('ELEVENLABS_VOICE_ID is empty.')
-          headers = {'xi-api-key': api_key}
-          response = requests.get(f'https://api.elevenlabs.io/v1/voices/{voice_id}', headers=headers, timeout=(10, 25))
-          if not response.ok:
-              raise SystemExit(f'ElevenLabs voice check failed: HTTP {response.status_code}: {response.text[:280]}')
-          voice = response.json()
-          if voice.get('voice_id') != voice_id:
-              raise SystemExit('ElevenLabs returned a different voice ID than the configured narrator.')
-          print(f"ElevenLabs access verified: voice='{voice.get('name', 'configured voice')}', model={model}.")
-          subscription = requests.get('https://api.elevenlabs.io/v1/user/subscription', headers=headers, timeout=(10, 25))
-          if subscription.ok:
-              account = subscription.json()
-              limit = account.get('character_limit')
-              used = account.get('character_count')
-              if isinstance(limit, int) and isinstance(used, int):
-                  remaining = limit - used
-                  print(f'ElevenLabs available characters: {remaining}.')
-                  if remaining < 1600:
-                      raise SystemExit('ElevenLabs account has fewer than 1,600 characters remaining; refusing to start an incomplete seven-scene narration render.')
+          if not voice_id or not model:
+              raise SystemExit('ElevenLabs voice ID/model configuration is incomplete.')
+          # Do not call the Voices metadata endpoint here: a least-privilege TTS-only
+          # key correctly lacks voices_read. The actual TTS request in the render job
+          # is the authoritative check and fails closed; it never falls back to Edge TTS.
+          print(f'ElevenLabs TTS key is present; configured voice ID={voice_id}; model={model}.')
+          print('The renderer will verify actual text-to-speech access when it creates the seven narration tracks.')
           PY
 
       - name: Research topic and generate script/storyboard
