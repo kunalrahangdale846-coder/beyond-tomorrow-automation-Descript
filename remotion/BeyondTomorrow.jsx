@@ -74,14 +74,14 @@ const Caption = ({cue, frame}) => {
   );
 };
 
-const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, title, hook}) => {
+const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart, title, hook}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const titleIn = interpolate(frame, [3, 18], [0, 1], clamp);
   const titleOut = interpolate(frame, [55, 85], [1, 0], clamp);
   const titleOpacity = Math.min(titleIn, titleOut);
   const cue = (scene.subtitles || []).find(item => frame >= item.startFrame && frame < item.endFrame);
-  const progress = Math.min(1, frame / Math.max(1, totalFrames));
+  const progress = Math.min(1, (globalStart + frame) / Math.max(1, totalFrames));
   const first = sceneIndex === 0;
   const last = sceneIndex === totalScenes - 1;
   const remaining = Math.max(0, scene.duration_in_frames - frame);
@@ -140,7 +140,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, title, hook}
   );
 };
 
-const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames}) => {
+const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, globalStart}) => {
   const duration = scene.duration_in_frames;
   const split = Math.max(1, Math.floor(duration / 2));
   const fade = 12;
@@ -156,7 +156,7 @@ const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames}) =>
         <SceneShot shot={scene.shots[1]} duration={secondDuration} fadeIn={true} fadeOut={false}/>
       </Sequence>
       <SceneOverlay scene={scene} sceneIndex={sceneIndex} totalScenes={scenes.length}
-        totalFrames={totalFrames} title={title} hook={hook}/>
+        totalFrames={totalFrames} globalStart={globalStart} title={title} hook={hook}/>
     </AbsoluteFill>
   );
 };
@@ -177,7 +177,7 @@ export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) =
         <Sequence key={scene.scene_no} from={starts[index]} durationInFrames={scene.duration_in_frames}>
           <Audio src={staticFile(scene.voice)} volume={1}/>
           <SceneTimeline scene={scene} sceneIndex={index} scenes={scenes}
-            title={title} hook={hook} totalFrames={durationInFrames}/>
+            title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]}/>
         </Sequence>
       ))}
       {music && <Audio src={staticFile(music)} volume={0.10} loop/>}

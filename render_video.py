@@ -1041,6 +1041,7 @@ _LRD_MOVING_ASSETS = {
 }
 _LRD_MOVING_SHOT_PLAN = {
     (1, 2): "webb_mirror",
+    (4, 1): "nirspec_graph",
     (5, 1): "nirspec_principle",
     (7, 2): "webb_360",
 }
@@ -1214,6 +1215,55 @@ def create_mass_fraction_visual(scene_no: int, shot_no: int) -> Path:
     image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
 
+def create_nirspec_mapping_diagram(scene_no: int, shot_no: int) -> Path:
+    """Explain how NIRSpec separates light into spatially resolved spectra."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    draw.text((64, 260), "HOW WEBB MAPS GAS MOTION", font=font(28, True), fill=(112, 207, 235))
+    draw.text((64, 315), "NIRSPEC / INTEGRAL FIELD UNIT", font=font(22, True), fill=(192, 213, 232))
+    centers = [(170, 640), (430, 640), (690, 640), (930, 640)]
+    labels = [("LIGHT", "from QSO1"), ("IFU", "spatial slices"),
+              ("SPECTRA", "wavelengths"), ("VELOCITY", "toward / away")]
+    for index, (cx, cy) in enumerate(centers):
+        draw.rounded_rectangle((cx-105, cy-125, cx+105, cy+125), radius=20,
+                               outline=(75, 137, 180), width=4, fill=(9, 22, 42))
+        if index == 0:
+            for offset in range(-3, 4):
+                draw.line((cx-72, cy+offset*12, cx+70, cy+offset*12), fill=(247, 187, 111), width=3)
+        elif index == 1:
+            for row in range(3):
+                for col in range(3):
+                    draw.rectangle((cx-55+col*37, cy-55+row*37,
+                                    cx-23+col*37, cy-23+row*37),
+                                   fill=(86+row*35, 143+col*20, 199), outline=(200, 220, 240))
+        elif index == 2:
+            draw.line((cx-70, cy+60, cx-70, cy-62), fill=(190, 210, 230), width=2)
+            draw.line((cx-70, cy+60, cx+72, cy+60), fill=(190, 210, 230), width=2)
+            for point in range(1, 7):
+                px = cx-60+point*20
+                pyv = cy+30-int(85*math.exp(-((point-3.5)/1.2)**2))
+                draw.line((px, cy+55, px, pyv), fill=(244, 177, 99), width=5)
+        else:
+            draw.ellipse((cx-68, cy-62, cx+68, cy+62), outline=(95, 140, 184), width=3)
+            draw.pieslice((cx-62, cy-56, cx+62, cy+56), start=70, end=250, fill=(49, 119, 190), outline=(49, 119, 190))
+            draw.pieslice((cx-62, cy-56, cx+62, cy+56), start=250, end=430, fill=(227, 107, 77), outline=(227, 107, 77))
+        draw.text((cx, cy+155), labels[index][0], font=font(20, True), fill=(232, 241, 250), anchor="mm")
+        draw.text((cx, cy+188), labels[index][1], font=font(17), fill=(157, 183, 207), anchor="mm")
+        if index < 3:
+            draw.line((cx+112, cy, centers[index+1][0]-115, cy), fill=(106, 188, 221), width=5)
+            draw.polygon([(centers[index+1][0]-118, cy-12), (centers[index+1][0]-95, cy),
+                          (centers[index+1][0]-118, cy+12)], fill=(106, 188, 221))
+    draw.text((64, 1190), "SPECTRAL LINES REVEAL GAS MOTION", font=font(34, True), fill=(255, 255, 255))
+    draw.text((64, 1255), "The measured shift maps material moving toward and away",
+              font=font(23), fill=(180, 203, 224))
+    draw.text((64, 1510), "SCHEMATIC EXPLANATION • NOT A RAW DATA FRAME",
+              font=font(21, True), fill=(151, 179, 206))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+
 def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use source-linked NASA animations where available, otherwise verified source images."""
     moving_key = _LRD_MOVING_SHOT_PLAN.get((scene_no, shot_no))
@@ -1222,22 +1272,13 @@ def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
         if moving:
             return moving, "video"
     if (scene_no, shot_no) == (4, 1):
-        target = ASSETS / "nasa_curated_scene_04_shot_01.mp4"
-        if not target.exists() or target.stat().st_size < 100_000:
-            safe_download(
-                _LRD_NIRSPEC_VIDEO_URL, target, max_bytes=35_000_000,
-                max_seconds=40, timeout=(10, 25),
-            )
-        media_duration(target)
+        target = create_nirspec_mapping_diagram(scene_no, shot_no)
         add_credit(
-            "NASA scientific visualization video", target.name,
-            "NASA Goddard Space Flight Center Scientific Visualization Studio",
-            "Michael McClare; animation by Jonathan North",
-            "NASA media; verify any contractor/third-party restrictions before publication",
-            _LRD_NIRSPEC_VIDEO_PAGE,
-            "NIRSpec instrument turntable animation; instrument B-roll, not QSO1 observational footage.",
+            "Original explanatory science diagram", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated explanatory artwork", "Not applicable",
+            "Schematic of NIRSpec integral-field spectroscopy; explanatory diagram, not a raw telescope data frame.",
         )
-        return target, "video"
+        return target, "image"
 
     if (scene_no, shot_no) == (3, 2):
         target = create_lensing_diagram(scene_no, shot_no)
@@ -1488,8 +1529,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
         curated_path, curated_kind = curated_lrd_visual(scene_no, shot_no)
         # Limit image-to-video to four key beats to control quota, cost and render time.
-        motion_shots = {(1, 1), (2, 1), (3, 1), (6, 1)}
-        if curated_kind == "image" and (scene_no, shot_no) in motion_shots:
+        motion_shots = {(1, 1), (2, 1), (3, 1)}
+        if ENABLE_AI_VIDEO and curated_kind == "image" and (scene_no, shot_no) in motion_shots:
             source_key, _, _ = _LRD_ASSET_PLAN[(scene_no, shot_no)]
             reference = OUT / "source_cache" / f"{source_key}.png"
             source_page = _LRD_NASA_SOURCES[source_key]["page"]
