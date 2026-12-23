@@ -82,3 +82,8 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 - The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.
 
 The initial Cloudflare production run is an integration test: confirm seven Aura-2 MP3 tracks, seven Whisper-timed SRT files, FLUX image outputs when source media is insufficient, and reported Neuron usage before scheduling daily videos.
+
+
+## New editing engine
+
+The main edit now runs in Remotion 4 using a React-based timeline composition. FFmpeg remains for media preparation, audio utilities and diagnostics. The composition uses animated scene typography, two distinct source shots per scene, caption cues and layered soundtrack. Remotion's free licence is for individuals and teams of up to three; review the current licence for your use case before commercial production.

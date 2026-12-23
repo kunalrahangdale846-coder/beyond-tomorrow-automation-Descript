@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -64,6 +65,7 @@ _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
 _CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
+REMOTION_SCENES: list[dict[str, Any]] = []
 
 
 def run(command: list[str]) -> None:
@@ -997,18 +999,13 @@ _LRD_NASA_SOURCES = {
 _LRD_NIRSPEC_VIDEO_URL = "https://svs.gsfc.nasa.gov/vis/a010000/a013500/a013597/NIRSPEC_TT.mp4"
 _LRD_NIRSPEC_VIDEO_PAGE = "https://svs.gsfc.nasa.gov/13597"
 _LRD_ASSET_PLAN = {
-    (1, 1): ("qso1_field", None, "QSO1 • NIRCam deep field"),
-    (1, 2): ("jwst", None, "James Webb Space Telescope • artist illustration"),
-    (2, 1): ("lrd_mosaic", None, "Six Little Red Dots • Webb sample"),
+    (1, 1): ("qso1_field", None, "QSO1 • Webb deep-field discovery"),
+    (2, 1): ("lrd_mosaic", None, "Little Red Dots • Webb sample"),
     (2, 2): ("lrd_mosaic", (0.34, 0.00, 0.66, 0.50), "NGDEEP 4321 • one red source"),
-    (3, 1): ("qso1_field", None, "QSO1A, QSO1B and QSO1C • lensed images"),
-    (3, 2): ("qso1_field", (0.75, 0.00, 1.00, 0.34), "QSO1A • magnified source"),
-    (4, 2): ("velocity", None, "NIRSpec / IFU • measured gas velocity"),
-    (5, 1): ("velocity", (0.48, 0.00, 1.00, 1.00), "Toward / away • velocity map"),
-    (6, 1): ("velocity", None, "QSO1 • Keplerian gas rotation"),
-    (6, 2): ("qso1_field", (0.75, 0.00, 1.00, 0.34), "QSO1A • Webb infrared image"),
-    (7, 1): ("lrd_mosaic", None, "Six Webb Little Red Dot sources"),
-    (7, 2): ("jwst", None, "Webb • observing the early universe"),
+    (3, 1): ("qso1_field", (0.00, 0.00, 0.72, 1.00), "Abell 2744 • lensed QSO1 images"),
+    (4, 2): ("velocity", None, "NIRSpec IFU • measured gas velocity"),
+    (6, 2): ("qso1_field", (0.72, 0.34, 1.00, 0.70), "QSO1 • selected source detail"),
+    (7, 1): ("lrd_mosaic", (0.66, 0.50, 1.00, 1.00), "Other Little Red Dot candidates"),
 }
 
 
@@ -1044,7 +1041,6 @@ _LRD_MOVING_ASSETS = {
 }
 _LRD_MOVING_SHOT_PLAN = {
     (1, 2): "webb_mirror",
-    (4, 2): "nirspec_graph",
     (5, 1): "nirspec_principle",
     (7, 2): "webb_360",
 }
@@ -1099,64 +1095,124 @@ def nasa_moving_visual(video_key: str, scene_no: int, shot_no: int) -> Path | No
 
 
 def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
-    """Present authenticated NASA imagery as a clean full-width portrait editorial frame."""
+    """Build a clean editorial science plate; never use a blurred duplicate background."""
     original = source.convert("RGB")
-    background = ImageOps.fit(
-        original, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
-    ).filter(ImageFilter.GaussianBlur(38))
-    background = ImageEnhance.Brightness(background).enhance(0.44).convert("RGBA")
-    tint = Image.new("RGBA", (W, H), (2, 7, 20, 82))
-    canvas = Image.alpha_composite(background, tint)
-
-    foreground = original.copy()
-    foreground.thumbnail((W - 28, 1260), Image.Resampling.LANCZOS)
-    x = (W - foreground.width) // 2
-    y = (H - foreground.height) // 2
+    canvas = Image.new("RGB", (W, H), (5, 10, 22))
     draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle(
-        (x - 4, y - 4, x + foreground.width + 4, y + foreground.height + 4),
-        radius=18, fill=(4, 12, 28, 248), outline=(120, 193, 238, 205), width=2,
-    )
-    canvas.alpha_composite(foreground.convert("RGBA"), (x, y))
+    for x in range(64, W, 96):
+        draw.line((x, 470, x, 1430), fill=(13, 24, 43), width=1)
+    draw.line((58, 430, W - 58, 430), fill=(45, 78, 108), width=2)
+    draw.line((58, 1450, W - 58, 1450), fill=(45, 78, 108), width=2)
+    draw.text((64, 315), "BEYOND TOMORROW  /  SOURCE FRAME", font=font(20, True),
+              fill=(103, 194, 225))
+    draw.text((64, 1510), re.sub(r"\s+", " ", label).strip()[:62],
+              font=font(25, True), fill=(222, 235, 248))
+    # Preserve complete scientific source including axes, labels and field context.
+    foreground = original.copy()
+    foreground.thumbnail((W - 72, 960), Image.Resampling.LANCZOS)
+    x = (W - foreground.width) // 2
+    y = 520 + (960 - foreground.height) // 2
+    draw.rectangle((x - 2, y - 2, x + foreground.width + 2, y + foreground.height + 2),
+                   outline=(97, 166, 203), width=2)
+    canvas.paste(foreground, (x, y))
     destination.parent.mkdir(parents=True, exist_ok=True)
-    canvas.convert("RGB").save(destination, "JPEG", quality=95, optimize=True)
-
+    canvas.save(destination, "JPEG", quality=96, optimize=True)
 
 def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
-    """One clearly labelled illustrative diagram; not presented as telescope imagery."""
+    """Create a restrained accretion-flow illustration, clearly labelled as a model."""
     destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
-    random.seed(5062026)
-    image = Image.new("RGB", (W, H), (3, 7, 20))
+    random.seed(5062026 + scene_no * 11 + shot_no)
+    image = Image.new("RGB", (W, H), (3, 7, 19))
     draw = ImageDraw.Draw(image)
     for y in range(H):
-        fade = int(4 + 14 * (y / H))
-        draw.line((0, y, W, y), fill=(fade, fade + 4, fade + 18))
-    for _ in range(420):
+        glow = max(0, int(20 * (1 - abs(y - 900) / 1050)))
+        draw.line((0, y, W, y), fill=(4 + glow // 4, 9 + glow // 3, 24 + glow))
+    for _ in range(260):
         x, y = random.randrange(W), random.randrange(H)
-        radius = random.choice((1, 1, 2, 2))
-        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(105, 135, 172))
-    cx, cy = W // 2, 850
-    for radius in (390, 300, 220):
-        draw.ellipse((cx-radius, cy-radius*0.42, cx+radius, cy+radius*0.42),
-                     outline=(65, 130, 190), width=4)
-    draw.ellipse((cx-365, cy-118, cx+365, cy+118), outline=(255, 139, 52), width=34)
-    draw.ellipse((cx-315, cy-90, cx+315, cy+90), outline=(255, 206, 117), width=12)
-    draw.ellipse((cx-115, cy-115, cx+115, cy+115),
-                 fill=(0, 0, 4), outline=(255, 230, 174), width=5)
-    draw.ellipse((cx-134, cy-134, cx+134, cy+134), outline=(115, 196, 247), width=5)
-    for angle in range(0, 360, 18):
-        a = math.radians(angle)
-        px, py = cx + int(410 * math.cos(a)), cy + int(160 * math.sin(a))
-        draw.ellipse((px-5, py-5, px+5, py+5), fill=(255, 196, 122))
-    # Keep this explanatory art uncluttered; the timed scene subtitles carry the key phrase.
-    draw.text((66, 1510), "ILLUSTRATIVE MODEL • NOT A DIRECT IMAGE", font=font(24, True),
-              fill=(172, 198, 221))
-    draw.text((66, 1570), "QSO1 • inferred from the measured gas motion", font=font(22),
-              fill=(172, 198, 221))
+        radius = random.choice((1, 1, 1, 2))
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(105, 139, 174))
+    cx, cy = W // 2, 900
+    disk_box = (cx - 420, cy - 210, cx + 420, cy + 210)
+    for inset, colour, width in [
+        (0, (126, 55, 24), 54), (30, (226, 105, 39), 42),
+        (56, (255, 178, 91), 22), (78, (255, 220, 160), 9),
+    ]:
+        box = (disk_box[0] + inset, disk_box[1] + inset // 2,
+               disk_box[2] - inset, disk_box[3] - inset // 2)
+        draw.arc(box, start=8, end=350, fill=colour, width=width)
+    draw.ellipse((cx - 360, cy - 68, cx + 28, cy + 92), fill=(249, 138, 63))
+    draw.ellipse((cx + 10, cy - 72, cx + 345, cy + 78), fill=(128, 66, 45))
+    draw.ellipse((cx - 132, cy - 132, cx + 132, cy + 132),
+                 fill=(0, 1, 5), outline=(246, 197, 139), width=6)
+    draw.ellipse((cx - 153, cy - 153, cx + 153, cy + 153),
+                 outline=(255, 229, 190), width=3)
+    draw.polygon([(cx-22, cy-142), (cx+22, cy-142), (cx+70, cy-520),
+                  (cx+5, cy-420), (cx-55, cy-520)], fill=(62, 121, 174))
+    draw.polygon([(cx-22, cy+142), (cx+22, cy+142), (cx+48, cy+470),
+                  (cx, cy+390), (cx-45, cy+470)], fill=(45, 91, 138))
+    draw.text((64, 310), "ILLUSTRATIVE MODEL", font=font(24, True), fill=(119, 208, 235))
+    draw.text((64, 1510), "ACCRETION FLOW AROUND A BLACK-HOLE SHADOW",
+              font=font(23, True), fill=(232, 239, 248))
+    draw.text((64, 1560), "Conceptual diagram • not a direct Webb image",
+              font=font(20), fill=(157, 179, 202))
     destination.parent.mkdir(parents=True, exist_ok=True)
-    image.save(destination, "JPEG", quality=94, optimize=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
 
+
+def create_lensing_diagram(scene_no: int, shot_no: int) -> Path:
+    """Illustrate gravitational lensing without pretending to reproduce measured positions."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    random.seed(2744)
+    for _ in range(220):
+        x, y = random.randrange(W), random.randrange(H)
+        draw.ellipse((x-2, y-2, x+2, y+2), fill=(75, 105, 146))
+    cx, cy = 540, 940
+    for radius, colour, width in [
+        (290, (38, 87, 135), 10), (235, (58, 121, 170), 8),
+        (180, (88, 163, 197), 5),
+    ]:
+        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), outline=colour, width=width)
+    for angle in range(0, 360, 24):
+        a = math.radians(angle)
+        x = cx + int(190 * math.cos(a))
+        y = cy + int(190 * math.sin(a))
+        draw.ellipse((x-12, y-12, x+12, y+12), fill=(152, 195, 221))
+    for index, (x, y) in enumerate(((215, 620), (850, 760), (520, 1310)), 1):
+        draw.ellipse((x-45, y-45, x+45, y+45), outline=(255, 102, 72), width=9)
+        draw.ellipse((x-10, y-10, x+10, y+10), fill=(255, 190, 126))
+        draw.text((x+58, y-20), f"IMAGE {index}", font=font(24, True), fill=(240, 245, 252))
+    draw.text((64, 310), "GRAVITATIONAL LENSING", font=font(26, True), fill=(113, 205, 233))
+    draw.text((64, 1510), "ONE DISTANT SOURCE  /  THREE APPARENT IMAGES",
+              font=font(24, True), fill=(234, 240, 248))
+    draw.text((64, 1562), "Conceptual layout • not a measured sky map",
+              font=font(20), fill=(157, 179, 202))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+
+def create_mass_fraction_visual(scene_no: int, shot_no: int) -> Path:
+    """Show the reported mass fraction with its required 'at least' qualifier."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    draw.text((64, 300), "THE MASS INSIDE QSO1", font=font(25, True), fill=(111, 203, 234))
+    box = (260, 500, 820, 1060)
+    draw.ellipse(box, outline=(35, 57, 81), width=58)
+    draw.arc(box, start=-90, end=150, fill=(248, 149, 77), width=58)
+    draw.ellipse((360, 600, 720, 960), fill=(5, 11, 25))
+    draw.text((W//2, 720), "≥", font=font(68, True), fill=(250, 207, 162), anchor="mm")
+    draw.text((W//2, 840), "2/3", font=font(112, True), fill=(255, 255, 255), anchor="mm")
+    draw.text((64, 1190), "AT LEAST TWO-THIRDS", font=font(44, True), fill=(255, 255, 255))
+    draw.text((64, 1260), "of QSO1's measured mass", font=font(32), fill=(175, 197, 218))
+    draw.text((64, 1510), "The black hole dominates this compact object",
+              font=font(24), fill=(159, 186, 208))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
 
 def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use source-linked NASA animations where available, otherwise verified source images."""
@@ -1182,6 +1238,24 @@ def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
             "NIRSpec instrument turntable animation; instrument B-roll, not QSO1 observational footage.",
         )
         return target, "video"
+
+    if (scene_no, shot_no) == (3, 2):
+        target = create_lensing_diagram(scene_no, shot_no)
+        add_credit(
+            "Original explanatory science diagram", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated explanatory artwork", "Not applicable",
+            "Conceptual gravitational-lensing illustration; not a measured image or map.",
+        )
+        return target, "image"
+
+    if (scene_no, shot_no) == (6, 1):
+        target = create_mass_fraction_visual(scene_no, shot_no)
+        add_credit(
+            "Original explanatory data graphic", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated data graphic", "Not applicable",
+            "Visualizes the reported lower bound that the black hole accounts for at least two-thirds of QSO1's measured mass.",
+        )
+        return target, "image"
 
     if (scene_no, shot_no) == (5, 2):
         target = create_lrd_black_hole_diagram(scene_no, shot_no)
@@ -1850,6 +1924,37 @@ def _write_cloudflare_whisper_subtitles(
             f"Whisper returned text but no usable timed segments for scene {scene_no}."
         )
 
+    if len(rows) == 1 and len(narration.split()) >= 10:
+        # Cloudflare may return one timestamp for the complete short scene.
+        # Split the verified transcript into concise display beats, not a single long caption.
+        tokens = transcript.split()
+        groups: list[list[str]] = []
+        current: list[str] = []
+        for token in tokens:
+            current.append(token)
+            if len(current) >= 5 or (token.endswith((".", "?", "!")) and len(current) >= 3):
+                groups.append(current)
+                current = []
+        if current:
+            groups.append(current)
+        if len(groups) >= 3:
+            segment_begin, segment_end, _ = rows[0]
+            span = max(0.1, segment_end - segment_begin)
+            weights = [max(1, sum(len(word) for word in group)) for group in groups]
+            total_weight = max(1, sum(weights))
+            cursor = segment_begin
+            split_rows: list[tuple[float, float, str]] = []
+            for index, (group, weight) in enumerate(zip(groups, weights)):
+                finish = segment_end if index == len(groups) - 1 else cursor + span * weight / total_weight
+                split_rows.append((cursor, min(segment_end, finish), " ".join(group)))
+                cursor = finish
+            rows = split_rows
+            print(
+                f"Whisper returned one scene-level segment; split transcript into {len(rows)} "
+                "short caption beats with proportional timing.",
+                flush=True,
+            )
+
     rows.sort(key=lambda item: item[0])
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
     subtitle_text = "\n\n".join(
@@ -1864,7 +1969,7 @@ def _write_cloudflare_whisper_subtitles(
         "OpenAI Whisper",
         "Cloudflare Workers AI hosted inference; review provider terms before commercial publication",
         "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
-        f"Transcribed the generated scene narration and used model timing segments; text similarity={similarity:.2f}.",
+        f"Whisper transcript similarity={similarity:.2f}; model timings are used when available, with proportional timing for a single whole-scene segment.",
     )
     neurons = response.headers.get("cf-ai-neurons", "")
     print(
@@ -2014,70 +2119,132 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
 
 
 async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
+    """Collect original source assets and voice tracks for the Remotion editorial timeline."""
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
     shots = scene.get("shots", [])
     if len(shots) != 2:
         raise ValueError(f"Scene {scene_no} needs exactly two explanatory visuals; found {len(shots)}")
 
-    transition = min(SHOT_TRANSITION, 0.18)
-    shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
-    shot_files: list[Path] = []
+    shot_manifest: list[dict[str, str]] = []
     for shot_no, shot in enumerate(shots, 1):
         shot_context = dict(shot, narration=str(scene.get("narration", "")))
         visual, kind = get_visual(shot_context, scene_no, shot_no)
-        shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
-        render_shot(visual, kind, shot_seconds, shot_path, shot_no)
-        shot_files.append(shot_path)
-
-    stitched = CLIPS / f"scene_visual_{scene_no:02}.mp4"
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(shot_files[0])]
-    graph: list[str] = []
-    previous = "0:v"
-    offset = shot_seconds - transition
-    for index, shot_path in enumerate(shot_files[1:], start=1):
-        command += ["-i", str(shot_path)]
-        label = f"vx{index}"
-        graph.append(
-            f"[{previous}][{index}:v]xfade=transition=fade:duration={transition:.3f}:"
-            f"offset={offset:.3f}[{label}]"
+        if not visual.is_file() or visual.stat().st_size < 10_000:
+            raise RuntimeError(f"Scene {scene_no} shot {shot_no} produced no usable source visual.")
+        credit = next((item for item in CREDITS if item.get("filename") == visual.name), {})
+        shot_manifest.append({
+            "asset": visual.relative_to(OUT).as_posix(),
+            "kind": kind,
+            "search_query": str(shot.get("search_query", "")),
+            "visual_prompt": str(shot.get("visual_prompt", "")),
+            "source_label": str(credit.get("source", "Original explanatory visual")),
+            "creator": str(credit.get("creator", "")),
+        })
+        print(
+            f"REMOTION SOURCE LOCKED: scene={scene_no} shot={shot_no} "
+            f"kind={kind} asset={visual.name}",
+            flush=True,
         )
-        previous = label
-        offset += shot_seconds - transition
-    graph.append(f"[{previous}]format=yuv420p[v]")
-    command += [
-        "-filter_complex", ";".join(graph), "-map", "[v]",
-        "-t", f"{voice_seconds:.3f}", "-an",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-        "-pix_fmt", "yuv420p", str(stitched),
-    ]
-    run(command)
 
-    overlay = create_caption_overlay(scene, scene_no, total)
-    result = CLIPS / f"scene_{scene_no:02}.mp4"
-    subtitle_file = (ASSETS / f"subtitles_{scene_no:02}.srt").resolve().as_posix()
-    subtitle_file = subtitle_file.replace("\\", "\\\\").replace(":", "\\:")
-    subtitle_style = (
-        "FontName=DejaVu Sans,FontSize=38,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,"
-        "Alignment=2,MarginV=500"
+    REMOTION_SCENES.append({
+        "scene_no": scene_no,
+        "caption": str(scene.get("caption", "")).strip(),
+        "narration": str(scene.get("narration", "")).strip(),
+        "delivery": str(scene.get("delivery", "explanatory")).strip(),
+        "visual_direction": str(scene.get("visual_direction", "")).strip(),
+        "voice_asset": voice.relative_to(OUT).as_posix(),
+        "duration_seconds": voice_seconds,
+        "duration_in_frames": max(1, int(round(voice_seconds * FPS))),
+        "shots": shot_manifest,
+    })
+    return voice
+
+
+def _parse_srt_for_remotion(path: Path) -> list[dict[str, Any]]:
+    """Convert SRT cues into frame-based caption props for Remotion."""
+    if not path.exists():
+        return []
+    content = path.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*"
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*\n(.*?)(?=\n\s*\n|\Z)",
+        re.S,
     )
-    filter_graph = (
-        f"[0:v]subtitles=filename='{subtitle_file}':force_style='{subtitle_style}',"
-        "format=yuv420p[base];[2:v]format=rgba[cap];"
-        "[base][cap]overlay=0:0:shortest=1[v]"
+    cues: list[dict[str, Any]] = []
+    for match in pattern.finditer(content):
+        parts = [int(value) for value in match.groups()[:4]]
+        end_parts = [int(value) for value in match.groups()[4:8]]
+        start_seconds = parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / 1000
+        end_seconds = end_parts[0] * 3600 + end_parts[1] * 60 + end_parts[2] + end_parts[3] / 1000
+        text_value = re.sub(r"\s+", " ", match.group(9)).strip()
+        if text_value and end_seconds > start_seconds:
+            cues.append({
+                "startFrame": max(0, int(round(start_seconds * FPS))),
+                "endFrame": max(1, int(round(end_seconds * FPS))),
+                "text": text_value,
+            })
+    return cues
+
+
+def render_with_remotion(script: dict, music: Path) -> Path:
+    """Copy timeline media and let Remotion perform the final layered editorial cut."""
+    if not REMOTION_SCENES:
+        raise RuntimeError("Remotion timeline is empty.")
+    visual_paths = [shot["asset"] for scene in REMOTION_SCENES for shot in scene["shots"]]
+    if len(visual_paths) != 14:
+        raise RuntimeError(f"Expected 14 Remotion visual beats; found {len(visual_paths)}.")
+    if len(set(visual_paths)) != 14:
+        raise RuntimeError("The editorial timeline reuses a visual asset; duplicate source files are not allowed.")
+
+    public_assets = Path("public/assets")
+    if public_assets.exists():
+        shutil.rmtree(public_assets)
+    public_assets.mkdir(parents=True, exist_ok=True)
+    for relative in visual_paths + [scene["voice_asset"] for scene in REMOTION_SCENES]:
+        source = OUT / relative
+        if not source.exists():
+            raise FileNotFoundError(f"Remotion input asset is missing: {source}")
+        shutil.copy2(source, public_assets / Path(relative).name)
+    shutil.copy2(music, public_assets / "music_bed.mp3")
+
+    props_scenes: list[dict[str, Any]] = []
+    for scene in REMOTION_SCENES:
+        props_scenes.append({
+            **scene,
+            "voice": "assets/" + Path(scene["voice_asset"]).name,
+            "subtitles": _parse_srt_for_remotion(ASSETS / f"subtitles_{scene['scene_no']:02}.srt"),
+            "shots": [
+                {**shot, "src": "assets/" + Path(shot["asset"]).name}
+                for shot in scene["shots"]
+            ],
+        })
+    duration_frames = sum(item["duration_in_frames"] for item in props_scenes)
+    props = {
+        "title": str(script.get("title", "Beyond Tomorrow")),
+        "hook": str(script.get("hook", "")),
+        "durationInFrames": duration_frames,
+        "scenes": props_scenes,
+        "music": "assets/music_bed.mp3",
+    }
+    props_path = OUT / "remotion_timeline.json"
+    props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+    final = OUT / "beyond_tomorrow_short.mp4"
+    command = [
+        "npx", "remotion", "render", "remotion/index.jsx", "BeyondTomorrow",
+        str(final), "--props", str(props_path),
+        "--codec", "h264", "--crf", "18", "--pixel-format", "yuv420p",
+        "--concurrency", "2",
+    ]
+    print(
+        f"REMOTION EDITOR: 1080x1920 | {duration_frames} frames | "
+        f"{len(visual_paths)} unique visual beats | {len(props_scenes)} narration scenes",
+        flush=True,
     )
-    run([
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(stitched), "-i", str(voice),
-        "-loop", "1", "-framerate", str(FPS), "-i", str(overlay),
-        "-filter_complex", filter_graph, "-map", "[v]", "-map", "1:a",
-        "-t", f"{voice_seconds:.3f}", "-r", str(FPS),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-        "-movflags", "+faststart", str(result),
-    ])
-    return result
+    subprocess.run(command, check=True, timeout=1800)
+    if not final.exists() or final.stat().st_size < 1_000_000:
+        raise RuntimeError("Remotion did not create a usable MP4.")
+    return final
 
 def make_ambient_bed(duration: float) -> Path:
     music_folder = Path("audio/music")
@@ -2186,36 +2353,54 @@ def extract_video_still(video_path: Path, label: str) -> Path:
 
 
 def create_contact_sheet() -> Path:
-    paths: list[Path] = []
-    for path in sorted(ASSETS.iterdir()):
-        if path.name.startswith(("caption_", "voice_", "preview_frame_")):
-            continue
-        try:
-            if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
-                preview = extract_video_still(path, path.stem)
-                paths.append(preview)
-            elif path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                with Image.open(path) as im:
-                    im.verify()
-                paths.append(path)
-        except Exception as exc:
-            print(f"Contact-sheet preview skipped for {path.name}: {exc}", flush=True)
-    if not paths:
-        raise RuntimeError("No still images were generated/downloaded; cannot create visual contact sheet")
-    cell_w, cell_h, columns = 260, 430, 4
-    rows = (len(paths) + columns - 1) // columns
-    sheet = Image.new("RGB", (columns * cell_w, rows * cell_h), (7, 13, 28))
+    """Create a timeline-ordered contact sheet with readable labels."""
+    tiles: list[tuple[Path, str, str]] = []
+    for scene in REMOTION_SCENES:
+        for shot_no, shot in enumerate(scene["shots"], 1):
+            source = OUT / shot["asset"]
+            preview = (
+                extract_video_still(source, f"scene_{scene['scene_no']:02}_shot_{shot_no:02}")
+                if shot["kind"] == "video" else source
+            )
+            tiles.append((
+                preview,
+                f"SCENE {scene['scene_no']:02}  /  SHOT {shot_no}",
+                str(shot.get("search_query", "")) or str(shot.get("source_label", "")),
+            ))
+    if len(tiles) != 14:
+        raise RuntimeError(f"Contact sheet expected 14 timeline shots; found {len(tiles)}.")
+    cell_w, cell_h, columns = 360, 570, 3
+    rows = (len(tiles) + columns - 1) // columns
+    sheet = Image.new("RGB", (columns * cell_w, rows * cell_h), (5, 10, 22))
     draw = ImageDraw.Draw(sheet)
-    for index, path in enumerate(paths):
+    for index, (image_path, label, description) in enumerate(tiles):
         x, y = (index % columns) * cell_w, (index // columns) * cell_h
-        with Image.open(path) as im:
-            thumb = ImageOps.fit(im.convert("RGB"), (cell_w - 20, cell_h - 82), method=Image.Resampling.LANCZOS)
-        sheet.paste(thumb, (x + 10, y + 8))
-        draw.text((x + 10, y + cell_h - 62), path.name[:34], font=font(14, True), fill=(235, 245, 255))
+        with Image.open(image_path) as opened:
+            thumb = ImageOps.fit(opened.convert("RGB"), (cell_w - 28, 438),
+                                 method=Image.Resampling.LANCZOS)
+        sheet.paste(thumb, (x + 14, y + 12))
+        draw.text((x + 14, y + 465), label, font=font(18, True), fill=(113, 208, 236))
+        words = re.sub(r"\s+", " ", description).split()
+        lines: list[str] = []
+        current = ""
+        label_face = font(16)
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=label_face)[2] <= cell_w - 34:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        for row, line in enumerate(lines[:3]):
+            draw.text((x + 14, y + 494 + row * 21), line, font=label_face, fill=(206, 219, 234))
+        draw.line((x + 14, y + cell_h - 18, x + cell_w - 14, y + cell_h - 18),
+                  fill=(35, 64, 91), width=1)
     path = OUT / "visual_contact_sheet.jpg"
-    sheet.save(path, quality=91)
+    sheet.save(path, quality=93, optimize=True)
     return path
-
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
     """Create a clean, legible 16:9 thumbnail using the best available real visual."""
@@ -2308,8 +2493,8 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with verified footage, NASA/Pixabay, Cloudflare FLUX artwork and Deepgram Aura-2 narration", flush=True)
-    print("Visual policy: authentic NASA/Pixabay footage first, then verified NASA/Wikimedia stills, Cloudflare FLUX illustrations and original motion-graphic fallbacks. Paid AI video generation is disabled.", flush=True)
+    print("BEYOND TOMORROW: Remotion editorial engine | 1080x1920 | layered motion typography | source-led visuals", flush=True)
+    print("Visual policy: fourteen scene-specific visual beats, original-ratio science plates, no repeated files, no blurred duplicate backgrounds.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
     print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -2366,7 +2551,9 @@ async def main() -> None:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
 
-    final = assemble_scenes(final_scenes)
+    total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
+    music = make_ambient_bed(total_voice_seconds)
+    final = render_with_remotion(script, music)
     duration = media_duration(final)
     if not 45 <= duration <= 75:
         raise RuntimeError(
