@@ -168,37 +168,30 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
-      - name: Verify ElevenLabs TTS configuration
+      - name: Verify Cloudflare Workers AI configuration
         timeout-minutes: 1
         env:
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
-          ELEVENLABS_MODEL: eleven_v4
+          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           python - <<'PY'
           import os
 
-          api_key = os.environ.get('ELEVENLABS_API_KEY', '').strip()
-          voice_id = os.environ.get('ELEVENLABS_VOICE_ID', '').strip()
-          model = os.environ.get('ELEVENLABS_MODEL', 'eleven_v4').strip()
-          if not api_key:
-              raise SystemExit('ELEVENLABS_API_KEY is not available to this workflow. Check the repository Actions secret name and PR permissions.')
-          if not voice_id or not model:
-              raise SystemExit('ElevenLabs voice ID/model configuration is incomplete.')
-          # Do not call the Voices metadata endpoint here: a least-privilege TTS-only
-          # key correctly lacks voices_read. The actual TTS request in the render job
-          # is the authoritative check and fails closed; it never falls back to Edge TTS.
-          print(f'ElevenLabs TTS key is present; configured voice ID={voice_id}; model={model}.')
-          print('The renderer will verify actual text-to-speech access when it creates the seven narration tracks.')
+          account_id = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '').strip()
+          api_token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
+          if not account_id or not api_token:
+              raise SystemExit(
+                  'Cloudflare Workers AI credentials are unavailable. Check the exact repository secret names '
+                  'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
+              )
+          print('Cloudflare Workers AI credentials are present; token values are never displayed.')
+          print('Deepgram Aura-2, Whisper Large V3 Turbo and FLUX.1 Schnell will be tested by live render requests.')
           PY
 
       - name: Research topic and generate script/storyboard
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
-          ELEVENLABS_MODEL: eleven_v4
           VIDEO_TOPIC: ${{ inputs.topic || 'NASA Webb Little Red Dots and the QSO1 black hole' }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
@@ -207,20 +200,19 @@ jobs:
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID || 'ktkP7Nsj67dw2zcplQYt' }}
-          ELEVENLABS_MODEL: eleven_v4
-          REQUIRE_ELEVENLABS: 'true'
-          ENABLE_AI_IMAGES: 'true'
-          ENABLE_AI_VIDEO: 'true'
-          AI_VIDEO_MODEL: gemini-omni-1.2-flash
-          AI_VIDEO_MAX_CLIPS: '4'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
+          CLOUDFLARE_TTS_SPEAKER: apollo
+          CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
+          CLOUDFLARE_IMAGE_STEPS: '4'
+          CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
+          ENABLE_AI_IMAGES: 'false'
+          ENABLE_AI_VIDEO: 'false'
+          AI_VIDEO_MAX_CLIPS: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          AI_IMAGE_MODEL: gemini-3.1-flash-image
           VISUAL_QA_MODEL: gemini-3.1-flash-lite
           RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
-          TTS_VOICE: en-US-AriaNeural
-          TTS_RATE: '-2%'
         run: python -u render_video.py
 
       - name: Diagnose generated files
@@ -353,9 +345,9 @@ jobs:
                   p for p in curated_and_derived
                   if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
               ]
-              if len(curated_and_derived) < 13 or len(curated_videos) < 4:
+              if len(curated_and_derived) < 13 or len(curated_videos) < 1:
                   raise SystemExit(
-                      f'QSO1 film requires 13 NASA-curated or NASA-reference-derived assets including at least 4 genuine moving clips; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
+                      f'QSO1 film requires 13 NASA-curated source-linked assets including at least 1 genuine NASA moving clip; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
                   )
               print(
                   f'NASA visual quality gate: {len(curated_and_derived)} source-linked NASA media assets '
@@ -407,13 +399,21 @@ jobs:
           voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
           voice_credits = [item for item in credits
                            if item.get('type') == 'AI-generated human-style narration'
-                           and 'ElevenLabs API' in item.get('source', '')]
+                           and 'Deepgram Aura-2' in item.get('source', '')]
+          whisper_credits = [item for item in credits
+                             if item.get('type') == 'AI speech transcription and timed subtitles'
+                             and 'Whisper Large V3 Turbo' in item.get('source', '')]
           if len(voice_files) != 7 or len(voice_credits) != 7:
               raise SystemExit(
-                  f'Production narrator gate failed: expected 7 ElevenLabs MP3 tracks and credits; '
-                  f'found {len(voice_files)} tracks and {len(voice_credits)} ElevenLabs credits.'
+                  f'Production narrator gate failed: expected 7 Cloudflare Deepgram Aura-2 MP3 tracks and credits; '
+                  f'found {len(voice_files)} tracks and {len(voice_credits)} Aura-2 credits.'
               )
-          print('Narration QA: all seven scenes use the configured ElevenLabs model and voice: PASS')
+          if len(whisper_credits) != 7:
+              raise SystemExit(
+                  f'Subtitle timing gate failed: expected 7 Cloudflare Whisper transcription credits; '
+                  f'found {len(whisper_credits)}.'
+              )
+          print('Narration QA: all seven scenes use Deepgram Aura-2 via Cloudflare Workers AI: PASS')
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY

@@ -1,70 +1,82 @@
-# Beyond Tomorrow — AI Science Video Automation
+# Beyond Tomorrow — Free-First AI Science Video Automation
 
-A review-first production pipeline for vertical science explainers. It creates a 1080×1920 MP4, a thumbnail, a visual contact sheet, narration, research references and asset credits. Generation never publishes to YouTube automatically.
+A review-first production pipeline for vertical science explainers. It creates a 1080×1920 MP4, thumbnail, visual contact sheet, narration, timed subtitles, research references and asset credits. Generation never publishes to YouTube automatically.
 
-## Current production approach
+## Free-first production stack
 
-- Seven-scene science story, normally 125–155 spoken words (about one minute). For the current Roman Space Telescope first-images topic, a NASA-sourced 143-word fallback story uses 14 distinct shot searches and three NASA primary-source links when Gemini script generation is quota-limited. OpenAlex research discovery is supplemented with Gemini Google Search grounding; the run prefers a current Google Search-grounded brief, but if Gemini quota is exhausted it can fall back to linked OpenAlex scholarly records, explicitly labelled for human fact-checking.
-- Two distinct explanatory visual beats per scene (14 total): relevant stock footage first, then short Gemini-generated video, relevant NASA/Wikimedia stills, Gemini-generated images, and finally original designed explanatory artwork.
-- Still images receive slow camera movement so the result remains an explainer rather than a static slideshow.
-- Full phrase-level narration subtitles are timed to the synthesized speech, burned into the video, and saved as seven SRT sidecars; short scene headings remain separate.
-- Expressive scene-level and phrase-level Edge TTS delivery, pauses, on-screen scene captions, transitions and an original low-level ambient bed.
-- Vertical H.264/AAC output with 1080×1920 resolution and fast-start MP4 metadata.
-- A frame-level Gemini visual review now inspects actual frames from externally sourced stock clips and stills against the exact narration and shot prompt. Unrelated stock footage is rejected rather than accepted on keyword overlap alone. If visual review cannot run, external stock assets fail closed and the pipeline falls back to generated/original explanatory visuals.
-- The workflow creates a review artifact only. A separate manually triggered upload workflow is kept separate.
+- Research and writing: Gemini Flash for the first draft and Google Search grounding where free-tier quota is available; OpenAlex and primary-source NASA/ESA/NOAA research fallbacks remain available. Science claims must be checked against original sources.
+- Main narrator: Deepgram Aura-2 English through Cloudflare Workers AI (@cf/deepgram/aura-2-en). The current default speaker is apollo.
+- Timed subtitles: OpenAI Whisper Large V3 Turbo through Cloudflare Workers AI (@cf/openai/whisper-large-v3-turbo). The renderer checks the transcript against the intended narration and uses recognized timing segments for captions.
+- AI illustrations: Black Forest Labs FLUX.1 Schnell through Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell). Images are explicitly illustrative, not scientific observations.
+- Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Paid Gemini video generation is disabled in the free configuration.
+- Editorial visuals: FFmpeg/Python motion treatment, pan-and-zoom, transitions, data graphics, captions, sound mix and custom fallback artwork.
+- Music: original ambient bed or tracks manually selected from the YouTube Audio Library. Check individual attribution requirements before upload.
+- Quality checks: Gemini vision frame checks where its free quota is available, narration transcript comparison, source credits, vertical format, complete audio, subtitle, clipping and loudness checks.
+
+Cloudflare Workers AI currently documents a shared free allocation of 10,000 Neurons per account per day, reset at 00:00 UTC (05:30 India Standard Time). The allowance is shared across models, not granted separately to each model. If the allowance is exhausted, further requests fail on the Free plan. Actual daily video capacity depends on script length, number of generated images, usage by other workloads, and provider capacity. The workflow must not assume the free quota guarantees one successful video every day.
 
 ## Required GitHub Actions secrets
 
 In repository Settings → Secrets and variables → Actions:
 
-- `GEMINI_API_KEY` — Google Gemini API key for script generation, visual review, and generated visual fallbacks.
-- `PIXABAY_API_KEY` — optional key for Pixabay stock video. If absent, the pipeline uses NASA and other supported visual fallbacks.
+- GEMINI_API_KEY — research/script generation and visual QA when the free Gemini tier is available.
+- CLOUDFLARE_ACCOUNT_ID — Cloudflare account identifier.
+- CLOUDFLARE_API_TOKEN — Workers AI REST API token with Workers AI Read and Workers AI Edit permissions.
+- PIXABAY_API_KEY — optional Pixabay stock video access.
 
-Never paste API keys into chat, source code, workflow files, or commit history.
+Do not put API keys in chat, source files, workflow logs, or commits. Never print secret values.
+
+## Cloudflare models and configuration
+
+The default workflow uses:
+
+- TTS: @cf/deepgram/aura-2-en
+- Speaker: apollo
+- Image generation: @cf/black-forest-labs/flux-1-schnell (4 steps to conserve the daily allocation)
+- Speech transcription: @cf/openai/whisper-large-v3-turbo
+
+The speaker can be changed in the workflow environment variable CLOUDFLARE_TTS_SPEAKER after listening to sample outputs. Different models and voices are not guaranteed to sound identical; review the actual audio before publication.
 
 ## Generate a review video
 
 1. Open the repository's Actions tab.
-2. Select **Beyond Tomorrow - Generate Review Video**.
-3. Choose **Run workflow**.
+2. Select Beyond Tomorrow - Generate Review Video.
+3. Choose Run workflow.
 4. Enter a specific science topic, or leave it blank to select a recent science topic.
-5. Wait for the workflow to finish and download the `beyond-tomorrow-review-RUN_ID` artifact.
+5. Download the beyond-tomorrow-review-RUN_ID artifact after the run completes.
 
-The artifact includes:
+The artifact includes the MP4, thumbnail, contact sheet, script, metadata, source credits, narration tracks, timed SRT subtitles and source media.
 
-- `beyond_tomorrow_short.mp4` — review video.
-- `thumbnail.jpg` and `visual_contact_sheet.jpg`.
-- `script.json` and `video_metadata.json`.
-- `asset_credits.txt` and `asset_credits.json`.
-- `assets/` — source media, generated visuals, narration and preview frames.
+## Free-tier and licensing safeguards
 
-## More natural narration
-
-The renderer can use **ElevenLabs v4** for a more lifelike, performed presenter voice. Enable it by adding an Actions secret named `ELEVENLABS_API_KEY` under the repository's **Settings → Secrets and variables → Actions**. The default voice is **Lawrence — Bright and Informative**. You can override it with an Actions variable named `ELEVENLABS_VOICE_ID` after auditioning a voice in ElevenLabs. Character-level timing from the API is used to align the sentence subtitles. If the secret is absent or the service is unavailable, the existing Edge TTS voice remains the fallback.
+- No paid AI video-generation API is called by the free workflow.
+- No Edge TTS or ElevenLabs fallback is used by the production renderer. If Cloudflare TTS credentials or free quota are unavailable, generation fails instead of silently switching to a voice with uncertain commercial-use terms.
+- Cloudflare's 10,000-Neuron daily allowance is shared by TTS, images and transcription. Monitor actual use in the Cloudflare dashboard.
+- Provider API access and model licences are not a blanket guarantee that every generated output is cleared for every commercial use. Check current Deepgram, Cloudflare and model terms before monetized publication.
+- NASA and Wikimedia assets can have item-specific attribution or third-party restrictions; verify each source page.
+- Pixabay assets are subject to the Pixabay Content License and API limits; retain attribution/source details and do not redistribute unmodified assets as standalone files.
+- YouTube Audio Library tracks can have individual attribution requirements. Check the track page and current YouTube terms.
+- A green workflow means technical gates passed; it does not prove editorial excellence, factual perfection, legal clearance, or guaranteed audience performance.
 
 ## Review before publication
 
-A green workflow result means technical checks passed; it does not prove that the video is editorially excellent, scientifically flawless, or guaranteed to perform well. Before uploading, watch the complete MP4 and check:
+Watch the entire MP4 and verify:
 
-1. Every visual matches the sentence being narrated; inspect the contact sheet and any AI-generated scenes.
-2. Each factual claim is supported by the cited research or primary source; remove or qualify claims that go beyond the evidence.
-3. The first seconds establish a clear curiosity gap without misleading clickbait.
-4. Captions are readable on a phone and do not cover important visual information or YouTube interface areas.
-5. Narration is clear and natural; music never masks speech; the ending feels intentional.
-6. Asset licences and attribution are suitable for the intended commercial use.
-7. If realistic synthetic scenes are present, apply YouTube's altered/synthetic-content disclosure as required.
+1. Every visual matches the exact sentence being narrated.
+2. Claims are supported by source research, including dates and uncertainty.
+3. The opening hook is accurate and compelling.
+4. Captions are timed, legible on a phone and clear of interface overlays.
+5. Narration and music are balanced, and the ending feels intentional.
+6. Every asset has suitable commercial-use rights and required attribution.
+7. Any realistic synthetic imagery is disclosed under YouTube's altered/synthetic-content rules when required.
 
 ## YouTube upload
 
-The separate **Beyond Tomorrow - Upload Approved Video to YouTube** workflow is manually triggered and requires the run ID of a reviewed generation. It does not upload automatically after generation. YouTube OAuth credentials must be configured as repository secrets. Keep the first upload unlisted until the uploaded video and metadata have been checked.
+The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manually triggered and requires an approved generation run ID. It never uploads automatically after generation. Keep the first upload unlisted until the video and metadata have been reviewed.
 
 ## Technical notes
 
-- Renderer: `render_video.py`.
-- Script and research: `main.py`.
+- Script and research: main.py.
+- Media renderer: render_video.py.
 - FFmpeg and ffprobe are required.
-- Google Gemini image generation uses `gemini-3.1-flash-image`; short-video generation uses `gemini-omni-1.2-flash`; visual review uses `gemini-3.1-flash-lite`.
-- Gemini video generation is capped per run to control latency and API usage.
-- NASA and Wikimedia assets can have item-specific attribution or licence requirements; verify the source page before publication.
-- AI-generated imagery is illustrative, not archival evidence or a real scientific observation.
-- The pipeline is an automated production aid, not a guarantee of virality, monetization, or audience retention.
+- The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.

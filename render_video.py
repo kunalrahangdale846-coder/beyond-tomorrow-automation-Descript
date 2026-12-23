@@ -42,6 +42,14 @@ ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "ktkP7Nsj67dw2zcplQYt").strip()
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
 REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
+CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura-2-en").strip()
+CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
+CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
+CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
+_CF_IMAGE_DISABLED_REASON = ""
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
@@ -484,6 +492,90 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             flush=True,
         )
         return None
+
+def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
+    """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
+    global _CF_IMAGE_DISABLED_REASON
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON:
+        return None
+
+    path = ASSETS / f"cloudflare_flux_scene_{scene_no:02}_shot_{shot_no:02}.png"
+    if path.is_file() and path.stat().st_size > 10_000:
+        return path
+
+    detailed_prompt = (
+        "Premium photorealistic science-documentary illustration for a vertical 9:16 video. "
+        "Compose the main subject centrally with important details away from the left and right edges, "
+        "so the image can be safely reframed to a tall mobile composition. One clear focal subject, "
+        "scientifically plausible shapes and materials, natural cinematic lighting, atmospheric depth, "
+        "high contrast but realistic colours. No words, numbers, labels, logos, frames, panels or watermark. "
+        "This is an illustrative visualization, not real archival evidence. Subject: " + prompt
+    )[:2000]
+    try:
+        print(
+            f"Cloudflare FLUX image request started: scene={scene_no}, shot={shot_no}, "
+            f"steps={CLOUDFLARE_IMAGE_STEPS}.",
+            flush=True,
+        )
+        response = _SESSION.post(
+            cloudflare_api_url(CLOUDFLARE_IMAGE_MODEL),
+            headers=cloudflare_headers(),
+            json={
+                "prompt": detailed_prompt,
+                "steps": CLOUDFLARE_IMAGE_STEPS,
+                "seed": scene_no * 1009 + shot_no * 9176,
+            },
+            timeout=(15, 180),
+        )
+        response.raise_for_status()
+        content_type = response.headers.get("content-type", "").lower()
+        if content_type.startswith("image/"):
+            image_bytes = response.content
+        else:
+            payload = _extract_cloudflare_result(response.json())
+            encoded = payload.get("image") or payload.get("data")
+            if not isinstance(encoded, str) or not encoded:
+                raise RuntimeError("Cloudflare FLUX returned no encoded image.")
+            image_bytes = base64.b64decode(encoded)
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            image = source.convert("RGB")
+            # FLUX Schnell's hosted REST output is square; create a clean full-bleed
+            # portrait crop for mobile, keeping the subject centred as requested.
+            portrait = ImageOps.fit(
+                image, (W, H), method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.46),
+            )
+            portrait.save(path, "PNG", optimize=True)
+        with Image.open(path) as check:
+            check.verify()
+        if path.stat().st_size < 10_000:
+            raise RuntimeError("Cloudflare FLUX portrait image is unexpectedly small.")
+        add_credit(
+            "AI-generated image",
+            path.name,
+            f"Cloudflare Workers AI / {CLOUDFLARE_IMAGE_MODEL}",
+            "Black Forest Labs",
+            "FLUX.1 Schnell model and Cloudflare Workers AI hosted inference terms; verify before publication",
+            "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/",
+            "AI-generated illustrative artwork; portrait crop made by the Beyond Tomorrow renderer; not an observation.",
+        )
+        neurons = response.headers.get("cf-ai-neurons", "")
+        print(
+            f"CLOUDFLARE FLUX IMAGE READY: {path} | 1080x1920"
+            + (f" | neurons={neurons}" if neurons else ""),
+            flush=True,
+        )
+        return path
+    except Exception as exc:
+        _CF_IMAGE_DISABLED_REASON = str(exc)[:300]
+        path.unlink(missing_ok=True)
+        print(
+            f"Cloudflare FLUX unavailable for this run: {_CF_IMAGE_DISABLED_REASON}. "
+            "The renderer will continue with verified source visuals or original graphics.",
+            flush=True,
+        )
+        return None
+
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     """Create a varied, topic-specific science infographic when every image source fails."""
@@ -1385,6 +1477,13 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Commons still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
+    generated_image = cloudflare_image(prompt, scene_no, shot_no)
+    if generated_image:
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
+
     generated_image = gemini_image(prompt, scene_no, shot_no)
     if generated_image:
         return generated_image, "image"
@@ -1667,36 +1766,171 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     return path
 
 
-async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use the configured expressive narrator; production mode never silently downgrades."""
-    if REQUIRE_ELEVENLABS:
-        if not ELEVENLABS_API_KEY:
-            raise RuntimeError(
-                "REQUIRE_ELEVENLABS is enabled, but ELEVENLABS_API_KEY is missing from the render job."
-            )
-        if not ELEVENLABS_VOICE_ID or not ELEVENLABS_MODEL:
-            raise RuntimeError("ElevenLabs voice ID/model configuration is incomplete.")
-        print(
-            f"REQUIRED NARRATOR: ElevenLabs scene={scene_no} model={ELEVENLABS_MODEL}",
-            flush=True,
+def cloudflare_api_url(model: str) -> str:
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError(
+            "Cloudflare Workers AI credentials are missing. Add CLOUDFLARE_ACCOUNT_ID "
+            "and CLOUDFLARE_API_TOKEN as GitHub Actions repository secrets."
         )
-        return await _create_elevenlabs_voice(scene, scene_no)
+    safe_model = quote(model, safe="@/")
+    return (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        + quote(CLOUDFLARE_ACCOUNT_ID, safe="")
+        + "/ai/run/" + safe_model
+    )
 
-    if ELEVENLABS_API_KEY:
-        try:
-            return await _create_elevenlabs_voice(scene, scene_no)
-        except Exception as exc:
-            print(
-                f"ELEVENLABS FALLBACK for scene {scene_no}: {str(exc)[:360]}. "
-                "Using Edge TTS because production enforcement is disabled.",
-                flush=True,
-            )
-    else:
-        print(
-            "ELEVENLABS_API_KEY is not configured; using Edge TTS in local-development mode.",
-            flush=True,
+
+def cloudflare_headers() -> dict[str, str]:
+    return {
+        "Authorization": "Bearer " + CLOUDFLARE_API_TOKEN,
+        "Content-Type": "application/json",
+    }
+
+
+def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
+    result = payload.get("result")
+    return result if isinstance(result, dict) else payload
+
+
+def _write_cloudflare_whisper_subtitles(
+    audio_path: Path, narration: str, scene_no: int, duration: float
+) -> None:
+    """Use Whisper's actual timed recognition segments to align subtitles to the rendered voice."""
+    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+    request_body = {
+        "audio": audio_b64,
+        "task": "transcribe",
+        "language": "en",
+        "vad_filter": True,
+        "initial_prompt": narration[:400],
+    }
+    response = _SESSION.post(
+        cloudflare_api_url(CLOUDFLARE_WHISPER_MODEL),
+        headers=cloudflare_headers(),
+        json=request_body,
+        timeout=(15, 150),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    result = _extract_cloudflare_result(payload)
+    info = result.get("transcription_info") or {}
+    segments = result.get("segments") or info.get("segments") or payload.get("segments") or []
+    transcript = str(result.get("text") or info.get("text") or "").strip()
+    if not transcript and segments:
+        transcript = " ".join(str(item.get("text", "")).strip() for item in segments).strip()
+
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    expected = normalize(narration)
+    recognized = normalize(transcript)
+    if not recognized:
+        raise RuntimeError(f"Whisper returned no transcript for scene {scene_no}.")
+    from difflib import SequenceMatcher
+    similarity = SequenceMatcher(None, expected, recognized).ratio()
+    if similarity < 0.72:
+        raise RuntimeError(
+            f"Whisper transcript differs materially from the intended narration in scene "
+            f"{scene_no} (text similarity {similarity:.2f}); refusing inaccurate captions."
         )
-    return await _create_edge_tts_voice(scene, scene_no)
+
+    rows: list[tuple[float, float, str]] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            continue
+        text_value = re.sub(r"\s+", " ", str(item.get("text", "")).strip())
+        try:
+            start = max(0.0, float(item.get("start", item.get("start_time", 0.0))))
+            end = min(duration, float(item.get("end", item.get("end_time", 0.0))))
+        except (TypeError, ValueError):
+            continue
+        if text_value and end > start:
+            rows.append((start, end, text_value))
+
+    if not rows:
+        raise RuntimeError(
+            f"Whisper returned text but no usable timed segments for scene {scene_no}."
+        )
+
+    rows.sort(key=lambda item: item[0])
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text_value}"
+        for index, (begin, finish, text_value) in enumerate(rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    add_credit(
+        "AI speech transcription and timed subtitles",
+        subtitle_path.name,
+        "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
+        "OpenAI Whisper",
+        "Cloudflare Workers AI hosted inference; review provider terms before commercial publication",
+        "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+        f"Transcribed the generated scene narration and used model timing segments; text similarity={similarity:.2f}.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
+    print(
+        f"CLOUDFLARE WHISPER ALIGNMENT READY: scene={scene_no}; "
+        f"segments={len(rows)}; similarity={similarity:.2f}"
+        + (f"; neurons={neurons}" if neurons else ""),
+        flush=True,
+    )
+
+
+def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
+    """Create the main documentary narration track with Deepgram Aura-2 on Workers AI."""
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    print(
+        f"CLOUDFLARE DEEPGRAM AURA-2 VOICE: scene={scene_no}; "
+        f"speaker={CLOUDFLARE_TTS_SPEAKER}; delivery={delivery}",
+        flush=True,
+    )
+    response = _SESSION.post(
+        cloudflare_api_url(CLOUDFLARE_TTS_MODEL),
+        headers=cloudflare_headers(),
+        json={"text": narration, "speaker": CLOUDFLARE_TTS_SPEAKER, "encoding": "mp3"},
+        timeout=(15, 180),
+    )
+    response.raise_for_status()
+    content_type = response.headers.get("content-type", "").lower()
+    audio_bytes = response.content
+    if "application/json" in content_type:
+        payload = response.json()
+        result = _extract_cloudflare_result(payload)
+        encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
+        if not isinstance(encoded, str) or not encoded:
+            raise RuntimeError("Cloudflare Aura-2 returned JSON without an audio payload.")
+        audio_bytes = base64.b64decode(encoded)
+    if len(audio_bytes) < 1000:
+        raise RuntimeError(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
+    path.write_bytes(audio_bytes)
+    duration = media_duration(path)
+    if duration < 1.0:
+        raise RuntimeError(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+    add_credit(
+        "AI-generated human-style narration",
+        path.name,
+        "Deepgram Aura-2 via Cloudflare Workers AI",
+        f"Deepgram Aura-2 speaker: {CLOUDFLARE_TTS_SPEAKER}",
+        "Cloudflare Workers AI hosted inference; Deepgram terms apply; verify commercial publishing rights",
+        "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
+        f"Scene delivery: {delivery}; MP3 voice track duration {duration:.2f}s.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
+    print(
+        f"CLOUDFLARE AURA-2 AUDIO READY: scene={scene_no}; duration={duration:.2f}s; "
+        f"bytes={len(audio_bytes)}" + (f"; neurons={neurons}" if neurons else ""),
+        flush=True,
+    )
+    _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+    return path
+
+
+async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Use the free Cloudflare Deepgram narrator; never silently switch to an unlicensed voice."""
+    return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
 
 
 
@@ -2074,8 +2308,8 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with video/image fallbacks, Pixabay/NASA/Gemini, clean captions", flush=True)
-    print("Visual policy: relevant stock video first, then Gemini-generated short video, licensed stills, Gemini images and original explanatory visuals.", flush=True)
+    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with verified footage, NASA/Pixabay, Cloudflare FLUX artwork and Deepgram Aura-2 narration", flush=True)
+    print("Visual policy: authentic NASA/Pixabay footage first, then verified NASA/Wikimedia stills, Cloudflare FLUX illustrations and original motion-graphic fallbacks. Paid AI video generation is disabled.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
     print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
