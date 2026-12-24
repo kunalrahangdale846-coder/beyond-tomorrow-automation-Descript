@@ -5,8 +5,9 @@ A review-first production pipeline for vertical science explainers. It creates a
 ## Free-first production stack
 
 - Research and writing: Gemini Flash for the first draft and Google Search grounding where free-tier quota is available; OpenAlex and primary-source NASA/ESA/NOAA research fallbacks remain available. Science claims must be checked against original sources.
-- Main narrator: ElevenLabs v4 with performance direction for curious, wonder, explanatory, urgent, emphatic and reflective scenes. The workflow passes ELEVENLABS_API_KEY into the renderer and fails closed if the configured production narrator is unavailable.
-- Timed subtitles: Character-level alignment returned with ElevenLabs speech, converted into short, phone-readable caption beats. The verified Cloudflare Whisper path remains available for non-production fallback testing.
+- Preferred narrator: ElevenLabs v4 with performance direction for curious, wonder, explanatory, urgent, emphatic and reflective scenes. An explicitly owned voice ID can be configured; if none is supplied, the renderer can request an original Voice Design voice.
+- Resilient narrator fallback: If the ElevenLabs API key lacks voice_generation permission or the requested voice is blocked by the account tier, the renderer switches once to the verified Deepgram Aura-2 voice for all seven scenes and logs the reason. The final QA checks the actual single provider used.
+- Timed subtitles: Character-level alignment from ElevenLabs speech or Whisper timing from Cloudflare Aura-2, always converted into short, phone-readable caption beats.
 - AI illustrations: Black Forest Labs FLUX.1 Schnell through Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell). Images are explicitly illustrative, not scientific observations.
 - Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Paid Gemini video generation is disabled in the free configuration.
 - Editorial visuals: high-resolution NASA originals, complete source-frame preservation, a sharp source panel over a cinematic full-screen fill, restrained Ken Burns motion, smooth cross-dissolves, clean explanatory graphics, timed captions and mastered sound. Landscape charts and telescope video are contained rather than cropped, preserving scientific labels and all data panels.
@@ -20,8 +21,8 @@ Cloudflare Workers AI currently documents a shared free allocation of 10,000 Neu
 In repository Settings → Secrets and variables → Actions:
 
 - GEMINI_API_KEY — research/script generation and visual QA when the free Gemini tier is available.
-- ELEVENLABS_API_KEY — required production narration using ElevenLabs v4.
-- ELEVENLABS_VOICE_ID — optional; overrides the repository's default narrator voice ID.
+- ELEVENLABS_API_KEY — preferred expressive narration; grant the API key the voice_generation permission. If unavailable, the verified Cloudflare narrator is used.
+- ELEVENLABS_VOICE_ID — optional; use an owned/eligible API voice ID, not a Voice Library voice on the Free API tier.
 - CLOUDFLARE_ACCOUNT_ID — Cloudflare account identifier.
 - CLOUDFLARE_API_TOKEN — Workers AI REST API token with Workers AI Read and Workers AI Edit permissions.
 - PIXABAY_API_KEY — optional Pixabay stock video access.
@@ -52,9 +53,9 @@ The artifact includes the MP4, thumbnail, contact sheet, script, metadata, sourc
 ## Free-tier and licensing safeguards
 
 - No paid AI video-generation API is called by the free workflow.
-- Production narration is fixed to ElevenLabs v4 for this workflow; the GitHub Actions job requires the ELEVENLABS_API_KEY secret and does not silently substitute a different narrator.
-- Review the current ElevenLabs plan, voice licensing, API usage and commercial terms for the intended publishing/monetization use.
-- Cloudflare's 10,000-Neuron daily allowance is shared by any Cloudflare models used in optional fallback/testing paths. Monitor actual use in the Cloudflare dashboard.
+- The preferred narrator is ElevenLabs v4. The Free API tier cannot call Voice Library voices; API keys also need the voice_generation permission for Voice Design/TTS. If either check fails, the workflow explicitly falls back to Deepgram Aura-2 and validates the actual provider used.
+- ElevenLabs Free output is non-commercial and requires attribution; paid plans unlock commercial use rights. Review the current ElevenLabs plan, voice licensing, API usage and commercial terms before monetizing.
+- Cloudflare's 10,000-Neuron daily allowance is shared by Deepgram Aura-2 narration, Whisper transcription and any other Cloudflare model used. Monitor actual use in the Cloudflare dashboard.
 - Provider API access and model licences are not a blanket guarantee that every generated output is cleared for every commercial use. Check current Deepgram, Cloudflare and model terms before monetized publication.
 - NASA and Wikimedia assets can have item-specific attribution or third-party restrictions; verify each source page.
 - Pixabay assets are subject to the Pixabay Content License and API limits; retain attribution/source details and do not redistribute unmodified assets as standalone files.
