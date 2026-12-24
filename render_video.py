@@ -43,6 +43,8 @@ ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
 _ELEVENLABS_DESIGNED_VOICE_ID = ""
 _ELEVENLABS_DISABLED_REASON = ""
+_CACHED_NARRATION_READY = False
+_PRIOR_NARRATION_CACHE = Path("prior_voice_cache")
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
 REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -2284,9 +2286,115 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     return path
 
 
+def _normalize_script_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+def prepare_prior_narration_cache(scenes: list[dict[str, Any]]) -> bool:
+    """Reuse previously validated speech only when every scene's narration matches exactly."""
+    global _CACHED_NARRATION_READY
+    cache_script = _PRIOR_NARRATION_CACHE / "script.json"
+    if not cache_script.is_file():
+        print("NARRATION CACHE: no prior review artifact available; normal voice pipeline will be used.", flush=True)
+        return False
+    try:
+        cached_script = json.loads(cache_script.read_text(encoding="utf-8"))
+        cached_scenes = cached_script.get("scenes", [])
+    except Exception as exc:
+        print(f"NARRATION CACHE: prior script could not be read ({type(exc).__name__}); skipping cache.", flush=True)
+        return False
+    if len(cached_scenes) != len(scenes) or len(scenes) != 7:
+        print("NARRATION CACHE: prior script scene count differs; refusing partial voice reuse.", flush=True)
+        return False
+
+    prepared: list[tuple[Path, Path, float, float]] = []
+    from difflib import SequenceMatcher
+    for scene_no, (scene, cached_scene) in enumerate(zip(scenes, cached_scenes), 1):
+        current_text = _normalize_script_text(scene.get("narration", ""))
+        cached_text = _normalize_script_text(cached_scene.get("narration", ""))
+        if not current_text or current_text != cached_text:
+            print(
+                f"NARRATION CACHE: scene {scene_no} text differs; refusing to mix narrators or captions.",
+                flush=True,
+            )
+            return False
+
+        cached_voice = _PRIOR_NARRATION_CACHE / "assets" / f"voice_{scene_no:02}.mp3"
+        cached_srt = _PRIOR_NARRATION_CACHE / "assets" / f"subtitles_{scene_no:02}.srt"
+        if not cached_voice.is_file() or cached_voice.stat().st_size < 1000 or not cached_srt.is_file():
+            print(f"NARRATION CACHE: scene {scene_no} audio or SRT is missing; refusing partial reuse.", flush=True)
+            return False
+
+        srt_text = cached_srt.read_text(encoding="utf-8")
+        caption_text = re.sub(
+            r"(?m)^\s*\d+\s*$|^\s*\d{2}:\d{2}:\d{2},\d{3}\s*-->.*$",
+            " ",
+            srt_text,
+        )
+        caption_text = _normalize_script_text(caption_text)
+        similarity = SequenceMatcher(None, current_text, caption_text).ratio()
+        if similarity < 0.72:
+            print(
+                f"NARRATION CACHE: scene {scene_no} subtitle transcript similarity "
+                f"{similarity:.2f}; refusing stale captions.",
+                flush=True,
+            )
+            return False
+        try:
+            duration = media_duration(cached_voice)
+        except Exception as exc:
+            print(f"NARRATION CACHE: scene {scene_no} audio probe failed ({type(exc).__name__}).", flush=True)
+            return False
+        if duration < 1.0:
+            print(f"NARRATION CACHE: scene {scene_no} audio duration is invalid.", flush=True)
+            return False
+        prepared.append((cached_voice, cached_srt, duration, similarity))
+
+    # Only copy after all seven audio/text/caption pairs have passed validation.
+    for scene_no, (voice_source, srt_source, duration, similarity) in enumerate(prepared, 1):
+        voice_target = ASSETS / f"voice_{scene_no:02}.mp3"
+        srt_target = ASSETS / f"subtitles_{scene_no:02}.srt"
+        shutil.copy2(voice_source, voice_target)
+        shutil.copy2(srt_source, srt_target)
+        add_credit(
+            "AI-generated human-style narration",
+            voice_target.name,
+            "Deepgram Aura-2 via Cloudflare Workers AI",
+            "Deepgram Aura-2 speaker: apollo",
+            "Previously generated narration; reuse requires checking the applicable Cloudflare and Deepgram commercial-use terms.",
+            "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
+            f"Reused from prior validated review run 51603828652 after exact scene-text match; duration {duration:.2f}s.",
+        )
+        add_credit(
+            "AI speech transcription and timed subtitles",
+            srt_target.name,
+            "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
+            "OpenAI Whisper",
+            "Previously generated time-aligned subtitles; reused only after transcript comparison.",
+            "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+            f"Reused from prior validated review run 51603828652; transcript similarity {similarity:.2f}.",
+        )
+    _CACHED_NARRATION_READY = True
+    print(
+        "NARRATION CACHE READY: all seven narration tracks and Whisper SRT files match this exact script; "
+        "no new Cloudflare neurons or external voice calls are required.",
+        flush=True,
+    )
+    return True
+
+
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Try expressive ElevenLabs once; after an account-permission failure use the proven backup."""
+    """Reuse exact approved narration first; otherwise try the configured voice providers."""
     global _ELEVENLABS_DISABLED_REASON
+    if _CACHED_NARRATION_READY:
+        cached_path = ASSETS / f"voice_{scene_no:02}.mp3"
+        if not cached_path.is_file() or cached_path.stat().st_size < 1000:
+            raise RuntimeError(f"Validated narration cache is missing scene {scene_no} audio.")
+        print(
+            f"NARRATION CACHE HIT: scene={scene_no}; reusing exact text-matched Deepgram audio and Whisper captions.",
+            flush=True,
+        )
+        return cached_path
     if ELEVENLABS_API_KEY and not _ELEVENLABS_DISABLED_REASON:
         print(
             f"VOICE PROVIDER: attempting ElevenLabs {ELEVENLABS_MODEL} for scene {scene_no}.",
@@ -2846,6 +2954,7 @@ async def main() -> None:
     scenes = script.get("scenes", [])
     if len(scenes) != 7:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
+    prepare_prior_narration_cache(scenes)
 
     final_scenes: list[Path] = []
     first_visual: Path | None = None
@@ -2854,6 +2963,8 @@ async def main() -> None:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
+    if _CACHED_NARRATION_READY:
+        shutil.rmtree(_PRIOR_NARRATION_CACHE, ignore_errors=True)
 
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
