@@ -2068,7 +2068,32 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use the free Cloudflare Deepgram narrator; never silently switch to an unlicensed voice."""
+    """Prefer the configured expressive ElevenLabs voice; retain an explicit Cloudflare fallback."""
+    if ELEVENLABS_API_KEY:
+        print(
+            f"VOICE PROVIDER: ElevenLabs configured; using expressive {ELEVENLABS_MODEL} narration "
+            f"for scene {scene_no}.",
+            flush=True,
+        )
+        try:
+            return await _create_elevenlabs_voice(scene, scene_no)
+        except Exception as exc:
+            if REQUIRE_ELEVENLABS:
+                raise
+            print(
+                f"ELEVENLABS FALLBACK: scene={scene_no}; {type(exc).__name__}: "
+                f"{str(exc)[:240]}; using the verified Cloudflare Aura-2 backup.",
+                flush=True,
+            )
+    else:
+        if REQUIRE_ELEVENLABS:
+            raise RuntimeError(
+                "REQUIRE_ELEVENLABS is enabled but ELEVENLABS_API_KEY is missing."
+            )
+        print(
+            f"VOICE PROVIDER: ElevenLabs key not present; using Cloudflare Aura-2 for scene {scene_no}.",
+            flush=True,
+        )
     return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
 
 
