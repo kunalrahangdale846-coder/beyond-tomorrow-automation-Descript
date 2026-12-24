@@ -2205,7 +2205,7 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         "equalizer=f=3200:t=q:w=1:g=1.3,"
         "acompressor=threshold=0.13:ratio=2.1:attack=12:release=120:makeup=1.25",
         "-c:a", "libmp3lame", "-b:a", "192k", str(polished),
-    ], timeout=90)
+    ])
     if not polished.exists() or polished.stat().st_size < 1000:
         raise RuntimeError(f"Voice finishing did not create a valid track for scene {scene_no}.")
     polished.replace(path)
