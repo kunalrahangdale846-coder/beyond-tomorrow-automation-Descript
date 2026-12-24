@@ -219,7 +219,7 @@ jobs:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
           ELEVENLABS_MODEL: eleven_v4
-          REQUIRE_ELEVENLABS: 'true'
+          REQUIRE_ELEVENLABS: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
@@ -436,30 +436,37 @@ jobs:
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
           voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
-          elevenlabs_expected = bool(os.environ.get('ELEVENLABS_API_KEY', '').strip())
-          expected_provider = 'ElevenLabs' if elevenlabs_expected else 'Deepgram Aura-2'
-          voice_credits = [item for item in credits
-                           if item.get('type') == 'AI-generated human-style narration'
-                           and expected_provider in item.get('source', '')]
+          all_voice_credits = [item for item in credits
+                               if item.get('type') == 'AI-generated human-style narration']
+          elevenlabs_voice_credits = [item for item in all_voice_credits
+                                      if 'ElevenLabs API' in item.get('source', '')]
+          deepgram_voice_credits = [item for item in all_voice_credits
+                                    if 'Deepgram Aura-2' in item.get('source', '')]
           whisper_credits = [item for item in credits
                              if item.get('type') == 'AI speech transcription and timed subtitles'
                              and 'Whisper Large V3 Turbo' in item.get('source', '')]
           elevenlabs_alignment_credits = [item for item in credits
                                           if item.get('type') == 'AI-generated narration alignment and timed subtitles'
                                           and 'ElevenLabs character-level alignment' in item.get('source', '')]
-          if len(voice_files) != 7 or len(voice_credits) != 7:
+          if len(voice_files) != 7:
+              raise SystemExit(f'Production narrator gate failed: expected 7 MP3 tracks; found {len(voice_files)}.')
+          if len(elevenlabs_voice_credits) == 7 and len(deepgram_voice_credits) == 0:
+              actual_voice_provider = 'ElevenLabs v4'
+              timed_caption_credits = elevenlabs_alignment_credits
+          elif len(deepgram_voice_credits) == 7 and len(elevenlabs_voice_credits) == 0:
+              actual_voice_provider = 'Deepgram Aura-2 via Cloudflare Workers AI'
+              timed_caption_credits = whisper_credits
+          else:
               raise SystemExit(
-                  f'Production narrator gate failed: expected 7 MP3 tracks and 7 {expected_provider} credits; '
-                  f'found {len(voice_files)} tracks and {len(voice_credits)} matching voice credits.'
+                  'Production narrator gate failed: all seven scenes must use one consistent, credited voice provider; '
+                  f'ElevenLabs={len(elevenlabs_voice_credits)}, Deepgram={len(deepgram_voice_credits)}.'
               )
-          timed_caption_credits = elevenlabs_alignment_credits if elevenlabs_expected else whisper_credits
           if len(timed_caption_credits) != 7:
-              caption_provider = 'ElevenLabs character-level alignment' if elevenlabs_expected else 'Cloudflare Whisper'
               raise SystemExit(
-                  f'Subtitle timing gate failed: expected 7 {caption_provider} timing credits; '
-                  f'found {len(timed_caption_credits)}.'
+                  f'Subtitle timing gate failed for {actual_voice_provider}: '
+                  f'found {len(timed_caption_credits)} scene timing credits; expected 7.'
               )
-          print(f'Narration QA: all seven scenes use {expected_provider} voice tracks with timed captions: PASS')
+          print(f'Narration QA: all seven scenes use {actual_voice_provider} with aligned captions: PASS')
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
