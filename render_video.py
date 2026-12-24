@@ -978,7 +978,7 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
 _LRD_NASA_SOURCES = {
     "qso1_field": {
-        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=1920&w=2560",
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=2880&w=3840",
         "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
         "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
     },
@@ -997,19 +997,26 @@ _LRD_NASA_SOURCES = {
         "page": "https://science.nasa.gov/asset/webb/james-webb-space-telescope-front-view/",
         "credit": "NASA, ESA, CSA, Northrop Grumman",
     },
+    "saguaro_field": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/07/STScI-01KVTW3MA3BWZ66MW2C9HG0601.png?fit=clip&h=1400&w=2880",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-at-redshift-2-real-and-simulated-graphic/",
+        "credit": "NASA, ESA, CSA, STScI, Pierluigi Rinaldi (Steward Observatory); image processing: Alyssa Pagan (STScI)",
+    },
 }
 _LRD_NIRSPEC_VIDEO_URL = "https://svs.gsfc.nasa.gov/vis/a010000/a013500/a013597/NIRSPEC_TT.mp4"
 _LRD_NIRSPEC_VIDEO_PAGE = "https://svs.gsfc.nasa.gov/13597"
 _LRD_ASSET_PLAN = {
     (1, 1): ("qso1_field", None, "QSO1 • Webb deep-field discovery"),
     (2, 1): ("lrd_mosaic", None, "Little Red Dots • Webb sample"),
-    # Detail crops are deliberately kept away from the embedded NASA panel labels.
-    # The original uncropped image is preserved inside a blurred full-frame canvas.
-    (2, 2): ("lrd_mosaic", (0.36, 0.10, 0.64, 0.50), "NGDEEP 4321 • one red source"),
+    # Use the bright, enlarged QSO1A pullout from the high-resolution NASA field;
+    # crop before its embedded QSO1A label so no text is cut off or blown up.
+    # For the closing beat, use NASA's independent Saguaro deep-field image instead
+    # of enlarging one low-resolution cell from the six-object mosaic.
+    (2, 2): ("qso1_field", (0.75, 0.00, 0.995, 0.27), "QSO1A • Webb NIRCam close-up"),
     (3, 1): ("qso1_field", None, "Abell 2744 • lensed QSO1 images"),
     (4, 2): ("velocity", None, "NIRSpec IFU • measured gas velocity"),
     (6, 2): ("qso1_field", None, "QSO1 • Webb deep-field evidence"),
-    (7, 1): ("lrd_mosaic", (0.68, 0.58, 0.98, 0.98), "Other Little Red Dot candidates"),
+    (7, 1): ("saguaro_field", None, "Saguaro • Webb deep-field example"),
 }
 
 
