@@ -40,7 +40,8 @@ ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-ELEVENLABS_VOICE_ID = (os.environ.get("ELEVENLABS_VOICE_ID") or "ktkP7Nsj67dw2zcplQYt").strip()
+ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+_ELEVENLABS_DESIGNED_VOICE_ID = ""
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
 REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -1669,10 +1670,112 @@ def _write_subtitles_from_alignment(
     subtitle_path.write_text(subtitle_text, encoding="utf-8")
 
 
+def _ensure_elevenlabs_voice_id() -> str:
+    """Use an explicitly configured owned voice or create one with Voice Design for Free API access."""
+    global ELEVENLABS_VOICE_ID, _ELEVENLABS_DESIGNED_VOICE_ID
+    if ELEVENLABS_VOICE_ID:
+        return ELEVENLABS_VOICE_ID
+    if _ELEVENLABS_DESIGNED_VOICE_ID:
+        return _ELEVENLABS_DESIGNED_VOICE_ID
+
+    description = (
+        "A premium English-language science documentary narrator. Masculine adult voice, "
+        "warm resonant low-mid baritone, clear contemporary international English with a "
+        "subtle American accent, crisp consonants, natural breath and human conversational rhythm. "
+        "Confident and curious, never theatrical or shouty. Able to move from an intriguing, "
+        "intimate opening to precise scientific explanation and genuine awe at cosmic discoveries. "
+        "Measured pace with expressive emphasis and short natural pauses. Studio-recorded, close-mic, "
+        "clean broadcast quality, no rasp, no robotic cadence, no exaggerated bass."
+    )
+    preview_text = (
+        "Look closely at this tiny red point of light. It may look ordinary, but Webb has revealed "
+        "something extraordinary hiding inside it. A black hole with the mass of tens of millions "
+        "of suns is growing in a remarkably compact galaxy. And the evidence is written in the light "
+        "it sends across the universe."
+    )
+    headers = {"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"}
+    print(
+        "ELEVENLABS VOICE DESIGN: creating an original Beyond Tomorrow documentary voice "
+        "instead of using a restricted Voice Library voice.",
+        flush=True,
+    )
+    design_response = _SESSION.post(
+        "https://api.elevenlabs.io/v1/text-to-voice/design",
+        headers=headers,
+        json={
+            "voice_description": description,
+            "model_id": "eleven_ttv_v4",
+            "text": preview_text,
+            "should_enhance": True,
+            "quality": 0.82,
+            "prompt_strength": 0.72,
+            "seed": 240624,
+        },
+        timeout=(15, 180),
+    )
+    if not design_response.ok:
+        raise RuntimeError(
+            f"ElevenLabs Voice Design failed with HTTP {design_response.status_code}: "
+            f"{design_response.text[:360]}"
+        )
+    design_payload = design_response.json()
+    previews = design_payload.get("previews") or []
+    candidates = [
+        item for item in previews
+        if isinstance(item, dict) and item.get("generated_voice_id")
+    ]
+    if not candidates:
+        raise RuntimeError("ElevenLabs Voice Design returned no usable generated voice preview.")
+    # Use the first deterministic preview for this production render; all preview choices
+    # are returned by the official API, but the build must be reproducible without a human click.
+    generated_voice_id = str(candidates[0]["generated_voice_id"])
+    create_response = _SESSION.post(
+        "https://api.elevenlabs.io/v1/text-to-voice",
+        headers=headers,
+        json={
+            "voice_name": "Beyond Tomorrow Documentary Narrator",
+            "voice_description": description,
+            "generated_voice_id": generated_voice_id,
+            "labels": {
+                "language": "English",
+                "use_case": "science documentary narration",
+                "voice_design": "original custom voice",
+            },
+        },
+        timeout=(15, 180),
+    )
+    if not create_response.ok:
+        raise RuntimeError(
+            f"ElevenLabs could not save the designed narrator (HTTP {create_response.status_code}): "
+            f"{create_response.text[:360]}"
+        )
+    payload = create_response.json()
+    voice_id = str(payload.get("voice_id") or "").strip()
+    if not voice_id:
+        raise RuntimeError("ElevenLabs create-voice response did not contain a voice_id.")
+    _ELEVENLABS_DESIGNED_VOICE_ID = voice_id
+    print(
+        "ELEVENLABS VOICE DESIGN READY: original custom narrator created; "
+        f"available_for_tiers={payload.get('available_for_tiers', [])}.",
+        flush=True,
+    )
+    add_credit(
+        "AI-generated custom narrator voice",
+        "elevenlabs_designed_voice",
+        "ElevenLabs Voice Design API (eleven_ttv_v4)",
+        "Original Beyond Tomorrow documentary narrator",
+        "Voice generated under the connected ElevenLabs account; free-plan output is non-commercial, and paid plan rights are required for monetized use.",
+        "https://elevenlabs.io/docs/api-reference/text-to-voice/design",
+        "Original prompt-designed voice; not a third-party Voice Library voice.",
+    )
+    return voice_id
+
+
 async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     """Generate a performed, lifelike narration take with character-level timing."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery = str(scene.get("delivery", "explanatory")).lower()
+    voice_id = _ensure_elevenlabs_voice_id()
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
     phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
     if not phrases:
@@ -1710,11 +1813,11 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     }
     endpoint = (
         "https://api.elevenlabs.io/v1/text-to-speech/"
-        + ELEVENLABS_VOICE_ID + "/with-timestamps"
+        + voice_id + "/with-timestamps"
     )
     print(
         f"ELEVENLABS VOICE: scene={scene_no} model={ELEVENLABS_MODEL} "
-        f"voice_id={ELEVENLABS_VOICE_ID} delivery={delivery}",
+        f"voice_id={voice_id} delivery={delivery}",
         flush=True,
     )
 
@@ -1791,7 +1894,7 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     add_credit(
         "AI-generated human-style narration", path.name,
         f"ElevenLabs API ({ELEVENLABS_MODEL})",
-        f"Licensed synthetic voice ({ELEVENLABS_VOICE_ID})",
+        f"Licensed synthetic voice ({voice_id})",
         "Generated using the configured ElevenLabs account; check applicable plan and commercial-use terms",
         "https://elevenlabs.io/text-to-speech-api",
         f"Expressive delivery: {delivery}; character-level timing used for short, phone-readable SRT beats.",
