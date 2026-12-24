@@ -2030,6 +2030,64 @@ def cloudflare_headers() -> dict[str, str]:
     }
 
 
+def cloudflare_post_with_retry(
+    model: str,
+    payload: dict[str, Any],
+    timeout: tuple[int, int],
+    purpose: str,
+) -> requests.Response:
+    """Retry transient Workers AI burst limits, but fail fast on exhausted account quota."""
+    url = cloudflare_api_url(model)
+    last_response: requests.Response | None = None
+    for attempt in range(5):
+        response = _SESSION.post(
+            url,
+            headers=cloudflare_headers(),
+            json=payload,
+            timeout=timeout,
+        )
+        last_response = response
+        if response.ok:
+            return response
+
+        body = response.text[:700]
+        if response.status_code == 429:
+            detail = body.lower()
+            quota_terms = (
+                "daily limit", "daily quota", "neuron limit", "quota exceeded",
+                "insufficient neurons", "account limit", "billing limit",
+            )
+            if any(term in detail for term in quota_terms):
+                raise RuntimeError(
+                    f"Cloudflare Workers AI {purpose} stopped by account quota (HTTP 429): {body}"
+                )
+            if attempt < 4:
+                retry_header = response.headers.get("Retry-After", "").strip()
+                try:
+                    retry_seconds = float(retry_header)
+                except (TypeError, ValueError):
+                    retry_seconds = 0.0
+                wait_seconds = min(30.0, max(retry_seconds, 5.0 * (2 ** attempt)))
+                print(
+                    f"Cloudflare Workers AI rate limited {purpose}; "
+                    f"retry {attempt + 1}/4 in {wait_seconds:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(wait_seconds)
+                continue
+
+        raise RuntimeError(
+            f"Cloudflare Workers AI {purpose} failed with HTTP {response.status_code}: {body}"
+        )
+
+    if last_response is None:
+        raise RuntimeError(f"Cloudflare Workers AI {purpose} made no request.")
+    raise RuntimeError(
+        f"Cloudflare Workers AI {purpose} exhausted retry attempts "
+        f"(HTTP {last_response.status_code}): {last_response.text[:700]}"
+    )
+
+
 def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
     result = payload.get("result")
     return result if isinstance(result, dict) else payload
@@ -2047,13 +2105,12 @@ def _write_cloudflare_whisper_subtitles(
         "vad_filter": True,
         "initial_prompt": narration[:400],
     }
-    response = _SESSION.post(
-        cloudflare_api_url(CLOUDFLARE_WHISPER_MODEL),
-        headers=cloudflare_headers(),
-        json=request_body,
-        timeout=(15, 150),
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_WHISPER_MODEL,
+        request_body,
+        (15, 150),
+        f"Whisper subtitle alignment for scene {scene_no}",
     )
-    response.raise_for_status()
     payload = response.json()
     result = _extract_cloudflare_result(payload)
     info = result.get("transcription_info") or {}
@@ -2161,13 +2218,12 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         f"speaker={CLOUDFLARE_TTS_SPEAKER}; delivery={delivery}",
         flush=True,
     )
-    response = _SESSION.post(
-        cloudflare_api_url(CLOUDFLARE_TTS_MODEL),
-        headers=cloudflare_headers(),
-        json={"text": narration, "speaker": CLOUDFLARE_TTS_SPEAKER, "encoding": "mp3"},
-        timeout=(15, 180),
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_TTS_MODEL,
+        {"text": narration, "speaker": CLOUDFLARE_TTS_SPEAKER, "encoding": "mp3"},
+        (15, 180),
+        f"Deepgram Aura-2 narration for scene {scene_no}",
     )
-    response.raise_for_status()
     content_type = response.headers.get("content-type", "").lower()
     audio_bytes = response.content
     if "application/json" in content_type:
