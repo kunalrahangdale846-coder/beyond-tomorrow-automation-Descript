@@ -976,17 +976,17 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
 _LRD_NASA_SOURCES = {
     "qso1_field": {
-        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=960&w=1280",
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=1920&w=2560",
         "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
         "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
     },
     "velocity": {
-        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR4GASQNXTAJGPAFSH2SYSGW.png?crop=faces%2Cfocalpoint&fit=clip&h=782&w=1564",
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR4GASQNXTAJGPAFSH2SYSGW.png?fit=clip&h=1564&w=3128",
         "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1a-nircam-image-with-nirspec-ifu-velocity-map/",
         "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
     },
     "lrd_mosaic": {
-        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2025/01/STScI-01JFJZNJSD2VR3V9ME4RTRG2RD.png?crop=faces%2Cfocalpoint&fit=clip&h=1032&w=1548",
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2025/01/STScI-01JFJZNJSD2VR3V9ME4RTRG2RD.png?fit=clip&h=2064&w=3096",
         "page": "https://science.nasa.gov/asset/webb/little-red-dots-nircam-image/",
         "credit": "NASA, ESA, CSA, STScI, Dale Kocevski (Colby College)",
     },
@@ -1001,11 +1001,13 @@ _LRD_NIRSPEC_VIDEO_PAGE = "https://svs.gsfc.nasa.gov/13597"
 _LRD_ASSET_PLAN = {
     (1, 1): ("qso1_field", None, "QSO1 • Webb deep-field discovery"),
     (2, 1): ("lrd_mosaic", None, "Little Red Dots • Webb sample"),
-    (2, 2): ("lrd_mosaic", (0.34, 0.00, 0.66, 0.50), "NGDEEP 4321 • one red source"),
-    (3, 1): ("qso1_field", (0.00, 0.00, 0.72, 1.00), "Abell 2744 • lensed QSO1 images"),
+    # Detail crops are deliberately kept away from the embedded NASA panel labels.
+    # The original uncropped image is preserved inside a blurred full-frame canvas.
+    (2, 2): ("lrd_mosaic", (0.36, 0.10, 0.64, 0.50), "NGDEEP 4321 • one red source"),
+    (3, 1): ("qso1_field", None, "Abell 2744 • lensed QSO1 images"),
     (4, 2): ("velocity", None, "NIRSpec IFU • measured gas velocity"),
-    (6, 2): ("qso1_field", (0.72, 0.34, 1.00, 0.70), "QSO1 • selected source detail"),
-    (7, 1): ("lrd_mosaic", (0.66, 0.50, 1.00, 1.00), "Other Little Red Dot candidates"),
+    (6, 2): ("qso1_field", None, "QSO1 • Webb deep-field evidence"),
+    (7, 1): ("lrd_mosaic", (0.68, 0.58, 0.98, 0.98), "Other Little Red Dot candidates"),
 }
 
 
@@ -1096,22 +1098,47 @@ def nasa_moving_visual(video_key: str, scene_no: int, shot_no: int) -> Path | No
 
 
 def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
-    """Create a full-bleed, high-detail 9:16 crop from the authenticated NASA source."""
+    """Preserve the entire NASA source in a sharp hero panel over immersive full-bleed imagery."""
     original = source.convert("RGB")
-    # Fill the complete Shorts frame instead of shrinking the source into a small
-    # labelled card. Crop only after the source-specific crop_box has been applied.
-    # This keeps the astronomical subject large and legible on a phone screen.
-    portrait = ImageOps.fit(
+    # The blurred background fills the vertical screen without becoming the information source.
+    # All scientific labels, map boundaries and panel content stay intact in the sharp foreground.
+    background = ImageOps.fit(
+        original, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+    ).filter(ImageFilter.GaussianBlur(radius=34))
+    background = ImageEnhance.Brightness(background).enhance(0.34)
+    background = ImageEnhance.Color(background).enhance(0.78)
+    canvas = background.convert("RGBA")
+
+    # Fit the full original frame inside a large, near-native-resolution window.
+    # This avoids cropping NASA labels or one half of a two-panel scientific map.
+    foreground = ImageOps.contain(
         original,
-        (W, H),
+        (W - 76, 920),
         method=Image.Resampling.LANCZOS,
-        centering=(0.5, 0.5),
     )
-    portrait = ImageEnhance.Contrast(portrait).enhance(1.06)
-    portrait = ImageEnhance.Color(portrait).enhance(1.08)
-    portrait = ImageEnhance.Sharpness(portrait).enhance(1.10)
+    foreground = ImageEnhance.Contrast(foreground).enhance(1.045)
+    foreground = ImageEnhance.Color(foreground).enhance(1.055)
+    foreground = ImageEnhance.Sharpness(foreground).enhance(1.12)
+    x = (W - foreground.width) // 2
+    y = 495 + (920 - foreground.height) // 2
+
+    # Soft shadow and restrained edge make the source easy to read without a heavy frame.
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow_draw = ImageDraw.Draw(shadow)
+    shadow_draw.rounded_rectangle(
+        (x - 10, y - 10, x + foreground.width + 10, y + foreground.height + 10),
+        radius=18, fill=(0, 0, 0, 150),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=18))
+    canvas = Image.alpha_composite(canvas, shadow)
+    canvas.paste(foreground.convert("RGBA"), (x, y))
+    edge = ImageDraw.Draw(canvas)
+    edge.rounded_rectangle(
+        (x - 2, y - 2, x + foreground.width + 2, y + foreground.height + 2),
+        radius=12, outline=(170, 208, 229, 165), width=2,
+    )
     destination.parent.mkdir(parents=True, exist_ok=True)
-    portrait.save(destination, "JPEG", quality=97, subsampling=0, optimize=True)
+    canvas.convert("RGB").save(destination, "JPEG", quality=97, subsampling=0, optimize=True)
 def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
     """Create a restrained accretion-flow illustration, clearly labelled as a model."""
     destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
@@ -1144,11 +1171,6 @@ def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
                   (cx+5, cy-420), (cx-55, cy-520)], fill=(62, 121, 174))
     draw.polygon([(cx-22, cy+142), (cx+22, cy+142), (cx+48, cy+470),
                   (cx, cy+390), (cx-45, cy+470)], fill=(45, 91, 138))
-    draw.text((64, 310), "ILLUSTRATIVE MODEL", font=font(24, True), fill=(119, 208, 235))
-    draw.text((64, 1510), "ACCRETION FLOW AROUND A BLACK-HOLE SHADOW",
-              font=font(23, True), fill=(232, 239, 248))
-    draw.text((64, 1560), "Conceptual diagram • not a direct Webb image",
-              font=font(20), fill=(157, 179, 202))
     destination.parent.mkdir(parents=True, exist_ok=True)
     image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
@@ -1178,11 +1200,6 @@ def create_lensing_diagram(scene_no: int, shot_no: int) -> Path:
         draw.ellipse((x-45, y-45, x+45, y+45), outline=(255, 102, 72), width=9)
         draw.ellipse((x-10, y-10, x+10, y+10), fill=(255, 190, 126))
         draw.text((x+58, y-20), f"IMAGE {index}", font=font(24, True), fill=(240, 245, 252))
-    draw.text((64, 310), "GRAVITATIONAL LENSING", font=font(26, True), fill=(113, 205, 233))
-    draw.text((64, 1510), "ONE DISTANT SOURCE  /  THREE APPARENT IMAGES",
-              font=font(24, True), fill=(234, 240, 248))
-    draw.text((64, 1562), "Conceptual layout • not a measured sky map",
-              font=font(20), fill=(157, 179, 202))
     destination.parent.mkdir(parents=True, exist_ok=True)
     image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
@@ -1193,17 +1210,12 @@ def create_mass_fraction_visual(scene_no: int, shot_no: int) -> Path:
     destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
     image = Image.new("RGB", (W, H), (4, 9, 23))
     draw = ImageDraw.Draw(image)
-    draw.text((64, 300), "THE MASS INSIDE QSO1", font=font(25, True), fill=(111, 203, 234))
-    box = (260, 500, 820, 1060)
+    box = (260, 590, 820, 1150)
     draw.ellipse(box, outline=(35, 57, 81), width=58)
     draw.arc(box, start=-90, end=150, fill=(248, 149, 77), width=58)
-    draw.ellipse((360, 600, 720, 960), fill=(5, 11, 25))
-    draw.text((W//2, 720), "≥", font=font(68, True), fill=(250, 207, 162), anchor="mm")
-    draw.text((W//2, 840), "2/3", font=font(112, True), fill=(255, 255, 255), anchor="mm")
-    draw.text((64, 1190), "AT LEAST TWO-THIRDS", font=font(44, True), fill=(255, 255, 255))
-    draw.text((64, 1260), "of QSO1's measured mass", font=font(32), fill=(175, 197, 218))
-    draw.text((64, 1510), "The black hole dominates this compact object",
-              font=font(24), fill=(159, 186, 208))
+    draw.ellipse((360, 690, 720, 1050), fill=(5, 11, 25))
+    draw.text((W//2, 810), "≥", font=font(68, True), fill=(250, 207, 162), anchor="mm")
+    draw.text((W//2, 930), "2/3", font=font(112, True), fill=(255, 255, 255), anchor="mm")
     destination.parent.mkdir(parents=True, exist_ok=True)
     image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
@@ -1213,8 +1225,6 @@ def create_nirspec_mapping_diagram(scene_no: int, shot_no: int) -> Path:
     destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
     image = Image.new("RGB", (W, H), (4, 9, 23))
     draw = ImageDraw.Draw(image)
-    draw.text((64, 260), "HOW WEBB MAPS GAS MOTION", font=font(28, True), fill=(112, 207, 235))
-    draw.text((64, 315), "NIRSPEC / INTEGRAL FIELD UNIT", font=font(22, True), fill=(192, 213, 232))
     centers = [(170, 640), (430, 640), (690, 640), (930, 640)]
     labels = [("LIGHT", "from QSO1"), ("IFU", "spatial slices"),
               ("SPECTRA", "wavelengths"), ("VELOCITY", "toward / away")]
@@ -1247,11 +1257,6 @@ def create_nirspec_mapping_diagram(scene_no: int, shot_no: int) -> Path:
             draw.line((cx+112, cy, centers[index+1][0]-115, cy), fill=(106, 188, 221), width=5)
             draw.polygon([(centers[index+1][0]-118, cy-12), (centers[index+1][0]-95, cy),
                           (centers[index+1][0]-118, cy+12)], fill=(106, 188, 221))
-    draw.text((64, 1190), "SPECTRAL LINES REVEAL GAS MOTION", font=font(34, True), fill=(255, 255, 255))
-    draw.text((64, 1255), "The measured shift maps material moving toward and away",
-              font=font(23), fill=(180, 203, 224))
-    draw.text((64, 1510), "SCHEMATIC EXPLANATION • NOT A RAW DATA FRAME",
-              font=font(21, True), fill=(151, 179, 206))
     destination.parent.mkdir(parents=True, exist_ok=True)
     image.save(destination, "JPEG", quality=95, optimize=True)
     return destination
