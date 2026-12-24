@@ -16,12 +16,13 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
   const opacityIn = fadeIn ? interpolate(frame, [0, fadeFrames], [0, 1], smooth) : 1;
   const opacityOut = fadeOut ? interpolate(frame, [Math.max(0, duration - fadeFrames), duration], [1, 0], smooth) : 1;
   const opacity = Math.min(opacityIn, opacityOut);
-  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.0, 1.095], smooth);
-  const drift = interpolate(frame, [0, Math.max(1, duration)], [-14, 14], smooth);
+  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.0, 1.045], smooth);
+  const drift = interpolate(frame, [0, Math.max(1, duration)], [-8, 8], smooth);
 
   if (shot.kind === "video") {
     return (
-      <AbsoluteFill style={{opacity, backgroundColor: navy}}>
+      <AbsoluteFill style={{opacity, overflow: "hidden", backgroundColor: navy}}>
+        {/* Full-bleed blurred motion fills the frame while the complete source stays sharp in front. */}
         <OffthreadVideo
           src={staticFile(shot.src)}
           muted
@@ -29,8 +30,18 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
           style={{
             width: 1080, height: 1920, position: "absolute", top: 0, left: 0,
             objectFit: "cover",
-            transform: "scale(1.035)",
-            filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
+            transform: "scale(1.10)",
+            filter: "blur(34px) brightness(.34) saturate(1.18)",
+          }}
+        />
+        <OffthreadVideo
+          src={staticFile(shot.src)}
+          muted
+          playbackRate={1}
+          style={{
+            width: 1080, height: 1920, position: "absolute", top: 0, left: 0,
+            objectFit: "contain",
+            filter: "contrast(1.08) saturate(1.12) brightness(1.025) drop-shadow(0 18px 38px rgba(0,0,0,.55))",
           }}
         />
       </AbsoluteFill>
