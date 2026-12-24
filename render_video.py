@@ -1768,7 +1768,17 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     path.write_bytes(audio)
     duration = media_duration(path)
     alignment = result.get("alignment") or result.get("normalized_alignment")
-    _write_subtitles_from_alignment(narration, phrases, alignment, duration, scene_no)
+    # Short display beats are easier to follow on a phone than whole-sentence subtitles.
+    caption_phrases: list[str] = []
+    for sentence in phrases:
+        words = sentence.split()
+        caption_phrases.extend(
+            " ".join(words[index:index + 5])
+            for index in range(0, len(words), 5)
+        )
+    _write_subtitles_from_alignment(
+        narration, caption_phrases, alignment, duration, scene_no
+    )
     add_credit(
         "AI-generated narration alignment and timed subtitles",
         f"subtitles_{scene_no:02}.srt",
@@ -1776,7 +1786,7 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
         "ElevenLabs",
         "Subtitle timings returned with generated speech; no separate transcription pass.",
         "https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps",
-        "Sentence-level subtitle cues generated from character-level speech timestamps.",
+        "Short five-word subtitle beats generated from character-level speech timestamps.",
     )
     add_credit(
         "AI-generated human-style narration", path.name,
@@ -1784,7 +1794,7 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
         f"Licensed synthetic voice ({ELEVENLABS_VOICE_ID})",
         "Generated using the configured ElevenLabs account; check applicable plan and commercial-use terms",
         "https://elevenlabs.io/text-to-speech-api",
-        f"Expressive delivery: {delivery}; character-level timing used for SRT subtitles.",
+        f"Expressive delivery: {delivery}; character-level timing used for short, phone-readable SRT beats.",
     )
     return path
 
