@@ -53,8 +53,16 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
 
 const Caption = ({cue, frame}) => {
   if (!cue) return null;
-  const progress = interpolate(frame, [cue.startFrame, cue.startFrame + 8, cue.endFrame - 5, cue.endFrame],
-    [0, 1, 1, 0], clamp);
+  // Keep interpolation input points strictly increasing even for short Whisper cues.
+  // A fixed 8-frame fade-in + 5-frame fade-out can collide on 13-frame captions.
+  const cueDuration = Math.max(0, cue.endFrame - cue.startFrame);
+  const fadeFrames = Math.min(4, Math.floor((cueDuration - 1) / 2));
+  const progress = fadeFrames < 1 ? 1 : interpolate(
+    frame,
+    [cue.startFrame, cue.startFrame + fadeFrames, cue.endFrame - fadeFrames, cue.endFrame],
+    [0, 1, 1, 0],
+    clamp,
+  );
   return (
     <div style={{
       position: "absolute", left: 72, right: 72, bottom: 250,
