@@ -1770,6 +1770,15 @@ async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
     alignment = result.get("alignment") or result.get("normalized_alignment")
     _write_subtitles_from_alignment(narration, phrases, alignment, duration, scene_no)
     add_credit(
+        "AI-generated narration alignment and timed subtitles",
+        f"subtitles_{scene_no:02}.srt",
+        "ElevenLabs character-level alignment",
+        "ElevenLabs",
+        "Subtitle timings returned with generated speech; no separate transcription pass.",
+        "https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps",
+        "Sentence-level subtitle cues generated from character-level speech timestamps.",
+    )
+    add_credit(
         "AI-generated human-style narration", path.name,
         f"ElevenLabs API ({ELEVENLABS_MODEL})",
         f"Licensed synthetic voice ({ELEVENLABS_VOICE_ID})",
