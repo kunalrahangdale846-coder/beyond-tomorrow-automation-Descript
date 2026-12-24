@@ -1096,29 +1096,22 @@ def nasa_moving_visual(video_key: str, scene_no: int, shot_no: int) -> Path | No
 
 
 def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
-    """Build a clean editorial science plate; never use a blurred duplicate background."""
+    """Create a full-bleed, high-detail 9:16 crop from the authenticated NASA source."""
     original = source.convert("RGB")
-    canvas = Image.new("RGB", (W, H), (5, 10, 22))
-    draw = ImageDraw.Draw(canvas)
-    for x in range(64, W, 96):
-        draw.line((x, 470, x, 1430), fill=(13, 24, 43), width=1)
-    draw.line((58, 430, W - 58, 430), fill=(45, 78, 108), width=2)
-    draw.line((58, 1450, W - 58, 1450), fill=(45, 78, 108), width=2)
-    draw.text((64, 315), "BEYOND TOMORROW  /  SOURCE FRAME", font=font(20, True),
-              fill=(103, 194, 225))
-    draw.text((64, 1510), re.sub(r"\s+", " ", label).strip()[:62],
-              font=font(25, True), fill=(222, 235, 248))
-    # Preserve complete scientific source including axes, labels and field context.
-    foreground = original.copy()
-    foreground.thumbnail((W - 72, 960), Image.Resampling.LANCZOS)
-    x = (W - foreground.width) // 2
-    y = 520 + (960 - foreground.height) // 2
-    draw.rectangle((x - 2, y - 2, x + foreground.width + 2, y + foreground.height + 2),
-                   outline=(97, 166, 203), width=2)
-    canvas.paste(foreground, (x, y))
+    # Fill the complete Shorts frame instead of shrinking the source into a small
+    # labelled card. Crop only after the source-specific crop_box has been applied.
+    # This keeps the astronomical subject large and legible on a phone screen.
+    portrait = ImageOps.fit(
+        original,
+        (W, H),
+        method=Image.Resampling.LANCZOS,
+        centering=(0.5, 0.5),
+    )
+    portrait = ImageEnhance.Contrast(portrait).enhance(1.06)
+    portrait = ImageEnhance.Color(portrait).enhance(1.08)
+    portrait = ImageEnhance.Sharpness(portrait).enhance(1.10)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(destination, "JPEG", quality=96, optimize=True)
-
+    portrait.save(destination, "JPEG", quality=97, subsampling=0, optimize=True)
 def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
     """Create a restrained accretion-flow illustration, clearly labelled as a model."""
     destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
