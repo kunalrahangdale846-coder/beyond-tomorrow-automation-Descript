@@ -179,6 +179,20 @@ const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, glo
   );
 };
 
+const MusicBed = ({music, targetVolume = 0.085}) => {
+  const frame = useCurrentFrame();
+  const {durationInFrames} = useVideoConfig();
+  const fadeFrames = Math.min(45, Math.max(1, Math.floor(durationInFrames / 20)));
+  const fadeIn = interpolate(frame, [0, fadeFrames], [0, targetVolume], clamp);
+  const fadeOut = interpolate(
+    frame,
+    [Math.max(0, durationInFrames - fadeFrames), durationInFrames],
+    [targetVolume, 0],
+    clamp,
+  );
+  return <Audio src={staticFile(music)} volume={Math.min(fadeIn, fadeOut)} loop/>;
+};
+
 export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) => {
   if (!Array.isArray(scenes) || scenes.length === 0) {
     return <AbsoluteFill style={{backgroundColor: navy}}/>;
@@ -198,7 +212,7 @@ export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) =
             title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]}/>
         </Sequence>
       ))}
-      {music && <Audio src={staticFile(music)} volume={0.12} loop/>}
+      {music && <MusicBed music={music}/>} 
     </AbsoluteFill>
   );
 };
