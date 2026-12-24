@@ -12,6 +12,7 @@ on:
         default: ''
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -33,20 +34,37 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Install FFmpeg and fonts
-        timeout-minutes: 15
+      - name: Install FFmpeg and ffprobe from Ubuntu packages
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1 || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
-          else
-            echo "FFmpeg, ffprobe and DejaVu fonts already available; skipping package installation."
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
           fi
           command -v ffmpeg
           command -v ffprobe
-          test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          ffmpeg -version
-          ffprobe -version
+          ffmpeg -version | head -n 2
+          ffprobe -version | head -n 2
+
+      - name: Set up Node.js for Remotion editorial rendering
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package.json
+
+      - name: Install Remotion editorial engine
+        run: npm install --no-audit --no-fund
+
+      - name: Verify media tools
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version | head -n 2
+          ffprobe -version | head -n 2
+          # Pillow has a built-in font fallback; system fonts are optional.
 
       - name: Install Python dependencies
         run: |
@@ -57,6 +75,16 @@ jobs:
         run: |
           rm -rf output
           mkdir -p output
+
+      - name: Download exact prior narration cache for quota-safe final render
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: beyond-tomorrow-review-51603828652
+          path: prior_voice_cache
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 51603828652
 
       - name: Check Python syntax and research fallback
         run: |
@@ -78,7 +106,13 @@ jobs:
           assert len(sample["scenes"]) == 7
           assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
           assert 125 <= sample["narration_word_count"] <= 155
-          print("Research fallback storyboard preflight passed.")
+          assert sample["generation_model"] == "NASA-source-specific editorial fallback"
+          assert "Roman" in sample["title"]
+          roman_queries = [shot["search_query"] for scene in sample["scenes"] for shot in scene["shots"]]
+          assert len(set(roman_queries)) == 14, "Roman fallback must use 14 distinct, scene-specific visual searches"
+          assert len(sample["research_sources"]) >= 3
+          assert "three hundred million stars" in " ".join(scene["narration"] for scene in sample["scenes"]).lower()
+          print("NASA Roman topic-specific fallback preflight passed:", sample["narration_word_count"])
 
           hubble = build_fallback_script("NASA's Hubble Catches an Exploding Star", [])
           assert hubble["generation_model"] == "researched-topic-fallback"
@@ -90,6 +124,17 @@ jobs:
           assert all("wide documentary view" not in shot["search_query"]
                      for scene in hubble["scenes"] for shot in scene["shots"])
           print("Hubble topic-specific fallback preflight passed:", hubble["narration_word_count"])
+
+          lrd = build_fallback_script("NASA Webb Little Red Dots and the QSO1 black hole", [])
+          assert lrd["generation_model"] == "NASA-source-specific Little Red Dot editorial fallback"
+          assert len(lrd["scenes"]) == 7
+          assert all(len(scene["shots"]) == 2 for scene in lrd["scenes"])
+          assert 125 <= lrd["narration_word_count"] <= 155
+          assert len(lrd["research_sources"]) >= 3
+          lrd_queries = [shot["search_query"] for scene in lrd["scenes"] for shot in scene["shots"]]
+          assert len(set(lrd_queries)) == 14
+          assert "first stars" not in lrd["title"].lower()
+          print("NASA QSO1 / Little Red Dot storyboard preflight passed:", lrd["narration_word_count"])
 
           from render_video import create_fallback_visual, create_thumbnail, visual_query_variants
 
@@ -150,26 +195,55 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
+      - name: Verify Cloudflare Workers AI configuration
+        timeout-minutes: 1
+        env:
+          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+
+          account_id = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '').strip()
+          api_token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
+          if not account_id or not api_token:
+              raise SystemExit(
+                  'Cloudflare Workers AI credentials are unavailable. Check the exact repository secret names '
+                  'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
+              )
+          print('Cloudflare Workers AI credentials are present; token values are never displayed.')
+          print('Deepgram Aura-2, Whisper Large V3 Turbo and FLUX.1 Schnell will be tested by live render requests.')
+          PY
+
       - name: Research topic and generate script/storyboard
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          VIDEO_TOPIC: ${{ inputs.topic }}
+          VIDEO_TOPIC: ${{ inputs.topic || 'NASA Webb Little Red Dots and the QSO1 black hole' }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
-      - name: Render 60-second live-footage documentary
+      - name: Render 60-second science explainer
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENABLE_AI_IMAGES: 'true'
-          ENABLE_AI_VIDEO: 'true'
-          AI_VIDEO_MODEL: gemini-omni-1.2-flash
-          AI_VIDEO_MAX_CLIPS: '4'
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
+          ELEVENLABS_MODEL: eleven_v4
+          REQUIRE_ELEVENLABS: 'false'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
+          CLOUDFLARE_TTS_SPEAKER: apollo
+          CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
+          CLOUDFLARE_IMAGE_STEPS: '4'
+          CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
+          ENABLE_AI_IMAGES: 'false'
+          ENABLE_AI_VIDEO: 'false'
+          AI_VIDEO_MAX_CLIPS: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          AI_IMAGE_MODEL: gemini-3.1-flash-image
-          TTS_VOICE: en-US-AriaNeural
-          TTS_RATE: '-2%'
+          VISUAL_QA_MODEL: gemini-3.1-flash-lite
+          RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
         run: python -u render_video.py
 
       - name: Diagnose generated files
@@ -183,9 +257,13 @@ jobs:
           fi
 
       - name: Verify MP4, research, visuals and review assets
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
           python - <<'PY'
           import json
+          import os
+          import re
           import subprocess
           from pathlib import Path
 
@@ -213,7 +291,7 @@ jobs:
               raise SystemExit(f'Expected 45-75 seconds; rendered {duration:.2f}s')
 
           stream_probe = subprocess.run(
-              ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height',
+              ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,width,height,duration',
                '-of', 'json', required[0]],
               capture_output=True, text=True, check=True,
           )
@@ -224,9 +302,47 @@ jobs:
               raise SystemExit('MP4 must contain both a video stream and an audio stream.')
           if video_streams[0].get('width') != 1080 or video_streams[0].get('height') != 1920:
               raise SystemExit('MP4 is not the required 1080x1920 vertical format.')
-          print('MP4 streams: 1080x1920 video + audio: PASS')
+          video_duration = float(video_streams[0].get('duration', 0))
+          audio_duration = float(audio_streams[0].get('duration', 0))
+          if video_duration <= 0 or audio_duration <= 0 or abs(video_duration - audio_duration) > 0.5:
+              raise SystemExit(
+                  f'Audio/video duration mismatch: video={video_duration:.2f}s, audio={audio_duration:.2f}s. '
+                  'Narration and soundtrack must cover the complete video.'
+              )
+          print(f'MP4 streams: 1080x1920 video + full-length audio ({audio_duration:.2f}s): PASS')
 
           script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
+          research_sources = script.get('research_sources', [])
+          research_briefs = [
+              item for item in research_sources
+              if ('Google Search-grounded' in item.get('title', '')
+                  or 'OpenAlex scholarly research fallback' in item.get('title', ''))
+          ]
+          nasa_primary_sources = [
+              item for item in research_sources
+              if 'NASA primary-source' in item.get('type', '')
+          ]
+          if research_briefs:
+              source_urls = [
+                  url.strip() for url in research_briefs[0].get('url', '').split(';')
+                  if url.strip().startswith('https://')
+              ]
+              if 'fallback' in research_briefs[0].get('title', '').lower():
+                  print('Research mode: scholarly fallback; human fact-check required before upload.')
+              else:
+                  print('Research mode: Google Search-grounded brief.')
+          elif len(nasa_primary_sources) >= 3:
+              source_urls = [
+                  item.get('url', '').strip() for item in nasa_primary_sources
+                  if item.get('url', '').strip().startswith('https://')
+              ]
+              print('Research mode: topic-specific NASA primary-source editorial package.')
+          else:
+              raise SystemExit('Missing an approved research brief or three linked NASA primary sources.')
+          if len(source_urls) < 3:
+              raise SystemExit('Research package must include at least three linked scholarly/primary sources.')
+          print(f'Research citations: {len(source_urls)} linked sources: PASS')
+
           scenes = script.get('scenes', [])
           if len(scenes) != 7:
               raise SystemExit(f'Expected 7 scenes; found {len(scenes)}')
@@ -254,9 +370,114 @@ jobs:
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
           print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
                 f'{len(still_assets)} still images/illustrations: PASS')
+          topic = str(script.get('selected_topic', '')).lower()
+          if 'little red dot' in topic or 'qso1' in topic:
+              curated = list(assets_dir.glob('nasa_curated_scene_*'))
+              ai_motion = list(assets_dir.glob('ai_image_video_scene_*.mp4'))
+              curated_and_derived = curated + ai_motion
+              curated_videos = [
+                  p for p in curated_and_derived
+                  if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
+              ]
+              if len(curated_and_derived) < 10 or len(curated_videos) < 3:
+                  raise SystemExit(
+                      f'QSO1 film requires at least 10 NASA source-linked assets and 3 genuine NASA/ESA moving clips; found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
+                  )
+              print(
+                  f'NASA visual quality gate: {len(curated_and_derived)} source-linked NASA media assets '
+                  f'including {len(curated_videos)} moving clip(s): PASS'
+              )
+
+          audio_check = subprocess.run(
+              ['ffmpeg', '-hide_banner', '-i', required[0], '-map', '0:a:0',
+               '-af', 'volumedetect', '-f', 'null', '-'],
+              capture_output=True, text=True, check=True,
+          )
+          volume_match = re.search(r'max_volume:\s*(-?\d+(?:\.\d+)?) dB', audio_check.stderr)
+          if not volume_match:
+              raise SystemExit('Could not measure rendered audio peak; refusing an unchecked audio track.')
+          peak_db = float(volume_match.group(1))
+          if peak_db > -0.1:
+              raise SystemExit(f'Audio peak is too close to digital clipping: {peak_db:.2f} dB')
+          print(f'Audio sample peak check: {peak_db:.2f} dBFS; no digital clipping: PASS')
+
+          loudness_check = subprocess.run(
+              ['ffmpeg', '-hide_banner', '-i', required[0], '-map', '0:a:0',
+               '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+              capture_output=True, text=True, check=True,
+          )
+          integrated_values = re.findall(r'I:\s*(-?\d+(?:\.\d+)?) LUFS', loudness_check.stderr)
+          true_peak_values = re.findall(r'Peak:\s*(-?\d+(?:\.\d+)?) dBFS', loudness_check.stderr)
+          if not integrated_values or not true_peak_values:
+              raise SystemExit('Could not measure integrated loudness and true peak.')
+          integrated_lufs = float(integrated_values[-1])
+          true_peak_db = float(true_peak_values[-1])
+          if not -19.5 <= integrated_lufs <= -16.5:
+              raise SystemExit(f'Integrated loudness outside target: {integrated_lufs:.1f} LUFS (target -18 LUFS).')
+          if true_peak_db > -1.0:
+              raise SystemExit(f'True peak exceeds -1.0 dBFS: {true_peak_db:.2f} dBFS.')
+          print(f'Audio loudness: {integrated_lufs:.1f} LUFS; true peak: {true_peak_db:.1f} dBFS: PASS')
+
+          subtitle_files = sorted(assets_dir.glob('subtitles_*.srt'))
+          if len(subtitle_files) != 7 or any(p.stat().st_size < 20 for p in subtitle_files):
+              raise SystemExit('Expected seven non-empty timed narration subtitle files.')
+          for subtitle in subtitle_files:
+              content = subtitle.read_text(encoding='utf-8')
+              cue_count = content.count('-->')
+              if cue_count < 3 or not any(line.strip() for line in content.splitlines()[2:]):
+                  raise SystemExit(
+                      f'Invalid or overly long subtitle track: {subtitle.name} contains {cue_count} cue(s); '
+                      'at least three concise caption beats are required per scene.'
+                  )
+          print('Caption quality: seven SRT sidecars with multiple short caption beats: PASS')
+
+          timeline_path = Path('output/remotion_timeline.json')
+          if not timeline_path.is_file():
+              raise SystemExit('Remotion timeline manifest is missing.')
+          timeline = json.loads(timeline_path.read_text(encoding='utf-8'))
+          timeline_scenes = timeline.get('scenes', [])
+          timeline_visuals = [shot.get('asset') for scene in timeline_scenes for shot in scene.get('shots', [])]
+          if len(timeline_scenes) != 7 or len(timeline_visuals) != 14:
+              raise SystemExit('Remotion timeline must contain seven scenes and fourteen visual beats.')
+          if len(set(timeline_visuals)) != 14:
+              raise SystemExit('Remotion timeline contains repeated visual files.')
+          print('Remotion timeline: 7 scenes, 14 distinct visual files: PASS')
+
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+          voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
+          all_voice_credits = [item for item in credits
+                               if item.get('type') == 'AI-generated human-style narration']
+          elevenlabs_voice_credits = [item for item in all_voice_credits
+                                      if 'ElevenLabs API' in item.get('source', '')]
+          deepgram_voice_credits = [item for item in all_voice_credits
+                                    if 'Deepgram Aura-2' in item.get('source', '')]
+          whisper_credits = [item for item in credits
+                             if item.get('type') == 'AI speech transcription and timed subtitles'
+                             and 'Whisper Large V3 Turbo' in item.get('source', '')]
+          elevenlabs_alignment_credits = [item for item in credits
+                                          if item.get('type') == 'AI-generated narration alignment and timed subtitles'
+                                          and 'ElevenLabs character-level alignment' in item.get('source', '')]
+          if len(voice_files) != 7:
+              raise SystemExit(f'Production narrator gate failed: expected 7 MP3 tracks; found {len(voice_files)}.')
+          if len(elevenlabs_voice_credits) == 7 and len(deepgram_voice_credits) == 0:
+              actual_voice_provider = 'ElevenLabs v4'
+              timed_caption_credits = elevenlabs_alignment_credits
+          elif len(deepgram_voice_credits) == 7 and len(elevenlabs_voice_credits) == 0:
+              actual_voice_provider = 'Deepgram Aura-2 via Cloudflare Workers AI'
+              timed_caption_credits = whisper_credits
+          else:
+              raise SystemExit(
+                  'Production narrator gate failed: all seven scenes must use one consistent, credited voice provider; '
+                  f'ElevenLabs={len(elevenlabs_voice_credits)}, Deepgram={len(deepgram_voice_credits)}.'
+              )
+          if len(timed_caption_credits) != 7:
+              raise SystemExit(
+                  f'Subtitle timing gate failed for {actual_voice_provider}: '
+                  f'found {len(timed_caption_credits)} scene timing credits; expected 7.'
+              )
+          print(f'Narration QA: all seven scenes use {actual_voice_provider} with aligned captions: PASS')
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
@@ -273,6 +494,7 @@ jobs:
             output/asset_credits.json
             output/thumbnail.jpg
             output/visual_contact_sheet.jpg
+            output/remotion_timeline.json
             output/assets/**
           if-no-files-found: error
           compression-level: 0
