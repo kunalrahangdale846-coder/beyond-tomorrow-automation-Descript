@@ -2200,7 +2200,7 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(path),
         "-af",
-        "highpass=f=75,lowpass=f=15000,"
+        "highpass=f=75,lowpass=f=10000,"
         "equalizer=f=180:t=q:w=1:g=-1.2,"
         "equalizer=f=3200:t=q:w=1:g=1.3,"
         "acompressor=threshold=0.13:ratio=2.1:attack=12:release=120:makeup=1.25",
@@ -2556,7 +2556,7 @@ def make_ambient_bed(duration: float) -> Path:
         "Beyond Tomorrow renderer", "Beyond Tomorrow",
         "Original generated audio; no external recording or commercial music sample",
         "Not applicable",
-        "Layered harmonic pad with slow evolving tones and soft echo; mixed below narration with voice-sidechain ducking.",
+        "Layered harmonic pad with slow evolving tones and soft echo; mixed beneath the narration at a restrained level.",
     )
     return target
 
