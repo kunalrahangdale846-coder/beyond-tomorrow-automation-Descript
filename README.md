@@ -5,11 +5,11 @@ A review-first production pipeline for vertical science explainers. It creates a
 ## Free-first production stack
 
 - Research and writing: Gemini Flash for the first draft and Google Search grounding where free-tier quota is available; OpenAlex and primary-source NASA/ESA/NOAA research fallbacks remain available. Science claims must be checked against original sources.
-- Main narrator: Deepgram Aura-2 English through Cloudflare Workers AI (@cf/deepgram/aura-2-en). The current default speaker is apollo.
-- Timed subtitles: OpenAI Whisper Large V3 Turbo through Cloudflare Workers AI (@cf/openai/whisper-large-v3-turbo). The renderer checks the transcript against the intended narration and uses recognized timing segments for captions.
+- Main narrator: ElevenLabs v4 with performance direction for curious, wonder, explanatory, urgent, emphatic and reflective scenes. The workflow passes ELEVENLABS_API_KEY into the renderer and fails closed if the configured production narrator is unavailable.
+- Timed subtitles: Character-level alignment returned with ElevenLabs speech, converted into short, phone-readable caption beats. The verified Cloudflare Whisper path remains available for non-production fallback testing.
 - AI illustrations: Black Forest Labs FLUX.1 Schnell through Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell). Images are explicitly illustrative, not scientific observations.
 - Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Paid Gemini video generation is disabled in the free configuration.
-- Editorial visuals: FFmpeg/Python motion treatment, pan-and-zoom, transitions, data graphics, captions, sound mix and custom fallback artwork.
+- Editorial visuals: high-resolution NASA originals, complete source-frame preservation, a sharp source panel over a cinematic full-screen fill, restrained Ken Burns motion, smooth cross-dissolves, clean explanatory graphics, timed captions and mastered sound. Landscape charts and telescope video are contained rather than cropped, preserving scientific labels and all data panels.
 - Music: original ambient bed or tracks manually selected from the YouTube Audio Library. Check individual attribution requirements before upload.
 - Quality checks: Gemini vision frame checks where its free quota is available, narration transcript comparison, source credits, vertical format, complete audio, subtitle, clipping and loudness checks.
 
@@ -20,6 +20,8 @@ Cloudflare Workers AI currently documents a shared free allocation of 10,000 Neu
 In repository Settings → Secrets and variables → Actions:
 
 - GEMINI_API_KEY — research/script generation and visual QA when the free Gemini tier is available.
+- ELEVENLABS_API_KEY — required production narration using ElevenLabs v4.
+- ELEVENLABS_VOICE_ID — optional; overrides the repository's default narrator voice ID.
 - CLOUDFLARE_ACCOUNT_ID — Cloudflare account identifier.
 - CLOUDFLARE_API_TOKEN — Workers AI REST API token with Workers AI Read and Workers AI Edit permissions.
 - PIXABAY_API_KEY — optional Pixabay stock video access.
@@ -50,8 +52,9 @@ The artifact includes the MP4, thumbnail, contact sheet, script, metadata, sourc
 ## Free-tier and licensing safeguards
 
 - No paid AI video-generation API is called by the free workflow.
-- No Edge TTS or ElevenLabs fallback is used by the production renderer. If Cloudflare TTS credentials or free quota are unavailable, generation fails instead of silently switching to a voice with uncertain commercial-use terms.
-- Cloudflare's 10,000-Neuron daily allowance is shared by TTS, images and transcription. Monitor actual use in the Cloudflare dashboard.
+- Production narration is fixed to ElevenLabs v4 for this workflow; the GitHub Actions job requires the ELEVENLABS_API_KEY secret and does not silently substitute a different narrator.
+- Review the current ElevenLabs plan, voice licensing, API usage and commercial terms for the intended publishing/monetization use.
+- Cloudflare's 10,000-Neuron daily allowance is shared by any Cloudflare models used in optional fallback/testing paths. Monitor actual use in the Cloudflare dashboard.
 - Provider API access and model licences are not a blanket guarantee that every generated output is cleared for every commercial use. Check current Deepgram, Cloudflare and model terms before monetized publication.
 - NASA and Wikimedia assets can have item-specific attribution or third-party restrictions; verify each source page.
 - Pixabay assets are subject to the Pixabay Content License and API limits; retain attribution/source details and do not redistribute unmodified assets as standalone files.
@@ -81,7 +84,7 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 - FFmpeg and ffprobe are required.
 - The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.
 
-The initial Cloudflare production run is an integration test: confirm seven Aura-2 MP3 tracks, seven Whisper-timed SRT files, FLUX image outputs when source media is insufficient, and reported Neuron usage before scheduling daily videos.
+The production workflow must generate seven ElevenLabs v4 narration tracks, seven short timed subtitle files, and a reviewed NASA/agency visual package. The generated artifact remains review-only until a human has watched it end-to-end.
 
 
 ## New editing engine
