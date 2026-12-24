@@ -12,6 +12,7 @@ on:
         default: ''
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -74,6 +75,16 @@ jobs:
         run: |
           rm -rf output
           mkdir -p output
+
+      - name: Download exact prior narration cache for quota-safe final render
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: beyond-tomorrow-review-51603828652
+          path: prior_voice_cache
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 51603828652
 
       - name: Check Python syntax and research fallback
         run: |
