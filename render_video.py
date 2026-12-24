@@ -42,6 +42,7 @@ VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
 ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
 _ELEVENLABS_DESIGNED_VOICE_ID = ""
+_ELEVENLABS_DISABLED_REASON = ""
 ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
 REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -2191,15 +2192,41 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         flush=True,
     )
     _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+
+    # Gentle voice finishing: remove rumble, add intelligibility presence, and tame peaks
+    # without flattening the natural dynamics of the documentary narration.
+    polished = path.with_name(path.stem + ".polished.mp3")
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(path),
+        "-af",
+        "highpass=f=75,lowpass=f=15000,"
+        "equalizer=f=180:t=q:w=1:g=-1.2,"
+        "equalizer=f=3200:t=q:w=1:g=1.3,"
+        "acompressor=threshold=0.13:ratio=2.1:attack=12:release=120:makeup=1.25",
+        "-c:a", "libmp3lame", "-b:a", "192k", str(polished),
+    ])
+    if not polished.exists() or polished.stat().st_size < 1000:
+        raise RuntimeError(f"Voice finishing did not create a valid track for scene {scene_no}.")
+    polished.replace(path)
+    add_credit(
+        "Voice mastering",
+        path.name,
+        "FFmpeg audio finishing",
+        "Beyond Tomorrow renderer",
+        "EQ and transparent compression applied to the generated narration.",
+        "https://ffmpeg.org/ffmpeg-filters.html",
+        "High-pass, restrained presence EQ and gentle compression for clearer phone playback.",
+    )
     return path
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Prefer the configured expressive ElevenLabs voice; retain an explicit Cloudflare fallback."""
-    if ELEVENLABS_API_KEY:
+    """Try expressive ElevenLabs once; after an account-permission failure use the proven backup."""
+    global _ELEVENLABS_DISABLED_REASON
+    if ELEVENLABS_API_KEY and not _ELEVENLABS_DISABLED_REASON:
         print(
-            f"VOICE PROVIDER: ElevenLabs configured; using expressive {ELEVENLABS_MODEL} narration "
-            f"for scene {scene_no}.",
+            f"VOICE PROVIDER: attempting ElevenLabs {ELEVENLABS_MODEL} for scene {scene_no}.",
             flush=True,
         )
         try:
@@ -2207,18 +2234,26 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         except Exception as exc:
             if REQUIRE_ELEVENLABS:
                 raise
+            _ELEVENLABS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:240]}"
             print(
-                f"ELEVENLABS FALLBACK: scene={scene_no}; {type(exc).__name__}: "
-                f"{str(exc)[:240]}; using the verified Cloudflare Aura-2 backup.",
+                f"ELEVENLABS DISABLED FOR THIS RENDER: {_ELEVENLABS_DISABLED_REASON}. "
+                "Using Cloudflare Deepgram Aura-2 for this and all remaining scenes.",
                 flush=True,
             )
-    else:
+    elif not ELEVENLABS_API_KEY:
         if REQUIRE_ELEVENLABS:
             raise RuntimeError(
                 "REQUIRE_ELEVENLABS is enabled but ELEVENLABS_API_KEY is missing."
             )
+        _ELEVENLABS_DISABLED_REASON = "ELEVENLABS_API_KEY is not configured."
         print(
-            f"VOICE PROVIDER: ElevenLabs key not present; using Cloudflare Aura-2 for scene {scene_no}.",
+            "VOICE PROVIDER: no ElevenLabs API key; using Cloudflare Deepgram Aura-2.",
+            flush=True,
+        )
+    else:
+        print(
+            f"VOICE PROVIDER: skipping ElevenLabs for scene {scene_no}; "
+            f"previous permission/service failure: {_ELEVENLABS_DISABLED_REASON}",
             flush=True,
         )
     return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
