@@ -2285,6 +2285,59 @@ def render_with_remotion(script: dict, music: Path) -> Path:
     subprocess.run(command, check=True, timeout=1800)
     if not final.exists() or final.stat().st_size < 1_000_000:
         raise RuntimeError("Remotion did not create a usable MP4.")
+
+    # Remotion renders the layered video/audio composition. Normalize only the
+    # completed audio stream afterward; copy the rendered H.264 video bit-for-bit.
+    normalized = final.with_name(final.stem + ".normalized.mp4")
+    normalize_command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(final),
+        "-map", "0:v:0", "-map", "0:a:0",
+        "-map_metadata", "0",
+        "-c:v", "copy",
+        "-af", "loudnorm=I=-18:TP=-1.0:LRA=7:print_format=summary",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-movflags", "+faststart",
+        str(normalized),
+    ]
+    print(
+        "FINAL AUDIO MASTER: loudness normalization to -18 LUFS / -1.0 dBTP; "
+        "video stream copied without re-encoding.",
+        flush=True,
+    )
+    subprocess.run(normalize_command, check=True, timeout=240)
+    if not normalized.exists() or normalized.stat().st_size < 1_000_000:
+        raise RuntimeError("Final audio normalization did not create a usable MP4.")
+    normalized.replace(final)
+
+    # Measure the exact deliverable; fail closed if the mastered audio missed target.
+    loudness_probe = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-i", str(final),
+            "-map", "0:a:0", "-af", "ebur128=peak=true",
+            "-f", "null", "-",
+        ],
+        capture_output=True, text=True, check=True, timeout=180,
+    )
+    measured_i = re.findall(r"I:\s*(-?\d+(?:\.\d+)?) LUFS", loudness_probe.stderr)
+    measured_tp = re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?) dBFS", loudness_probe.stderr)
+    if not measured_i or not measured_tp:
+        raise RuntimeError("Could not verify the normalized final audio loudness.")
+    integrated_lufs = float(measured_i[-1])
+    true_peak_db = float(measured_tp[-1])
+    print(
+        f"FINAL AUDIO MASTER VERIFIED: {integrated_lufs:.1f} LUFS integrated; "
+        f"{true_peak_db:.1f} dBFS true peak.",
+        flush=True,
+    )
+    if not -19.5 <= integrated_lufs <= -16.5:
+        raise RuntimeError(
+            f"Final audio loudness outside target after normalization: {integrated_lufs:.1f} LUFS."
+        )
+    if true_peak_db > -1.0:
+        raise RuntimeError(
+            f"Final true peak exceeds -1.0 dBFS after normalization: {true_peak_db:.1f} dBFS."
+        )
     return final
 
 def make_ambient_bed(duration: float) -> Path:
