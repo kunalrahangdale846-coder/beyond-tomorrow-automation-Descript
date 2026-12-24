@@ -1,21 +1,23 @@
 import React from "react";
 import {
-  AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, interpolate,
+  AbsoluteFill, Audio, Easing, Img, OffthreadVideo, Sequence, interpolate,
   staticFile, useCurrentFrame, useVideoConfig,
 } from "remotion";
 
 const clamp = {extrapolateLeft: "clamp", extrapolateRight: "clamp"};
+const smooth = {...clamp, easing: Easing.inOut(Easing.cubic)};
 const navy = "#050a16";
 const cyan = "#70d7ee";
 const white = "#f5f8fc";
 
 const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
   const frame = useCurrentFrame();
-  const opacityIn = fadeIn ? interpolate(frame, [0, 12], [0, 1], clamp) : 1;
-  const opacityOut = fadeOut ? interpolate(frame, [duration - 12, duration], [1, 0], clamp) : 1;
+  const fadeFrames = Math.min(18, Math.max(1, Math.floor(duration / 4)));
+  const opacityIn = fadeIn ? interpolate(frame, [0, fadeFrames], [0, 1], smooth) : 1;
+  const opacityOut = fadeOut ? interpolate(frame, [Math.max(0, duration - fadeFrames), duration], [1, 0], smooth) : 1;
   const opacity = Math.min(opacityIn, opacityOut);
-  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.0, 1.075], clamp);
-  const drift = interpolate(frame, [0, Math.max(1, duration)], [-8, 8], clamp);
+  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.0, 1.095], smooth);
+  const drift = interpolate(frame, [0, Math.max(1, duration)], [-14, 14], smooth);
 
   if (shot.kind === "video") {
     return (
@@ -25,15 +27,12 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
           muted
           playbackRate={1}
           style={{
-            width: 1080, height: 1180, position: "absolute", top: 420, left: 0,
-            objectFit: "contain", backgroundColor: "#030712",
-            filter: "contrast(1.06) saturate(1.08)",
+            width: 1080, height: 1920, position: "absolute", top: 0, left: 0,
+            objectFit: "cover",
+            transform: "scale(1.035)",
+            filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
           }}
         />
-        <div style={{
-          position: "absolute", top: 405, left: 46, right: 46, height: 1210,
-          border: "1px solid rgba(118,196,220,.26)", pointerEvents: "none",
-        }}/>
       </AbsoluteFill>
     );
   }
@@ -44,7 +43,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
         style={{
           width: 1080, height: 1920, objectFit: "cover",
           transform: "scale(" + zoom + ") translateX(" + drift + "px)",
-          filter: "contrast(1.035) saturate(1.055)",
+          filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
         }}
       />
     </AbsoluteFill>
@@ -97,7 +96,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
     <AbsoluteFill style={{pointerEvents: "none"}}>
       <div style={{
         position: "absolute", inset: 0,
-        background: "linear-gradient(180deg, rgba(3,7,18,.93) 0%, rgba(3,7,18,.52) 18%, rgba(3,7,18,0) 42%, rgba(3,7,18,.14) 65%, rgba(3,7,18,.96) 100%)",
+        background: "linear-gradient(180deg, rgba(3,7,18,.70) 0%, rgba(3,7,18,.24) 17%, rgba(3,7,18,0) 38%, rgba(3,7,18,.04) 68%, rgba(3,7,18,.72) 100%)",
       }}/>
       <div style={{
         position: "absolute", top: 74, left: 70, right: 70,
@@ -151,7 +150,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
 const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, globalStart}) => {
   const duration = scene.duration_in_frames;
   const split = Math.max(1, Math.floor(duration / 2));
-  const fade = 12;
+  const fade = Math.min(18, Math.max(1, Math.floor(duration / 5)));
   const firstDuration = Math.min(duration, split + fade);
   const secondFrom = Math.max(0, split - fade);
   const secondDuration = Math.max(1, duration - secondFrom);
@@ -188,7 +187,7 @@ export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) =
             title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]}/>
         </Sequence>
       ))}
-      {music && <Audio src={staticFile(music)} volume={0.10} loop/>}
+      {music && <Audio src={staticFile(music)} volume={0.12} loop/>}
     </AbsoluteFill>
   );
 };
