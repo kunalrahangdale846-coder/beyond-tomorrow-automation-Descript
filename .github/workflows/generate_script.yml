@@ -506,7 +506,7 @@ jobs:
           PY
 
       - name: Save topic history after successful video QA
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         uses: actions/cache/save@v6
         with:
           path: .cache/topic_history.json
