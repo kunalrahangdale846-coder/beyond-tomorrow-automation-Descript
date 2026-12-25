@@ -40,15 +40,29 @@ The default workflow uses:
 
 The speaker can be changed in the workflow environment variable CLOUDFLARE_TTS_SPEAKER after listening to sample outputs. Different models and voices are not guaranteed to sound identical; review the actual audio before publication.
 
+## Automated trending-topic selection
+
+The separate **Beyond Tomorrow - Select Trending Science Topic** workflow runs daily at 08:00 India time and can also be started manually from the Actions tab. It does not render a video, call TTS, use Cloudflare video-generation credits or upload to YouTube.
+
+The selector:
+- Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science.
+- Considers articles published in the last seven days.
+- Requires multiple matching headlines from at least two distinct publishers and checks that the proposed topic is grounded in those headlines.
+- Scores topic candidates using independent publisher coverage, article breadth, freshness and feed diversity. This is a transparent editorial score, not search volume, views or a claim about platform-wide popularity.
+- Avoids near-duplicate topics from the last 21 days using a small GitHub Actions cache of recent selections.
+- Produces a reviewable `topic_selection.json` with supporting headline links, publishers, dates, selection method and alternative topics.
+
+After a successful run, download the `beyond-tomorrow-topic-selection-RUN_ID` artifact to see the chosen topic and its evidence. Headlines are discovery signals only; the video-writing stage must still verify all science claims against primary sources.
+
 ## Generate a review video
 
 1. Open the repository's Actions tab.
 2. Select Beyond Tomorrow - Generate Review Video.
 3. Choose Run workflow.
-4. Enter a specific science topic, or leave it blank to select a recent science topic.
+4. Enter a specific science topic to override the selector, or leave the topic blank to let the video workflow automatically select a recent trend.
 5. Download the beyond-tomorrow-review-RUN_ID artifact after the run completes.
 
-The artifact includes the MP4, thumbnail, contact sheet, script, metadata, source credits, narration tracks, timed SRT subtitles and source media.
+Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests; a blank manual workflow dispatch uses automatic trend selection. The artifact includes the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
 
 ## Free-tier and licensing safeguards
 
@@ -85,7 +99,7 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 - FFmpeg and ffprobe are required.
 - The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.
 
-The production workflow must generate seven ElevenLabs v4 narration tracks, seven short timed subtitle files, and a reviewed NASA/agency visual package. The generated artifact remains review-only until a human has watched it end-to-end.
+The production workflow must generate seven consistent narration tracks, seven short timed subtitle files, and a reviewed visual package. The actual narrator provider is checked in the artifact QA; ElevenLabs is preferred when the configured key and voice are eligible, with an explicit Deepgram Aura-2 fallback. The generated artifact remains review-only until a human has watched it end-to-end.
 
 
 ## New editing engine
