@@ -195,6 +195,7 @@ jobs:
           PY
 
       - name: Verify Cloudflare Workers AI configuration
+        if: github.event_name != 'pull_request'
         timeout-minutes: 1
         env:
           CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -215,6 +216,7 @@ jobs:
           PY
 
       - name: Research topic and generate script/storyboard
+        if: github.event_name != 'pull_request'
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -224,6 +226,7 @@ jobs:
         run: python -u main.py
 
       - name: Render 60-second science explainer
+        if: github.event_name != 'pull_request'
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -243,7 +246,7 @@ jobs:
         run: python -u render_video.py
 
       - name: Diagnose generated files
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: |
           echo 'Output directory file inventory:'
           if [ -d output ]; then
@@ -253,6 +256,7 @@ jobs:
           fi
 
       - name: Verify MP4, research, visuals and review assets
+        if: github.event_name != 'pull_request'
         env:
         run: |
           python - <<'PY'
@@ -494,6 +498,7 @@ jobs:
           key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
 
       - name: Upload complete review package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: beyond-tomorrow-review-${{ github.run_id }}
