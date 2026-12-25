@@ -75,7 +75,7 @@ def discover_trending_topic(
             "Return JSON only in this schema: "
             '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
             '"headline_ids":[0,3,8]}]}.\n'
-            "Return up to five candidates. Each candidate MUST cite at least three different "
+            "Return up to five candidates. Each candidate MUST cite at least two different "
             "headline IDs from at least two different publishers, both from recognised science "
             "or mainstream news sources. Use only IDs present below. "
             "The topic must be directly grounded in those headlines and name at least two "
@@ -121,7 +121,7 @@ def discover_trending_topic(
     if not ranked:
         raise RuntimeError(
             "No recent science topic met the selection rules: at least two independent "
-            "publishers, both recognised science/mainstream sources, at least three headlines "
+            "publishers, both recognised science/mainstream sources, at least two headlines "
             "each directly matching the topic, current coverage, and no near-duplicate topic "
             "in the last 21 days. Enter a topic manually or retry later."
         )

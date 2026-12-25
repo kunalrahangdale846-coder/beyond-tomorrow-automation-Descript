@@ -1,6 +1,11 @@
 import unittest
 
-from render_video import pixabay_tag_match_score, visual_query_variants
+from render_video import (
+    normalize_visual_qa_verdict,
+    openverse_tag_match_score,
+    pixabay_tag_match_score,
+    visual_query_variants,
+)
 
 
 class VisualSearchTests(unittest.TestCase):
@@ -28,6 +33,32 @@ class VisualSearchTests(unittest.TestCase):
         )
         self.assertLess(score, 2)
 
+
+    def test_openverse_scores_direct_black_hole_metadata(self):
+        score = openverse_tag_match_score(
+            "M87 black hole event horizon",
+            {
+                "title": "Event Horizon Telescope image of M87",
+                "tags": [{"name": "black hole"}, {"name": "accretion disk"}],
+            },
+        )
+        self.assertGreaterEqual(score, 3)
+
+    def test_visual_qa_accepts_a_list_containing_one_verdict(self):
+        verdict = normalize_visual_qa_verdict(
+            '[{"relevant": true, "score": 0.94, "visual_quality": 0.88, "depicted": "black hole"}]'
+        )
+        self.assertTrue(verdict["relevant"])
+        self.assertEqual(verdict["score"], 0.94)
+        self.assertEqual(verdict["visual_quality"], 0.88)
+
+    def test_visual_qa_list_fails_closed_if_any_frame_is_irrelevant(self):
+        verdict = normalize_visual_qa_verdict([
+            {"relevant": True, "score": 0.91, "visual_quality": 0.9},
+            {"relevant": False, "score": 0.20, "visual_quality": 0.8},
+        ])
+        self.assertFalse(verdict["relevant"])
+        self.assertEqual(verdict["score"], 0.20)
 
 if __name__ == "__main__":
     unittest.main()

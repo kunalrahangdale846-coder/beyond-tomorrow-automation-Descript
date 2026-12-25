@@ -37,6 +37,8 @@ _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
+_PIXABAY_DISABLED_REASON = ""
+_OPENVERSE_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -54,7 +56,14 @@ SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
 _CREDITED: set[tuple[str, str]] = set()
 _SESSION = requests.Session()
-_RETRY = Retry(total=0, connect=0, read=0, status=0, redirect=2, allowed_methods=("GET",))
+_RETRY = Retry(
+    total=3, connect=2, read=2, status=3, redirect=2,
+    backoff_factor=0.8,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=frozenset({"GET"}),
+    respect_retry_after_header=True,
+    raise_on_status=False,
+)
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
@@ -174,9 +183,18 @@ def relevant_nasa_item(query: str, metadata: dict) -> bool:
     return title_matches >= 2 or relevance_score(query, metadata) >= 2
 
 
+def _http_status_code(exc: Exception) -> int | None:
+    response = getattr(exc, "response", None)
+    try:
+        return int(response.status_code) if response is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Search Pixabay's official video API; no scraping or browser automation."""
-    if not PIXABAY_API_KEY:
+    global _PIXABAY_DISABLED_REASON
+    if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
     try:
         response = _SESSION.get(
@@ -242,8 +260,12 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
                 return target
             except Exception as exc:
+                if _http_status_code(exc) == 429 or "429" in str(exc):
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
                 print(f"Pixabay candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
         print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -272,7 +294,8 @@ def pixabay_tag_match_score(query: str, tags: str) -> int:
 
 def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Search Pixabay's official image API and rank large, directly relevant artwork."""
-    if not PIXABAY_API_KEY:
+    global _PIXABAY_DISABLED_REASON
+    if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
     try:
         response = _SESSION.get(
@@ -347,8 +370,12 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 return target
             except Exception as exc:
                 target.unlink(missing_ok=True)
+                if _http_status_code(exc) == 429 or "429" in str(exc):
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
                 print(f"Pixabay image candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
         print(f"Pixabay image search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -524,6 +551,122 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     return None
 
 
+
+
+def openverse_tag_match_score(query: str, metadata: dict[str, Any]) -> int:
+    """Score direct matches in an openly licensed image's title and tags."""
+    stop = {
+        "image", "images", "photo", "photograph", "picture", "visual",
+        "science", "space", "the", "and", "with", "from", "for",
+        "cinematic", "documentary", "portrait", "vertical", "high", "quality",
+    }
+    query_terms = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 2 and token not in stop
+    }
+    tag_values = metadata.get("tags") or []
+    tag_names = [
+        str(tag.get("name", "")) if isinstance(tag, dict) else str(tag)
+        for tag in tag_values
+    ]
+    searchable = " ".join([
+        str(metadata.get("title", "")),
+        str(metadata.get("description", "")),
+        " ".join(tag_names),
+    ]).lower()
+    searchable_tokens = set(re.findall(r"[a-z0-9]+", searchable))
+    matched = {token for token in query_terms if token in searchable_tokens}
+    compact = re.sub(r"[^a-z0-9]", "", searchable)
+    if {"black", "hole"}.issubset(query_terms) and "blackhole" in compact:
+        matched.update({"black", "hole"})
+    return len(matched)
+
+
+def openverse_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Find high-resolution, commercially reusable images with source and licence metadata."""
+    global _OPENVERSE_DISABLED_REASON
+    if _OPENVERSE_DISABLED_REASON:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://api.openverse.org/v1/images/",
+            params={
+                "q": query[:180],
+                "license_type": "commercial",
+                "page_size": 20,
+                "mature": "false",
+                "filter_dead": "true",
+            },
+            timeout=(8, 20),
+        )
+        if response.status_code == 429:
+            _OPENVERSE_DISABLED_REASON = "Openverse rate limit reached; skip further Openverse requests this run."
+            print("Openverse image search rate-limited; continuing with other source providers.", flush=True)
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        allowed_licenses = {"cc0", "pdm", "by", "by-sa"}
+        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        for item in payload.get("results", []):
+            license_code = str(item.get("license", "")).strip().lower()
+            if license_code not in allowed_licenses or item.get("mature") is True:
+                continue
+            width = int(item.get("width") or 0)
+            height = int(item.get("height") or 0)
+            if min(width, height) < 700 or max(width, height) < 1200:
+                continue
+            relevance = openverse_tag_match_score(query, item)
+            if relevance < 2:
+                continue
+            ranked.append((relevance, width * height, item))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+
+        for relevance, _, item in ranked[:5]:
+            url = str(item.get("url") or "").strip()
+            if not url.startswith("https://"):
+                continue
+            target = ASSETS / f"openverse_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+            try:
+                safe_download(url, target, max_bytes=22_000_000, max_seconds=18, timeout=(8, 15))
+                with Image.open(target) as source:
+                    if min(source.size) < 700:
+                        raise ValueError("Openverse source image resolution is too low.")
+                    source.verify()
+                with Image.open(target) as source:
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    image.save(target, "JPEG", quality=95, optimize=True)
+                license_code = str(item.get("license", "unknown")).upper()
+                license_version = str(item.get("license_version", "")).strip()
+                license_url = str(item.get("license_url", "")).strip()
+                creator = str(item.get("creator") or "Creator not identified")
+                page_url = str(item.get("foreign_landing_url") or item.get("detail_url") or "")
+                if not page_url.startswith("https://"):
+                    raise ValueError("Openverse result has no source landing page.")
+                add_credit(
+                    "Openverse openly licensed image",
+                    target.name,
+                    "Openverse / " + str(item.get("provider") or item.get("source") or "open media source"),
+                    creator,
+                    f"{license_code} {license_version}; {license_url}; verify source-page terms before publication",
+                    page_url,
+                    f"Commercial-use filter applied; direct metadata matches={relevance}; search query: {query}",
+                )
+                print(
+                    f"OPENVERSE IMAGE READY: {target} | {item.get('title', '')} | "
+                    f"{license_code} | {item.get('width')}x{item.get('height')} | metadata matches={relevance}",
+                    flush=True,
+                )
+                return target
+            except Exception as exc:
+                target.unlink(missing_ok=True)
+                print(f"Openverse image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _OPENVERSE_DISABLED_REASON = "Openverse rate limit reached; skip further Openverse requests this run."
+        print(f"Openverse image search unavailable for '{query}': {str(exc)[:300]}", flush=True)
+    return None
+
+
 def cinematic_image_prompt(prompt: str) -> str:
     """Turn storyboard prompts into visually arresting, scientifically grounded image briefs."""
     lower = prompt.lower()
@@ -629,17 +772,17 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             f"steps={CLOUDFLARE_IMAGE_STEPS}.",
             flush=True,
         )
-        response = _SESSION.post(
-            cloudflare_api_url(CLOUDFLARE_IMAGE_MODEL),
-            headers=cloudflare_headers(),
-            json={
+        # FLUX.1 Schnell's REST contract requires a prompt and accepts steps.
+        # Keep the request minimal because optional seed support differs by gateway.
+        response = cloudflare_post_with_retry(
+            CLOUDFLARE_IMAGE_MODEL,
+            {
                 "prompt": detailed_prompt,
-                "steps": CLOUDFLARE_IMAGE_STEPS,
-                "seed": scene_no * 1009 + shot_no * 9176,
+                "steps": min(CLOUDFLARE_IMAGE_STEPS, 8),
             },
-            timeout=(15, 180),
+            (15, 180),
+            f"FLUX image generation for scene {scene_no}, shot {shot_no}",
         )
-        response.raise_for_status()
         content_type = response.headers.get("content-type", "").lower()
         if content_type.startswith("image/"):
             image_bytes = response.content
@@ -971,9 +1114,9 @@ def visual_query_variants(shot: dict) -> list[str]:
     candidates: list[str] = [clean]
     if any(term in lower for term in ("black hole", "black holes", "blackhole")):
         candidates.extend([
-            "black hole accretion disk event horizon",
-            "black hole gravitational lensing simulation",
-            "supermassive black hole glowing accretion disk",
+            "M87 Event Horizon Telescope black hole image",
+            "Sagittarius A star Event Horizon Telescope black hole image",
+            "black hole accretion disk gravitational lensing simulation",
         ])
 
     # Focused aliases broaden a technical phrase without changing its subject.
@@ -1557,6 +1700,47 @@ def gemini_image_to_video(
         return None
 
 
+
+def normalize_visual_qa_verdict(raw: Any) -> dict[str, Any]:
+    """Normalize object and list-shaped JSON QA responses safely."""
+    if isinstance(raw, str):
+        raw = json.loads(raw.strip() or "{}")
+
+    def single_item(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict) and isinstance(value.get("verdict"), dict):
+            value = value["verdict"]
+        if isinstance(value, dict) and isinstance(value.get("result"), dict):
+            nested = value["result"]
+            if "relevant" in nested or "score" in nested:
+                value = nested
+        if not isinstance(value, dict):
+            raise ValueError("Visual QA response item is not a JSON object.")
+        return value
+
+    if isinstance(raw, dict):
+        return single_item(raw)
+    if isinstance(raw, list):
+        items = [single_item(item) for item in raw if isinstance(item, dict)]
+        if not items:
+            raise ValueError("Visual QA returned an empty or non-object JSON list.")
+
+        def number(item: dict[str, Any], key: str, default: float) -> float:
+            try:
+                return max(0.0, min(1.0, float(item.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+
+        return {
+            "relevant": all(item.get("relevant") is True for item in items),
+            "score": min(number(item, "score", 0.0) for item in items),
+            "visual_quality": min(number(item, "visual_quality", 0.70) for item in items),
+            "depicted": "; ".join(str(item.get("depicted", "unknown")) for item in items)[:220],
+            "reason": "; ".join(str(item.get("reason", "")) for item in items)[:320],
+            "quality_reason": "; ".join(str(item.get("quality_reason", "")) for item in items)[:240],
+        }
+    raise ValueError(f"Visual QA returned unsupported JSON type: {type(raw).__name__}")
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
@@ -1596,34 +1780,66 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 http_options=types.HttpOptions(timeout=45_000),
             )
         prompt = (
-            "You are a strict visual fact-checker for a science documentary. Inspect the supplied "
-            "frame(s), which are actual frames from one candidate asset. Compare what is visibly "
-            "depicted with the exact narration and shot search query below. Reject generic space "
-            "backgrounds, generic technology footage, unrelated animals/objects, and clips that "
-            "match only a broad keyword. A stylized animation is acceptable only if it clearly "
-            "depicts the named subject/process. Do not infer unseen content from metadata. "
-            "Return JSON only with keys relevant (boolean), score (0 to 1), depicted (short phrase), "
-            "reason (short phrase). Require a direct visual match, not a thematic association.\n"
+            "You are a strict visual fact-checker and visual-quality editor for a premium science "
+            "documentary. Inspect the supplied actual frame(s). Compare what is visibly depicted with "
+            "the exact narration and shot query. Reject generic space backgrounds, generic technology "
+            "footage, unrelated objects, and loose thematic matches. Also score presentation quality: "
+            "sharpness, resolution, composition, subject visibility, visual depth, interesting colour "
+            "or lighting, and whether the frame would look compelling on a phone screen. A scientifically "
+            "important but muddy, tiny, low-resolution or visually dull frame should receive a low "
+            "visual_quality score. Do not confuse decorative attractiveness with factual accuracy. "
+            "Return ONE JSON object only with keys relevant (boolean), score (0 to 1), visual_quality "
+            "(0 to 1), depicted, reason, and quality_reason. Require a direct visual match and "
+            "visual_quality >= 0.58.\n"
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
         )
-        response = _VISION_CLIENT.models.generate_content(
-            model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
-            contents=[
-                prompt,
-                types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
-            ],
-            config={"response_mime_type": "application/json", "temperature": 0},
-        )
-        verdict = json.loads(response.text or "{}")
+        verdict: dict[str, Any] | None = None
+        for attempt in range(3):
+            try:
+                response = _VISION_CLIENT.models.generate_content(
+                    model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
+                    contents=[
+                        prompt,
+                        types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
+                    ],
+                    config={"response_mime_type": "application/json", "temperature": 0},
+                )
+                verdict = normalize_visual_qa_verdict(response.text or "{}")
+                break
+            except Exception as attempt_error:
+                detail = str(attempt_error).lower()
+                exhausted_quota = any(term in detail for term in (
+                    "daily quota", "daily limit", "check your plan and billing",
+                    "used up your daily free allocation",
+                ))
+                transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
+                    term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
+                )
+                malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
+                if attempt < 2 and not exhausted_quota and (transient or malformed):
+                    delay = 2 ** attempt
+                    print(
+                        f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
+                        f"{str(attempt_error)[:220]}",
+                        flush=True,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
+        if verdict is None:
+            raise RuntimeError("Visual QA did not return a usable verdict.")
         score = float(verdict.get("score", 0))
-        relevant = verdict.get("relevant") is True and score >= 0.72
+        quality = float(verdict.get("visual_quality", 0.70))
+        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
         print(
             f"VISUAL QA scene {scene_no} shot {shot_no}: "
-            f"{'PASS' if relevant else 'REJECT'} score={score:.2f}; "
+            f"{'PASS' if relevant else 'REJECT'} relevance={score:.2f}; quality={quality:.2f}; "
             f"depicted={str(verdict.get('depicted', 'unknown'))[:100]}; "
-            f"reason={str(verdict.get('reason', ''))[:160]}",
+            f"reason={str(verdict.get('reason', ''))[:130]}; "
+            f"quality_reason={str(verdict.get('quality_reason', ''))[:110]}",
             flush=True,
         )
         return relevant
@@ -1705,18 +1921,28 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     for query in queries[:3]:
         # Pixabay often has the visually rich space illustrations shown in the
         # reference example; NASA and Commons remain alternate rights-traceable sources.
-        path = pixabay_image(query, scene_no, shot_no)
-        if path:
-            if visual_matches_narration(path, shot, scene_no, shot_no):
-                return path, "image"
-            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
-            discard_visual(path)
-
         path = nasa_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
+        # Google Images is a discovery index, not a reuse licence. Openverse
+        # supplies a broader web-image fallback with commercial-use filtering
+        # and creator/source metadata for the final credits.
+        path = openverse_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Openverse still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
+        path = pixabay_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
         path = commons_image(query, scene_no, shot_no)
