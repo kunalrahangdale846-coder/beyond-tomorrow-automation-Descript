@@ -437,6 +437,8 @@ def score_topic_candidates(
             "publisher_count": len(independent_publishers),
             "all_publisher_count": len(all_publishers),
             "trusted_publisher_count": len(trusted_publishers),
+            "independent_publishers": sorted(independent_publishers),
+            "trusted_publishers": sorted(trusted_publishers),
             "feed_count": len(feeds),
             "mean_age_hours": round(mean_age, 1),
             "supporting_headlines": selected_headlines[:6],
@@ -481,6 +483,8 @@ def build_selection_decision(
         "feed_count": int(selected["feed_count"]),
         "mean_headline_age_hours": float(selected["mean_age_hours"]),
         "publishers": publishers,
+        "independent_publishers": selected.get("independent_publishers", []),
+        "trusted_publishers": selected.get("trusted_publishers", []),
         "science_areas": feeds,
         "reason": (
             f"Supported by {selected['headline_count']} distinct recent headlines "
