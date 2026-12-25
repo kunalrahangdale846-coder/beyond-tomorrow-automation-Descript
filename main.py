@@ -188,7 +188,7 @@ def load_upstream_topic_selection(topic: str, report_path: str | Path) -> tuple[
 def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
     """Recognize both detailed thermal-repair headlines and broader ISS spacewalk labels."""
     value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
-    is_spacewalk = "spacewalk" in value or re.search(r"\\beva\\b", value) is not None
+    is_spacewalk = "spacewalk" in value or re.search(r"\beva\b", value) is not None
     is_station = (
         "iss" in value
         or "international space station" in value
