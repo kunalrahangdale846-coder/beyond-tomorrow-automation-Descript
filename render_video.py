@@ -772,17 +772,17 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             f"steps={CLOUDFLARE_IMAGE_STEPS}.",
             flush=True,
         )
-        response = _SESSION.post(
-            cloudflare_api_url(CLOUDFLARE_IMAGE_MODEL),
-            headers=cloudflare_headers(),
-            json={
+        # FLUX.1 Schnell's REST contract requires a prompt and accepts steps.
+        # Keep the request minimal because optional seed support differs by gateway.
+        response = cloudflare_post_with_retry(
+            CLOUDFLARE_IMAGE_MODEL,
+            {
                 "prompt": detailed_prompt,
-                "steps": CLOUDFLARE_IMAGE_STEPS,
-                "seed": scene_no * 1009 + shot_no * 9176,
+                "steps": min(CLOUDFLARE_IMAGE_STEPS, 8),
             },
-            timeout=(15, 180),
+            (15, 180),
+            f"FLUX image generation for scene {scene_no}, shot {shot_no}",
         )
-        response.raise_for_status()
         content_type = response.headers.get("content-type", "").lower()
         if content_type.startswith("image/"):
             image_bytes = response.content
@@ -1780,14 +1780,17 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 http_options=types.HttpOptions(timeout=45_000),
             )
         prompt = (
-            "You are a strict visual fact-checker for a science documentary. Inspect the supplied "
-            "frame(s), which are actual frames from one candidate asset. Compare what is visibly "
-            "depicted with the exact narration and shot search query below. Reject generic space "
-            "backgrounds, generic technology footage, unrelated animals/objects, and clips that "
-            "match only a broad keyword. A stylized animation is acceptable only if it clearly "
-            "depicts the named subject/process. Do not infer unseen content from metadata. "
-            "Return JSON only with keys relevant (boolean), score (0 to 1), depicted (short phrase), "
-            "reason (short phrase). Require a direct visual match, not a thematic association.\n"
+            "You are a strict visual fact-checker and visual-quality editor for a premium science "
+            "documentary. Inspect the supplied actual frame(s). Compare what is visibly depicted with "
+            "the exact narration and shot query. Reject generic space backgrounds, generic technology "
+            "footage, unrelated objects, and loose thematic matches. Also score presentation quality: "
+            "sharpness, resolution, composition, subject visibility, visual depth, interesting colour "
+            "or lighting, and whether the frame would look compelling on a phone screen. A scientifically "
+            "important but muddy, tiny, low-resolution or visually dull frame should receive a low "
+            "visual_quality score. Do not confuse decorative attractiveness with factual accuracy. "
+            "Return ONE JSON object only with keys relevant (boolean), score (0 to 1), visual_quality "
+            "(0 to 1), depicted, reason, and quality_reason. Require a direct visual match and "
+            "visual_quality >= 0.58.\n"
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
@@ -1918,18 +1921,28 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     for query in queries[:3]:
         # Pixabay often has the visually rich space illustrations shown in the
         # reference example; NASA and Commons remain alternate rights-traceable sources.
-        path = pixabay_image(query, scene_no, shot_no)
-        if path:
-            if visual_matches_narration(path, shot, scene_no, shot_no):
-                return path, "image"
-            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
-            discard_visual(path)
-
         path = nasa_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
+        # Google Images is a discovery index, not a reuse licence. Openverse
+        # supplies a broader web-image fallback with commercial-use filtering
+        # and creator/source metadata for the final credits.
+        path = openverse_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Openverse still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
+        path = pixabay_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
         path = commons_image(query, scene_no, shot_no)
