@@ -7,6 +7,7 @@ from PIL import Image
 
 from render_video import (
     create_fallback_visual,
+    curiosity_curated_video,
     curiosity_photo_source_order,
     is_curiosity_topic,
     is_iss_spacewalk_topic,
@@ -90,6 +91,14 @@ class VisualSearchTests(unittest.TestCase):
     def test_curiosity_track_queries_prioritize_the_rover_tracks_panorama(self):
         choices = curiosity_photo_source_order("Curiosity rover tracks while driving across Mars")
         self.assertEqual(choices[0], "PIA26471")
+
+    def test_oversized_curiosity_motion_clip_is_skipped_without_aborting(self):
+        with patch(
+            "render_video._curiosity_cached_source",
+            side_effect=ValueError("Asset exceeds 44,000,000 byte download limit"),
+        ):
+            result = curiosity_curated_video("Curiosity Mars rover landscape", 1, 1)
+        self.assertIsNone(result)
 
     def test_iss_spacewalk_topic_is_detected_for_mission_specific_visuals(self):
         self.assertTrue(is_iss_spacewalk_topic(

@@ -2255,11 +2255,18 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
         source_key = "PIA26551" if (scene_no + shot_no) % 2 else "PIA26552"
         metadata = _CURIOSITY_SVS_VIDEOS[source_key]
         suffix = ".mp4"
-        source_path = _curiosity_cached_source(source_key, metadata, suffix, max_bytes=44_000_000)
+        source_path = OUT / "source_cache" / f"curiosity_{source_key.lower()}{suffix}"
     else:
         return None
 
     try:
+        # Keep download and media processing inside the guarded block. A NASA
+        # source may be temporarily unavailable or larger than our size budget;
+        # that should skip this motion candidate, not abort the whole render.
+        if suffix == ".mp4":
+            source_path = _curiosity_cached_source(
+                source_key, metadata, suffix, max_bytes=44_000_000
+            )
         if suffix == ".gif":
             if not source_path.exists() or source_path.stat().st_size < 10_000:
                 safe_download(metadata["url"], source_path, max_bytes=8_000_000,
