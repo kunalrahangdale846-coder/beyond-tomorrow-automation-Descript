@@ -36,6 +36,7 @@ AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
 _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+_PIXABAY_IMAGE_IDS_USED: set[str] = set()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -256,6 +257,109 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 
+def pixabay_tag_match_score(query: str, tags: str) -> int:
+    """Count concrete query terms supported by Pixabay image tags."""
+    stop = {
+        "space", "science", "photo", "image", "images", "video", "footage",
+        "shot", "view", "wide", "close", "cinematic", "documentary", "real",
+        "portrait", "vertical", "camera", "angle", "detail",
+    }
+    query_terms = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 2 and token not in stop
+    }
+    tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
+    compact_tags = "".join(tag_tokens)
+    matches = query_terms & tag_tokens
+    # Pixabay contributors sometimes tag this as one word while searches use two.
+    if {"black", "hole"}.issubset(query_terms) and "blackhole" in compact_tags:
+        matches.update({"black", "hole"})
+    return len(matches)
+
+
+def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Search Pixabay's official image API and rank large, directly relevant artwork."""
+    if not PIXABAY_API_KEY:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://pixabay.com/api/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query[:100],
+                "image_type": "all",
+                "safesearch": "true",
+                "order": "popular",
+                "per_page": 30,
+            },
+            timeout=(6, 14),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if "hits" not in payload:
+            raise RuntimeError("Pixabay image API response did not contain results.")
+        ranked = []
+        for item in payload.get("hits", []):
+            image_id = str(item.get("id", "")).strip()
+            if not image_id or image_id in _PIXABAY_IMAGE_IDS_USED:
+                continue
+            tags = str(item.get("tags", ""))
+            relevance = pixabay_tag_match_score(query, tags)
+            width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
+            height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
+            if relevance < 2 or min(width, height) < 640:
+                continue
+            url = item.get("largeImageURL") or item.get("webformatURL")
+            if not url:
+                continue
+            pixels = min(width * height, 8_000_000)
+            popularity = min(int(item.get("likes") or 0), 10_000) * 2
+            popularity += min(int(item.get("downloads") or 0), 20_000) // 10
+            ranked.append((relevance, pixels + popularity, item, url))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+
+        for relevance, _, item, url in ranked[:6]:
+            target = ASSETS / f"pixabay_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+            try:
+                safe_download(
+                    str(url), target, max_bytes=18_000_000,
+                    max_seconds=16, timeout=(6, 14),
+                )
+                if target.stat().st_size < 10_000:
+                    raise ValueError("Pixabay image is unexpectedly small.")
+                with Image.open(target) as source:
+                    source.verify()
+                with Image.open(target) as source:
+                    if min(source.size) < 640:
+                        raise ValueError("Pixabay image resolution is too low.")
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    image.save(target, "JPEG", quality=94, optimize=True)
+                if target.stat().st_size < 10_000:
+                    raise ValueError("Converted Pixabay image is unexpectedly small.")
+                image_id = str(item.get("id", ""))
+                _PIXABAY_IMAGE_IDS_USED.add(image_id)
+                creator = str(item.get("user", "Pixabay contributor"))
+                page_url = str(item.get("pageURL") or f"https://pixabay.com/images/search/{quote(query)}/")
+                add_credit(
+                    "Pixabay stock image", target.name, "Pixabay", creator,
+                    "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
+                    page_url,
+                    f"Relevance-ranked image search; {relevance} direct tag matches for: {query}.",
+                )
+                print(
+                    f"PIXABAY IMAGE READY: {target} | creator={creator} | "
+                    f"direct tag matches={relevance} | {item.get('imageWidth')}x{item.get('imageHeight')}",
+                    flush=True,
+                )
+                return target
+            except Exception as exc:
+                target.unlink(missing_ok=True)
+                print(f"Pixabay image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Pixabay image search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
     try:
@@ -427,6 +531,29 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     return None
 
 
+def cinematic_image_prompt(prompt: str) -> str:
+    """Turn storyboard prompts into visually arresting, scientifically grounded image briefs."""
+    lower = prompt.lower()
+    style = (
+        "Premium cinematic science-documentary artwork, photorealistic and scientifically plausible; "
+        "one large, unmistakable focal subject; intricate visible detail; rich but credible colour; "
+        "dramatic directional lighting; deep blacks and luminous highlights where physically sensible; "
+        "atmospheric depth and a strong composition that reads clearly on a phone screen. "
+        "Avoid generic empty backgrounds, flat clip-art, slide layouts, diagrams, text, labels, logos "
+        "and watermarks. Portrait 9:16 framing. This is an illustrative visualization, not archival evidence. "
+    )
+    subject_guidance = ""
+    if any(term in lower for term in ("black hole", "blackhole", "accretion disk", "event horizon")):
+        subject_guidance = (
+            "For a black-hole visualization, show a sharply defined dark event horizon surrounded by "
+            "a luminous, structured accretion disk that visibly curves above and below the black hole "
+            "because of gravitational lensing. Include a bright photon-ring region and a subtle star field; "
+            "use striking blue-white or amber plasma, high contrast and a clear central silhouette. "
+            "Do not render a plain black circle, a generic nebula, a cartoon or a flat diagram. "
+        )
+    return style + subject_guidance + "Specific shot and subject: " + prompt
+
+
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a high-quality 2K portrait still through the Gemini Interactions API."""
     global _AI_DISABLED_REASON
@@ -437,14 +564,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     if path.is_file() and path.stat().st_size > 10_000:
         return path
 
-    detailed_prompt = (
-        "Create a premium, photorealistic science-documentary image in portrait 9:16. "
-        "High-detail 2K editorial cinematography, one unmistakable focal subject, "
-        "scientifically plausible construction, natural materials and textures, "
-        "atmospheric depth, dramatic but credible lighting, strong composition readable "
-        "on a phone screen. No text, captions, labels, logos, watermarks or UI. "
-        "This is an illustrative visualization, not archival evidence. " + prompt
-    )
+    detailed_prompt = cinematic_image_prompt(prompt)
     try:
         print(f"Gemini 2K image request started for scene {scene_no}, shot {shot_no}.", flush=True)
         response = _SESSION.post(
@@ -509,14 +629,7 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     if path.is_file() and path.stat().st_size > 10_000:
         return path
 
-    detailed_prompt = (
-        "Premium photorealistic science-documentary illustration for a vertical 9:16 video. "
-        "Compose the main subject centrally with important details away from the left and right edges, "
-        "so the image can be safely reframed to a tall mobile composition. One clear focal subject, "
-        "scientifically plausible shapes and materials, natural cinematic lighting, atmospheric depth, "
-        "high contrast but realistic colours. No words, numbers, labels, logos, frames, panels or watermark. "
-        "This is an illustrative visualization, not real archival evidence. Subject: " + prompt
-    )[:2000]
+    detailed_prompt = cinematic_image_prompt(prompt)[:2000]
     try:
         print(
             f"Cloudflare FLUX image request started: scene={scene_no}, shot={shot_no}, "
@@ -863,6 +976,12 @@ def visual_query_variants(shot: dict) -> list[str]:
     clean = " ".join(words[:7]) or "science documentary"
     lower = clean.lower()
     candidates: list[str] = [clean]
+    if any(term in lower for term in ("black hole", "black holes", "blackhole")):
+        candidates.extend([
+            "black hole accretion disk event horizon",
+            "black hole gravitational lensing simulation",
+            "supermassive black hole glowing accretion disk",
+        ])
 
     # Focused aliases broaden a technical phrase without changing its subject.
     aliases = [
@@ -1585,15 +1704,28 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
     if generated_video:
-        return generated_video, "video"
+        if visual_matches_narration(generated_video, shot, scene_no, shot_no):
+            return generated_video, "video"
+        print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
+        discard_visual(generated_video)
 
-    for query in queries[:2]:
+    for query in queries[:3]:
+        # Pixabay often has the visually rich space illustrations shown in the
+        # reference example; NASA and Commons remain alternate rights-traceable sources.
+        path = pixabay_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
         path = nasa_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
+
         path = commons_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
@@ -1610,16 +1742,15 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
 
     generated_image = gemini_image(prompt, scene_no, shot_no)
     if generated_image:
-        return generated_image, "image"
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Gemini image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
 
-    designed = create_fallback_visual(shot, scene_no, shot_no)
-    add_credit(
-        "Original designed explanatory visual", designed.name, "Beyond Tomorrow renderer",
-        "Beyond Tomorrow", "Original artwork generated in code", "Not applicable",
-        "Fallback explanatory illustration; not a photograph or scientific observation.",
+    raise RuntimeError(
+        f"No source or generated image passed visual relevance checks for scene {scene_no}, "
+        f"shot {shot_no}. Refusing to substitute a generic programmatic slide."
     )
-    print(f"DESIGNED VISUAL FALLBACK READY: {designed}", flush=True)
-    return designed, "image"
 
 
 def srt_timestamp(seconds: float) -> str:
