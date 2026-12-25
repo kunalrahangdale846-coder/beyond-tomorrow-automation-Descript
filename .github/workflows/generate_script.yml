@@ -443,7 +443,7 @@ jobs:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
           import re
           voice_files = [p for p in assets_dir.glob('voice_*.mp3')
-                         if re.fullmatch(r'voice_\\d{2}\\.mp3', p.name) and p.stat().st_size > 1000]
+                         if re.fullmatch(r'voice_\d{2}\.mp3', p.name) and p.stat().st_size > 1000]
           edge_voice_credits = [item for item in credits
                                 if item.get('type') == 'AI text-to-speech narration'
                                 and 'Microsoft Edge TTS' in item.get('source', '')]
