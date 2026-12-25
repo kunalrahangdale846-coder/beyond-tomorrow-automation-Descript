@@ -121,6 +121,14 @@ class TopicScoringTests(unittest.TestCase):
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
 
+    def test_unrelated_headline_cannot_lend_support_to_a_cluster(self) -> None:
+        ranked = score_topic_candidates([{
+            "topic": "Webb black hole in a red galaxy",
+            "headline_ids": [0, 1, 3],
+        }], self.headlines, [], now=NOW)
+        # The quantum-computer item is not counted as support for the Webb story.
+        self.assertEqual(ranked, [])
+
     def test_company_and_trade_press_only_candidate_is_rejected(self) -> None:
         launch_headlines = [
             article(0, "Mistral launches Discovery team to build open AI for scientists", "Mistral AI", 8, "general_science"),
