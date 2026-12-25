@@ -1,6 +1,7 @@
 """Run the lightweight, reviewable science-topic selection stage without rendering video."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 import json
@@ -79,7 +80,7 @@ def main() -> None:
     record_topic_history(
         TOPIC_HISTORY_FILE,
         topic,
-        selected_at=__import__("datetime").datetime.fromisoformat(
+        selected_at=datetime.fromisoformat(
             str(decision["selected_at"]).replace("Z", "+00:00")
         ),
         mode="automatic",
