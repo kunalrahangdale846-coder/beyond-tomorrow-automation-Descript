@@ -124,8 +124,8 @@ class VisualSearchTests(unittest.TestCase):
     def test_iss_spacewalk_visual_fallback_creates_labelled_original_art(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch("render_video.ASSETS", Path(directory)), patch(
-                "render_video.add_credit"
-            ) as add_credit:
+                "render_video._CURRENT_TOPIC", "Christmas Eve ISS spacewalk repairs"
+            ), patch("render_video.add_credit") as add_credit:
                 path = create_fallback_visual(
                     {"search_query": "ISS spacewalk astronaut ammonia fluid line"},
                     1,
