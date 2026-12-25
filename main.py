@@ -75,8 +75,9 @@ def discover_trending_topic(
             "Return JSON only in this schema: "
             '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
             '"headline_ids":[0,3,8]}]}.\n'
-            "Return up to five candidates. Each candidate MUST cite at least two different "
-            "headline IDs from at least two different publishers. Use only IDs present below. "
+            "Return up to five candidates. Each candidate MUST cite at least three different "
+            "headline IDs from at least three different publishers, including at least one "
+            "recognised science or mainstream news publisher. Use only IDs present below. "
             "The topic must be directly grounded in those headlines, specific enough to research, "
             "and suitable for a general-audience science documentary. Avoid celebrity, politics, "
             "product promotion, unverified health advice, predictions presented as results, and "
