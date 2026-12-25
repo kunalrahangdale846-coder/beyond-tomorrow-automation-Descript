@@ -1751,7 +1751,7 @@ def srt_timestamp(seconds: float) -> str:
 
 
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Fallback narration when the more expressive voice service is not configured."""
+    """Primary narration engine with scene-specific pace, pitch and phrase pauses."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
         "curious": (-1, 5),
@@ -1772,7 +1772,7 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
     print(
-        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
+        f"EDGE TTS NARRATION: scene={scene_no} style={delivery} "
         f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
         flush=True,
     )
