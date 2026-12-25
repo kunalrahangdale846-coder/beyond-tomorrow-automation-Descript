@@ -1792,22 +1792,51 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
         )
-        response = _VISION_CLIENT.models.generate_content(
-            model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
-            contents=[
-                prompt,
-                types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
-            ],
-            config={"response_mime_type": "application/json", "temperature": 0},
-        )
-        verdict = json.loads(response.text or "{}")
+        verdict: dict[str, Any] | None = None
+        for attempt in range(3):
+            try:
+                response = _VISION_CLIENT.models.generate_content(
+                    model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
+                    contents=[
+                        prompt,
+                        types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
+                    ],
+                    config={"response_mime_type": "application/json", "temperature": 0},
+                )
+                verdict = normalize_visual_qa_verdict(response.text or "{}")
+                break
+            except Exception as attempt_error:
+                detail = str(attempt_error).lower()
+                exhausted_quota = any(term in detail for term in (
+                    "daily quota", "daily limit", "check your plan and billing",
+                    "used up your daily free allocation",
+                ))
+                transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
+                    term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
+                )
+                malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
+                if attempt < 2 and not exhausted_quota and (transient or malformed):
+                    delay = 2 ** attempt
+                    print(
+                        f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
+                        f"{str(attempt_error)[:220]}",
+                        flush=True,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
+        if verdict is None:
+            raise RuntimeError("Visual QA did not return a usable verdict.")
         score = float(verdict.get("score", 0))
-        relevant = verdict.get("relevant") is True and score >= 0.72
+        quality = float(verdict.get("visual_quality", 0.70))
+        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
         print(
             f"VISUAL QA scene {scene_no} shot {shot_no}: "
-            f"{'PASS' if relevant else 'REJECT'} score={score:.2f}; "
+            f"{'PASS' if relevant else 'REJECT'} relevance={score:.2f}; quality={quality:.2f}; "
             f"depicted={str(verdict.get('depicted', 'unknown'))[:100]}; "
-            f"reason={str(verdict.get('reason', ''))[:160]}",
+            f"reason={str(verdict.get('reason', ''))[:130]}; "
+            f"quality_reason={str(verdict.get('quality_reason', ''))[:110]}",
             flush=True,
         )
         return relevant
