@@ -54,12 +54,15 @@ def _utc_now(now: datetime | None = None) -> datetime:
 
 def _parse_published(value: str) -> datetime | None:
     try:
-        parsed = parsedate_to_datetime(value)
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
-    except (TypeError, ValueError, OverflowError):
-        return None
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        try:
+            parsed = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def normalize_text(value: str) -> str:
@@ -268,7 +271,7 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
         cluster = [
             article for article in headlines
             if article["id"] == anchor["id"]
-            or _cluster_similarity(anchor, article) >= 0.34
+            or _cluster_similarity(anchor, article) >= 0.28
         ]
         cluster = sorted(cluster, key=lambda item: item["published"], reverse=True)
         ids = tuple(sorted({int(item["id"]) for item in cluster}))
