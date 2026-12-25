@@ -1,6 +1,12 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
 
 from render_video import (
+    create_fallback_visual,
     curiosity_photo_source_order,
     is_curiosity_topic,
     is_iss_spacewalk_topic,
@@ -114,6 +120,22 @@ class VisualSearchTests(unittest.TestCase):
         }
         shot = {"search_query": "Anil Menon ISS spacewalk handrail"}
         self.assertGreaterEqual(local_source_relevance_score(credit, shot), 3)
+
+    def test_iss_spacewalk_visual_fallback_creates_labelled_original_art(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("render_video.ASSETS", Path(directory)), patch(
+                "render_video.add_credit"
+            ) as add_credit:
+                path = create_fallback_visual(
+                    {"search_query": "ISS spacewalk astronaut ammonia fluid line"},
+                    1,
+                    1,
+                )
+                self.assertTrue(path.is_file())
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, (1080, 1920))
+                self.assertIn("original programmatic science infographic", add_credit.call_args.args[0])
+                self.assertIn("not archival footage", add_credit.call_args.args[-1].lower())
 
     def test_local_source_gate_rejects_unrelated_asset_metadata(self):
         credit = {
