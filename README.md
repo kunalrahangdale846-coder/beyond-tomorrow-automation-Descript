@@ -8,8 +8,8 @@ A review-first production pipeline for vertical science explainers. It creates a
 - Preferred narrator: ElevenLabs v4 with performance direction for curious, wonder, explanatory, urgent, emphatic and reflective scenes. An explicitly owned voice ID can be configured; if none is supplied, the renderer can request an original Voice Design voice.
 - Resilient narrator fallback: If the ElevenLabs API key lacks voice_generation permission or the requested voice is blocked by the account tier, the renderer switches once to the verified Deepgram Aura-2 voice for all seven scenes and logs the reason. The final QA checks the actual single provider used.
 - Timed subtitles: Character-level alignment from ElevenLabs speech or Whisper timing from Cloudflare Aura-2, always converted into short, phone-readable caption beats.
-- AI illustrations: Black Forest Labs FLUX.1 Schnell through Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell). Images are explicitly illustrative, not scientific observations.
-- Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Paid Gemini video generation is disabled in the free configuration.
+- Cinematic still imagery: high-resolution Pixabay images, NASA images and eligible Wikimedia Commons images are searched using scene-specific terms; FLUX.1 Schnell and Gemini image generation provide illustrative fallbacks. Candidate visuals are checked against the exact narration before use, and every external asset receives a source/creator/licence credit.
+- Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Stills receive gentle camera movement in the edit. Paid Gemini video generation is disabled in the free configuration. If no relevant visual passes checks, the render fails instead of inserting a generic slide.
 - Editorial visuals: high-resolution NASA originals, complete source-frame preservation, a sharp source panel over a cinematic full-screen fill, restrained Ken Burns motion, smooth cross-dissolves, clean explanatory graphics, timed captions and mastered sound. Landscape charts and telescope video are contained rather than cropped, preserving scientific labels and all data panels.
 - Music: original ambient bed or tracks manually selected from the YouTube Audio Library. Check individual attribution requirements before upload.
 - Quality checks: Gemini vision frame checks where its free quota is available, narration transcript comparison, source credits, vertical format, complete audio, subtitle, clipping and loudness checks.
@@ -25,7 +25,7 @@ In repository Settings → Secrets and variables → Actions:
 - ELEVENLABS_VOICE_ID — optional; use an owned/eligible API voice ID, not a Voice Library voice on the Free API tier.
 - CLOUDFLARE_ACCOUNT_ID — Cloudflare account identifier.
 - CLOUDFLARE_API_TOKEN — Workers AI REST API token with Workers AI Read and Workers AI Edit permissions.
-- PIXABAY_API_KEY — optional Pixabay stock video access.
+- PIXABAY_API_KEY — Pixabay stock video and high-resolution still-image search access (recommended).
 
 Do not put API keys in chat, source files, workflow logs, or commits. Never print secret values.
 
@@ -35,16 +35,16 @@ The default workflow uses:
 
 - TTS: @cf/deepgram/aura-2-en
 - Speaker: apollo
-- Image generation: @cf/black-forest-labs/flux-1-schnell (4 steps to conserve the daily allocation)
+- Image generation: @cf/black-forest-labs/flux-1-schnell (8 steps for more detail; consumes the shared daily allocation)
 - Speech transcription: @cf/openai/whisper-large-v3-turbo
 
 The speaker can be changed in the workflow environment variable CLOUDFLARE_TTS_SPEAKER after listening to sample outputs. Different models and voices are not guaranteed to sound identical; review the actual audio before publication.
 
 ## Automated trending-topic selection
 
-The separate **Beyond Tomorrow - Select Trending Science Topic** workflow runs daily at 08:00 India time and can also be started manually from the Actions tab. It does not render a video, call TTS, use Cloudflare video-generation credits or upload to YouTube.
+The **Beyond Tomorrow - Select Trending Science Topic** workflow runs daily at 08:00 India time and can also be started manually from the Actions tab. When it finds a topic that meets the evidence and freshness rules, it automatically dispatches a separate **Generate Review Video** run. That second run researches the selected topic, writes the script/storyboard, creates narration and renders the review MP4. If no topic qualifies, it safely stops without starting a video. Neither workflow uploads or publishes to YouTube.
 
-The selector:
+The selector (and downstream video handoff):
 - Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, and supplements them with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds.
 - Considers articles published in the last seven days.
 - Requires at least three matching headlines from at least two independent publishers, both recognised science or mainstream news sources. The topic must include at least two concrete event/discovery details beyond a shared organisation or mission name, and every counted headline or RSS summary must directly match at least two of those details.
