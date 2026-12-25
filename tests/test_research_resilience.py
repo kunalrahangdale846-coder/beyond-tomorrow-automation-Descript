@@ -67,7 +67,7 @@ class ResearchResilienceTests(unittest.TestCase):
         self.assertEqual(len(data["scenes"]), 7)
         self.assertEqual(len(data["research_sources"]), 5)
         self.assertIn(
-            "no earlier than December twenty-seventh",
+            "no earlier than december twenty-seventh",
             " ".join(scene["narration"] for scene in data["scenes"]).lower(),
         )
 
