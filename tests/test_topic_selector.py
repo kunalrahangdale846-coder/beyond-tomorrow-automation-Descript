@@ -11,6 +11,7 @@ from topic_selector import (
     load_topic_history,
     record_topic_history,
     score_topic_candidates,
+    informative_tokens,
 )
 
 
@@ -57,6 +58,24 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(ranked[0]["publisher_count"], 3)
         self.assertEqual(ranked[0]["headline_count"], 3)
         self.assertGreater(ranked[0]["score"], 0.5)
+
+    def test_iss_and_spacewalk_aliases_support_one_topic(self) -> None:
+        topic = "International Space Station maintenance and operations"
+        headlines = [
+            article(0, "NASA astronauts conduct ISS spacewalk to repair station hardware", "NASA", 8),
+            article(1, "ISS maintenance work supports International Space Station operations", "Phys.org", 14),
+            article(2, "Spacewalks help maintain the International Space Station", "New Scientist", 21),
+        ]
+        topic_terms = informative_tokens(topic)
+        self.assertIn("iss", topic_terms)
+        self.assertIn("spacewalk", informative_tokens("ISS astronauts perform a spacewalk"))
+        ranked = score_topic_candidates([{
+            "topic": topic,
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["publisher_count"], 3)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 3)
 
     def test_two_publisher_story_is_not_enough_to_be_a_trend(self) -> None:
         ranked = score_topic_candidates([{
