@@ -437,8 +437,8 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
         }
         if (
             len(ids) < 3
-            or len(publishers) < 3
-            or len(trusted) < 1
+            or len(publishers) < 2
+            or len(trusted) < 2
             or ids in seen_clusters
         ):
             continue
@@ -517,8 +517,8 @@ def score_topic_candidates(
         }
         feeds = {str(item.get("feed", "")) for item in supporting if item.get("feed")}
         # A "trend" must have meaningful cross-publisher depth, not merely
-        # one article echoed by a second outlet. Require at least three distinct
-        # headlines, three independent publishers and two recognised outlets.
+        # one article echoed by a second outlet. Require three distinct
+        # headlines and two independent recognised science/mainstream publishers.
         print(
             "TOPIC CANDIDATE CHECK: "
             f"{topic!r} | cited headlines={len(ids)} | "
@@ -529,13 +529,13 @@ def score_topic_candidates(
         )
         if (
             len(supporting) < 3
-            or len(independent_publishers) < 3
-            or len(trusted_publishers) < 1
+            or len(independent_publishers) < 2
+            or len(trusted_publishers) < 2
         ):
             print(
-                "TOPIC CANDIDATE REJECTED: needs at least 3 directly matching "
-                "headlines from 3 independent publishers including 1 recognised "
-                "science/mainstream publisher.",
+                "TOPIC CANDIDATE REJECTED: needs 3 directly matching headlines "
+                "from at least 2 independent publishers, both recognised science/"
+                "mainstream outlets.",
                 flush=True,
             )
             continue
