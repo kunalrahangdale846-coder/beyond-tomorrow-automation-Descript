@@ -38,8 +38,8 @@ TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
     "reuters", "associated press", "ap news", "bbc", "afp", "cbc",
     "npr", "dw", "france 24", "the guardian", "the new york times",
     "washington post", "nature", "science", "scientific american",
-    "new scientist", "phys.org", "sciencealert", "live science",
-    "space.com", "astronomy.com", "mit technology review", "ieee spectrum",
+    "new scientist", "phys org", "sciencealert", "live science",
+    "space com", "astronomy com", "mit technology review", "ieee spectrum",
     "arstechnica", "the conversation", "national geographic", "wired",
 )
 
