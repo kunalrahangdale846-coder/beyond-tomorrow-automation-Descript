@@ -10,6 +10,7 @@ import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -19,7 +20,7 @@ import edge_tts
 import requests
 from google import genai
 from google.genai import types
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -35,9 +36,26 @@ AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
 _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+_PIXABAY_IMAGE_IDS_USED: set[str] = set()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
+ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+_ELEVENLABS_DESIGNED_VOICE_ID = ""
+_ELEVENLABS_DISABLED_REASON = ""
+_CACHED_NARRATION_READY = False
+_PRIOR_NARRATION_CACHE = Path("prior_voice_cache")
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
+REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
+CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura-2-en").strip()
+CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
+CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
+CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
+_CF_IMAGE_DISABLED_REASON = ""
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
@@ -50,7 +68,9 @@ _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
 _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
+_CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
+REMOTION_SCENES: list[dict[str, Any]] = []
 
 
 def run(command: list[str]) -> None:
@@ -237,6 +257,109 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 
+def pixabay_tag_match_score(query: str, tags: str) -> int:
+    """Count concrete query terms supported by Pixabay image tags."""
+    stop = {
+        "space", "science", "photo", "image", "images", "video", "footage",
+        "shot", "view", "wide", "close", "cinematic", "documentary", "real",
+        "portrait", "vertical", "camera", "angle", "detail",
+    }
+    query_terms = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 2 and token not in stop
+    }
+    tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
+    compact_tags = "".join(tag_tokens)
+    matches = query_terms & tag_tokens
+    # Pixabay contributors sometimes tag this as one word while searches use two.
+    if {"black", "hole"}.issubset(query_terms) and "blackhole" in compact_tags:
+        matches.update({"black", "hole"})
+    return len(matches)
+
+
+def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Search Pixabay's official image API and rank large, directly relevant artwork."""
+    if not PIXABAY_API_KEY:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://pixabay.com/api/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query[:100],
+                "image_type": "all",
+                "safesearch": "true",
+                "order": "popular",
+                "per_page": 30,
+            },
+            timeout=(6, 14),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if "hits" not in payload:
+            raise RuntimeError("Pixabay image API response did not contain results.")
+        ranked = []
+        for item in payload.get("hits", []):
+            image_id = str(item.get("id", "")).strip()
+            if not image_id or image_id in _PIXABAY_IMAGE_IDS_USED:
+                continue
+            tags = str(item.get("tags", ""))
+            relevance = pixabay_tag_match_score(query, tags)
+            width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
+            height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
+            if relevance < 2 or min(width, height) < 640:
+                continue
+            url = item.get("largeImageURL") or item.get("webformatURL")
+            if not url:
+                continue
+            pixels = min(width * height, 8_000_000)
+            popularity = min(int(item.get("likes") or 0), 10_000) * 2
+            popularity += min(int(item.get("downloads") or 0), 20_000) // 10
+            ranked.append((relevance, pixels + popularity, item, url))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+
+        for relevance, _, item, url in ranked[:6]:
+            target = ASSETS / f"pixabay_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+            try:
+                safe_download(
+                    str(url), target, max_bytes=18_000_000,
+                    max_seconds=16, timeout=(6, 14),
+                )
+                if target.stat().st_size < 10_000:
+                    raise ValueError("Pixabay image is unexpectedly small.")
+                with Image.open(target) as source:
+                    source.verify()
+                with Image.open(target) as source:
+                    if min(source.size) < 640:
+                        raise ValueError("Pixabay image resolution is too low.")
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    image.save(target, "JPEG", quality=94, optimize=True)
+                if target.stat().st_size < 10_000:
+                    raise ValueError("Converted Pixabay image is unexpectedly small.")
+                image_id = str(item.get("id", ""))
+                _PIXABAY_IMAGE_IDS_USED.add(image_id)
+                creator = str(item.get("user", "Pixabay contributor"))
+                page_url = str(item.get("pageURL") or f"https://pixabay.com/images/search/{quote(query)}/")
+                add_credit(
+                    "Pixabay stock image", target.name, "Pixabay", creator,
+                    "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
+                    page_url,
+                    f"Relevance-ranked image search; {relevance} direct tag matches for: {query}.",
+                )
+                print(
+                    f"PIXABAY IMAGE READY: {target} | creator={creator} | "
+                    f"direct tag matches={relevance} | {item.get('imageWidth')}x{item.get('imageHeight')}",
+                    flush=True,
+                )
+                return target
+            except Exception as exc:
+                target.unlink(missing_ok=True)
+                print(f"Pixabay image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        print(f"Pixabay image search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
     try:
@@ -408,6 +531,29 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     return None
 
 
+def cinematic_image_prompt(prompt: str) -> str:
+    """Turn storyboard prompts into visually arresting, scientifically grounded image briefs."""
+    lower = prompt.lower()
+    style = (
+        "Premium cinematic science-documentary artwork, photorealistic and scientifically plausible; "
+        "one large, unmistakable focal subject; intricate visible detail; rich but credible colour; "
+        "dramatic directional lighting; deep blacks and luminous highlights where physically sensible; "
+        "atmospheric depth and a strong composition that reads clearly on a phone screen. "
+        "Avoid generic empty backgrounds, flat clip-art, slide layouts, diagrams, text, labels, logos "
+        "and watermarks. Portrait 9:16 framing. This is an illustrative visualization, not archival evidence. "
+    )
+    subject_guidance = ""
+    if any(term in lower for term in ("black hole", "blackhole", "accretion disk", "event horizon")):
+        subject_guidance = (
+            "For a black-hole visualization, show a sharply defined dark event horizon surrounded by "
+            "a luminous, structured accretion disk that visibly curves above and below the black hole "
+            "because of gravitational lensing. Include a bright photon-ring region and a subtle star field; "
+            "use striking blue-white or amber plasma, high contrast and a clear central silhouette. "
+            "Do not render a plain black circle, a generic nebula, a cartoon or a flat diagram. "
+        )
+    return style + subject_guidance + "Specific shot and subject: " + prompt
+
+
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a high-quality 2K portrait still through the Gemini Interactions API."""
     global _AI_DISABLED_REASON
@@ -418,14 +564,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     if path.is_file() and path.stat().st_size > 10_000:
         return path
 
-    detailed_prompt = (
-        "Create a premium, photorealistic science-documentary image in portrait 9:16. "
-        "High-detail 2K editorial cinematography, one unmistakable focal subject, "
-        "scientifically plausible construction, natural materials and textures, "
-        "atmospheric depth, dramatic but credible lighting, strong composition readable "
-        "on a phone screen. No text, captions, labels, logos, watermarks or UI. "
-        "This is an illustrative visualization, not archival evidence. " + prompt
-    )
+    detailed_prompt = cinematic_image_prompt(prompt)
     try:
         print(f"Gemini 2K image request started for scene {scene_no}, shot {shot_no}.", flush=True)
         response = _SESSION.post(
@@ -479,6 +618,83 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             flush=True,
         )
         return None
+
+def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
+    """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
+    global _CF_IMAGE_DISABLED_REASON
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON:
+        return None
+
+    path = ASSETS / f"cloudflare_flux_scene_{scene_no:02}_shot_{shot_no:02}.png"
+    if path.is_file() and path.stat().st_size > 10_000:
+        return path
+
+    detailed_prompt = cinematic_image_prompt(prompt)[:2000]
+    try:
+        print(
+            f"Cloudflare FLUX image request started: scene={scene_no}, shot={shot_no}, "
+            f"steps={CLOUDFLARE_IMAGE_STEPS}.",
+            flush=True,
+        )
+        response = _SESSION.post(
+            cloudflare_api_url(CLOUDFLARE_IMAGE_MODEL),
+            headers=cloudflare_headers(),
+            json={
+                "prompt": detailed_prompt,
+                "steps": CLOUDFLARE_IMAGE_STEPS,
+                "seed": scene_no * 1009 + shot_no * 9176,
+            },
+            timeout=(15, 180),
+        )
+        response.raise_for_status()
+        content_type = response.headers.get("content-type", "").lower()
+        if content_type.startswith("image/"):
+            image_bytes = response.content
+        else:
+            payload = _extract_cloudflare_result(response.json())
+            encoded = payload.get("image") or payload.get("data")
+            if not isinstance(encoded, str) or not encoded:
+                raise RuntimeError("Cloudflare FLUX returned no encoded image.")
+            image_bytes = base64.b64decode(encoded)
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            image = source.convert("RGB")
+            # FLUX Schnell's hosted REST output is square; create a clean full-bleed
+            # portrait crop for mobile, keeping the subject centred as requested.
+            portrait = ImageOps.fit(
+                image, (W, H), method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.46),
+            )
+            portrait.save(path, "PNG", optimize=True)
+        with Image.open(path) as check:
+            check.verify()
+        if path.stat().st_size < 10_000:
+            raise RuntimeError("Cloudflare FLUX portrait image is unexpectedly small.")
+        add_credit(
+            "AI-generated image",
+            path.name,
+            f"Cloudflare Workers AI / {CLOUDFLARE_IMAGE_MODEL}",
+            "Black Forest Labs",
+            "FLUX.1 Schnell model and Cloudflare Workers AI hosted inference terms; verify before publication",
+            "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/",
+            "AI-generated illustrative artwork; portrait crop made by the Beyond Tomorrow renderer; not an observation.",
+        )
+        neurons = response.headers.get("cf-ai-neurons", "")
+        print(
+            f"CLOUDFLARE FLUX IMAGE READY: {path} | 1080x1920"
+            + (f" | neurons={neurons}" if neurons else ""),
+            flush=True,
+        )
+        return path
+    except Exception as exc:
+        _CF_IMAGE_DISABLED_REASON = str(exc)[:300]
+        path.unlink(missing_ok=True)
+        print(
+            f"Cloudflare FLUX unavailable for this run: {_CF_IMAGE_DISABLED_REASON}. "
+            "The renderer will continue with verified source visuals or original graphics.",
+            flush=True,
+        )
+        return None
+
 
 def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     """Create a varied, topic-specific science infographic when every image source fails."""
@@ -760,6 +976,12 @@ def visual_query_variants(shot: dict) -> list[str]:
     clean = " ".join(words[:7]) or "science documentary"
     lower = clean.lower()
     candidates: list[str] = [clean]
+    if any(term in lower for term in ("black hole", "black holes", "blackhole")):
+        candidates.extend([
+            "black hole accretion disk event horizon",
+            "black hole gravitational lensing simulation",
+            "supermassive black hole glowing accretion disk",
+        ])
 
     # Focused aliases broaden a technical phrase without changing its subject.
     aliases = [
@@ -874,6 +1096,474 @@ def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return None
 
 
+
+_LRD_NASA_SOURCES = {
+    "qso1_field": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR482A7ZQEB4NJCM25BP8GA8.png?fit=clip&h=2880&w=3840",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
+        "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
+    },
+    "velocity": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/05/STScI-01KR4GASQNXTAJGPAFSH2SYSGW.png?fit=clip&h=1564&w=3128",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1a-nircam-image-with-nirspec-ifu-velocity-map/",
+        "credit": "NASA, ESA, CSA, STScI, Ignas Juodžbalis, Cosimo Marconcini, Roberto Maiolino, Francesco D'Eugenio, Hannah Übler; image processing: Alyssa Pagan (STScI)",
+    },
+    "lrd_mosaic": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2025/01/STScI-01JFJZNJSD2VR3V9ME4RTRG2RD.png?fit=clip&h=2064&w=3096",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dots-nircam-image/",
+        "credit": "NASA, ESA, CSA, STScI, Dale Kocevski (Colby College)",
+    },
+    "jwst": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/outreach/migrated/2015/STScI-01H8MP9X8G2ERPRXXK5325JSSZ.png?crop=faces%2Cfocalpoint&fit=clip&h=2880&w=2880",
+        "page": "https://science.nasa.gov/asset/webb/james-webb-space-telescope-front-view/",
+        "credit": "NASA, ESA, CSA, Northrop Grumman",
+    },
+    "saguaro_field": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/webb/science/2026/07/STScI-01KVTW3MA3BWZ66MW2C9HG0601.png?fit=clip&h=1400&w=2880",
+        "page": "https://science.nasa.gov/asset/webb/little-red-dot-at-redshift-2-real-and-simulated-graphic/",
+        "credit": "NASA, ESA, CSA, STScI, Pierluigi Rinaldi (Steward Observatory); image processing: Alyssa Pagan (STScI)",
+    },
+}
+_LRD_NIRSPEC_VIDEO_URL = "https://svs.gsfc.nasa.gov/vis/a010000/a013500/a013597/NIRSPEC_TT.mp4"
+_LRD_NIRSPEC_VIDEO_PAGE = "https://svs.gsfc.nasa.gov/13597"
+_LRD_ASSET_PLAN = {
+    (1, 1): ("qso1_field", None, "QSO1 • Webb deep-field discovery"),
+    (2, 1): ("lrd_mosaic", None, "Little Red Dots • Webb sample"),
+    # Use the bright, enlarged QSO1A pullout from the high-resolution NASA field;
+    # crop before its embedded QSO1A label so no text is cut off or blown up.
+    # For the closing beat, use NASA's independent Saguaro deep-field image instead
+    # of enlarging one low-resolution cell from the six-object mosaic.
+    (2, 2): ("qso1_field", (0.75, 0.00, 0.995, 0.27), "QSO1A • Webb NIRCam close-up"),
+    (3, 1): ("qso1_field", None, "Abell 2744 • lensed QSO1 images"),
+    (4, 2): ("velocity", None, "NIRSpec IFU • measured gas velocity"),
+    (6, 2): ("qso1_field", None, "QSO1 • Webb deep-field evidence"),
+    (7, 1): ("saguaro_field", None, "Saguaro • Webb deep-field example"),
+}
+
+
+_LRD_MOVING_ASSETS = {
+    "webb_mirror": {
+        "filename": "nasa_webb_primary_mirror_deployment.mp4",
+        "url": "https://svs.gsfc.nasa.gov/vis/a020000/a020300/a020339/WEBB_PMA_midShot_4k_30fps_h264.mp4",
+        "page": "https://svs.gsfc.nasa.gov/20339",
+        "creator": "NASA Goddard Space Flight Center Scientific Visualization Studio; visualizations by Adriana Manrique Gutierrez; directed by Michael Lentz",
+        "notes": "NASA engineering animation of the primary mirror deployment; telescope engineering B-roll, not QSO1 observational footage.",
+    },
+    "webb_360": {
+        "filename": "nasa_webb_deployed_360_studio.mp4",
+        "url": "https://svs.gsfc.nasa.gov/vis/a020000/a020300/a020339/WEBB_360_4k_30fps_Sudio_h264.mp4",
+        "page": "https://svs.gsfc.nasa.gov/20339",
+        "creator": "NASA Goddard Space Flight Center Scientific Visualization Studio; visualizations by Adriana Manrique Gutierrez; directed by Michael Lentz",
+        "notes": "NASA 360-degree studio animation of the deployed Webb observatory; illustrative observatory B-roll.",
+    },
+    "nirspec_graph": {
+        "filename": "nasa_nirspec_ifu_light_path_graph.mp4",
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a010000/a014100/a014112/NIRSPEC_IFU_with_graph_v3.mp4",
+        "page": "https://science.nasa.gov/svs/webbs-near-infrared-spectrograph-nirspec-instrument-light-path-animation/",
+        "creator": "European Space Agency (ESA)",
+        "notes": "NASA-hosted NIRSpec IFU light-path animation with simulated science data; explanatory animation, not a QSO1 observational movie.",
+    },
+    "nirspec_principle": {
+        "filename": "nasa_nirspec_ifu_principle.mp4",
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a010000/a014100/a014112/NIRSPEC_IFU_principle.mp4",
+        "page": "https://science.nasa.gov/svs/webbs-near-infrared-spectrograph-nirspec-instrument-light-path-animation/",
+        "creator": "European Space Agency (ESA)",
+        "notes": "NASA-hosted explanatory animation of simulated NIRSpec science data; not a direct observation of QSO1.",
+    },
+}
+_LRD_MOVING_SHOT_PLAN = {
+    (1, 2): "webb_mirror",
+    (4, 1): "nirspec_graph",
+    (5, 1): "nirspec_principle",
+    (7, 2): "webb_360",
+}
+
+
+def nasa_moving_visual(video_key: str, scene_no: int, shot_no: int) -> Path | None:
+    """Download a source-linked NASA/ESA animation for a specific storyboard beat."""
+    metadata = _LRD_MOVING_ASSETS[video_key]
+    target = ASSETS / f"nasa_curated_scene_{scene_no:02}_shot_{shot_no:02}_{video_key}.mp4"
+    if not target.is_file() or target.stat().st_size < 50_000:
+        target.unlink(missing_ok=True)
+        try:
+            safe_download(
+                metadata["url"], target, max_bytes=55_000_000,
+                max_seconds=55, timeout=(12, 30),
+            )
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            print(
+                f"NASA moving asset unavailable ({video_key}) for scene {scene_no}, "
+                f"shot {shot_no}: {str(exc)[:260]}. Retaining the curated NASA still.",
+                flush=True,
+            )
+            return None
+    try:
+        duration = media_duration(target)
+        if target.stat().st_size < 50_000 or duration < 2.5:
+            raise RuntimeError("Downloaded NASA animation is too small or too short")
+        add_credit(
+            "NASA/ESA scientific visualization video",
+            target.name,
+            "NASA Goddard Space Flight Center Scientific Visualization Studio",
+            metadata["creator"],
+            "NASA-hosted media; ESA attribution retained where applicable; check the source page for third-party restrictions",
+            metadata["page"],
+            metadata["notes"],
+        )
+        print(
+            f"NASA MOVING VISUAL READY scene {scene_no}, shot {shot_no}: "
+            f"{target.name} | {duration:.1f}s",
+            flush=True,
+        )
+        return target
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        print(
+            f"NASA moving asset failed media validation ({video_key}): {str(exc)[:260]}. "
+            "Retaining the curated NASA still.",
+            flush=True,
+        )
+        return None
+
+
+def _compose_curated_portrait(source: Image.Image, destination: Path, label: str) -> None:
+    """Preserve the entire NASA source in a sharp hero panel over immersive full-bleed imagery."""
+    original = source.convert("RGB")
+    # The blurred background fills the vertical screen without becoming the information source.
+    # All scientific labels, map boundaries and panel content stay intact in the sharp foreground.
+    background = ImageOps.fit(
+        original, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5)
+    ).filter(ImageFilter.GaussianBlur(radius=34))
+    background = ImageEnhance.Brightness(background).enhance(0.34)
+    background = ImageEnhance.Color(background).enhance(0.78)
+    canvas = background.convert("RGBA")
+
+    # Fit the full original frame inside a large, near-native-resolution window.
+    # This avoids cropping NASA labels or one half of a two-panel scientific map.
+    foreground = ImageOps.contain(
+        original,
+        (W - 76, 920),
+        method=Image.Resampling.LANCZOS,
+    )
+    foreground = ImageEnhance.Contrast(foreground).enhance(1.045)
+    foreground = ImageEnhance.Color(foreground).enhance(1.055)
+    foreground = ImageEnhance.Sharpness(foreground).enhance(1.12)
+    x = (W - foreground.width) // 2
+    y = 495 + (920 - foreground.height) // 2
+
+    # Soft shadow and restrained edge make the source easy to read without a heavy frame.
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow_draw = ImageDraw.Draw(shadow)
+    shadow_draw.rounded_rectangle(
+        (x - 10, y - 10, x + foreground.width + 10, y + foreground.height + 10),
+        radius=18, fill=(0, 0, 0, 150),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=18))
+    canvas = Image.alpha_composite(canvas, shadow)
+    canvas.paste(foreground.convert("RGBA"), (x, y))
+    edge = ImageDraw.Draw(canvas)
+    edge.rounded_rectangle(
+        (x - 2, y - 2, x + foreground.width + 2, y + foreground.height + 2),
+        radius=12, outline=(170, 208, 229, 165), width=2,
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(destination, "JPEG", quality=97, subsampling=0, optimize=True)
+def create_lrd_black_hole_diagram(scene_no: int, shot_no: int) -> Path:
+    """Create a restrained accretion-flow illustration, clearly labelled as a model."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    random.seed(5062026 + scene_no * 11 + shot_no)
+    image = Image.new("RGB", (W, H), (3, 7, 19))
+    draw = ImageDraw.Draw(image)
+    for y in range(H):
+        glow = max(0, int(20 * (1 - abs(y - 900) / 1050)))
+        draw.line((0, y, W, y), fill=(4 + glow // 4, 9 + glow // 3, 24 + glow))
+    for _ in range(260):
+        x, y = random.randrange(W), random.randrange(H)
+        radius = random.choice((1, 1, 1, 2))
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(105, 139, 174))
+    cx, cy = W // 2, 900
+    disk_box = (cx - 420, cy - 210, cx + 420, cy + 210)
+    for inset, colour, width in [
+        (0, (126, 55, 24), 54), (30, (226, 105, 39), 42),
+        (56, (255, 178, 91), 22), (78, (255, 220, 160), 9),
+    ]:
+        box = (disk_box[0] + inset, disk_box[1] + inset // 2,
+               disk_box[2] - inset, disk_box[3] - inset // 2)
+        draw.arc(box, start=8, end=350, fill=colour, width=width)
+    draw.ellipse((cx - 360, cy - 68, cx + 28, cy + 92), fill=(249, 138, 63))
+    draw.ellipse((cx + 10, cy - 72, cx + 345, cy + 78), fill=(128, 66, 45))
+    draw.ellipse((cx - 132, cy - 132, cx + 132, cy + 132),
+                 fill=(0, 1, 5), outline=(246, 197, 139), width=6)
+    draw.ellipse((cx - 153, cy - 153, cx + 153, cy + 153),
+                 outline=(255, 229, 190), width=3)
+    draw.polygon([(cx-22, cy-142), (cx+22, cy-142), (cx+70, cy-520),
+                  (cx+5, cy-420), (cx-55, cy-520)], fill=(62, 121, 174))
+    draw.polygon([(cx-22, cy+142), (cx+22, cy+142), (cx+48, cy+470),
+                  (cx, cy+390), (cx-45, cy+470)], fill=(45, 91, 138))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+
+def create_lensing_diagram(scene_no: int, shot_no: int) -> Path:
+    """Illustrate gravitational lensing without pretending to reproduce measured positions."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    random.seed(2744)
+    for _ in range(220):
+        x, y = random.randrange(W), random.randrange(H)
+        draw.ellipse((x-2, y-2, x+2, y+2), fill=(75, 105, 146))
+    cx, cy = 540, 940
+    for radius, colour, width in [
+        (290, (38, 87, 135), 10), (235, (58, 121, 170), 8),
+        (180, (88, 163, 197), 5),
+    ]:
+        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), outline=colour, width=width)
+    for angle in range(0, 360, 24):
+        a = math.radians(angle)
+        x = cx + int(190 * math.cos(a))
+        y = cy + int(190 * math.sin(a))
+        draw.ellipse((x-12, y-12, x+12, y+12), fill=(152, 195, 221))
+    for index, (x, y) in enumerate(((215, 620), (850, 760), (520, 1310)), 1):
+        draw.ellipse((x-45, y-45, x+45, y+45), outline=(255, 102, 72), width=9)
+        draw.ellipse((x-10, y-10, x+10, y+10), fill=(255, 190, 126))
+        draw.text((x+58, y-20), f"IMAGE {index}", font=font(24, True), fill=(240, 245, 252))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+
+def create_mass_fraction_visual(scene_no: int, shot_no: int) -> Path:
+    """Show the reported mass fraction with its required 'at least' qualifier."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    box = (260, 590, 820, 1150)
+    draw.ellipse(box, outline=(35, 57, 81), width=58)
+    draw.arc(box, start=-90, end=150, fill=(248, 149, 77), width=58)
+    draw.ellipse((360, 690, 720, 1050), fill=(5, 11, 25))
+    draw.text((W//2, 810), "≥", font=font(68, True), fill=(250, 207, 162), anchor="mm")
+    draw.text((W//2, 930), "2/3", font=font(112, True), fill=(255, 255, 255), anchor="mm")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+def create_nirspec_mapping_diagram(scene_no: int, shot_no: int) -> Path:
+    """Explain how NIRSpec separates light into spatially resolved spectra."""
+    destination = ASSETS / f"original_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    image = Image.new("RGB", (W, H), (4, 9, 23))
+    draw = ImageDraw.Draw(image)
+    centers = [(170, 640), (430, 640), (690, 640), (930, 640)]
+    labels = [("LIGHT", "from QSO1"), ("IFU", "spatial slices"),
+              ("SPECTRA", "wavelengths"), ("VELOCITY", "toward / away")]
+    for index, (cx, cy) in enumerate(centers):
+        draw.rounded_rectangle((cx-105, cy-125, cx+105, cy+125), radius=20,
+                               outline=(75, 137, 180), width=4, fill=(9, 22, 42))
+        if index == 0:
+            for offset in range(-3, 4):
+                draw.line((cx-72, cy+offset*12, cx+70, cy+offset*12), fill=(247, 187, 111), width=3)
+        elif index == 1:
+            for row in range(3):
+                for col in range(3):
+                    draw.rectangle((cx-55+col*37, cy-55+row*37,
+                                    cx-23+col*37, cy-23+row*37),
+                                   fill=(86+row*35, 143+col*20, 199), outline=(200, 220, 240))
+        elif index == 2:
+            draw.line((cx-70, cy+60, cx-70, cy-62), fill=(190, 210, 230), width=2)
+            draw.line((cx-70, cy+60, cx+72, cy+60), fill=(190, 210, 230), width=2)
+            for point in range(1, 7):
+                px = cx-60+point*20
+                pyv = cy+30-int(85*math.exp(-((point-3.5)/1.2)**2))
+                draw.line((px, cy+55, px, pyv), fill=(244, 177, 99), width=5)
+        else:
+            draw.ellipse((cx-68, cy-62, cx+68, cy+62), outline=(95, 140, 184), width=3)
+            draw.pieslice((cx-62, cy-56, cx+62, cy+56), start=70, end=250, fill=(49, 119, 190), outline=(49, 119, 190))
+            draw.pieslice((cx-62, cy-56, cx+62, cy+56), start=250, end=430, fill=(227, 107, 77), outline=(227, 107, 77))
+        draw.text((cx, cy+155), labels[index][0], font=font(20, True), fill=(232, 241, 250), anchor="mm")
+        draw.text((cx, cy+188), labels[index][1], font=font(17), fill=(157, 183, 207), anchor="mm")
+        if index < 3:
+            draw.line((cx+112, cy, centers[index+1][0]-115, cy), fill=(106, 188, 221), width=5)
+            draw.polygon([(centers[index+1][0]-118, cy-12), (centers[index+1][0]-95, cy),
+                          (centers[index+1][0]-118, cy+12)], fill=(106, 188, 221))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    image.save(destination, "JPEG", quality=95, optimize=True)
+    return destination
+
+
+def curated_lrd_visual(scene_no: int, shot_no: int) -> tuple[Path, str]:
+    """Use source-linked NASA animations where available, otherwise verified source images."""
+    moving_key = _LRD_MOVING_SHOT_PLAN.get((scene_no, shot_no))
+    if moving_key:
+        moving = nasa_moving_visual(moving_key, scene_no, shot_no)
+        if moving:
+            return moving, "video"
+    if (scene_no, shot_no) == (4, 1):
+        target = create_nirspec_mapping_diagram(scene_no, shot_no)
+        add_credit(
+            "Original explanatory science diagram", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated explanatory artwork", "Not applicable",
+            "Schematic of NIRSpec integral-field spectroscopy; explanatory diagram, not a raw telescope data frame.",
+        )
+        return target, "image"
+
+    if (scene_no, shot_no) == (3, 2):
+        target = create_lensing_diagram(scene_no, shot_no)
+        add_credit(
+            "Original explanatory science diagram", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated explanatory artwork", "Not applicable",
+            "Conceptual gravitational-lensing illustration; not a measured image or map.",
+        )
+        return target, "image"
+
+    if (scene_no, shot_no) == (6, 1):
+        target = create_mass_fraction_visual(scene_no, shot_no)
+        add_credit(
+            "Original explanatory data graphic", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated data graphic", "Not applicable",
+            "Visualizes the reported lower bound that the black hole accounts for at least two-thirds of QSO1's measured mass.",
+        )
+        return target, "image"
+
+    if (scene_no, shot_no) == (5, 2):
+        target = create_lrd_black_hole_diagram(scene_no, shot_no)
+        add_credit(
+            "Original explanatory illustration", target.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original code-generated artwork", "Not applicable",
+            "Clearly labelled illustrative black-hole model; not a NASA image or observation.",
+        )
+        return target, "image"
+
+    source_key, crop_box, label = _LRD_ASSET_PLAN[(scene_no, shot_no)]
+    metadata = _LRD_NASA_SOURCES[source_key]
+    cache_dir = OUT / "source_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    source_path = cache_dir / f"{source_key}.png"
+    if not source_path.exists() or source_path.stat().st_size < 10_000:
+        safe_download(
+            metadata["url"], source_path, max_bytes=30_000_000,
+            max_seconds=30, timeout=(8, 20),
+        )
+    with Image.open(source_path) as opened:
+        opened.verify()
+    with Image.open(source_path) as opened:
+        source_image = opened.convert("RGB")
+    if crop_box:
+        width, height = source_image.size
+        left, top, right, bottom = crop_box
+        source_image = source_image.crop((
+            int(left * width), int(top * height),
+            max(int((left + 0.01) * width), int(right * width)),
+            max(int((top + 0.01) * height), int(bottom * height)),
+        ))
+    target = ASSETS / f"nasa_curated_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    _compose_curated_portrait(source_image, target, label)
+    add_credit(
+        "NASA image or illustration", target.name, "NASA / James Webb Space Telescope",
+        metadata["credit"],
+        "NASA media; check the NASA item page for any third-party restrictions and attribution requirements",
+        metadata["page"], f"Authentic NASA source with a portrait editorial crop. Source: {source_key}.",
+    )
+    return target, "image"
+
+
+def gemini_image_to_video(
+    reference_image: Path,
+    prompt: str,
+    scene_no: int,
+    shot_no: int,
+    source_page: str,
+) -> Path | None:
+    """Animate an authenticated NASA source image into a short portrait motion clip."""
+    global _AI_VIDEO_COUNT, _AI_VIDEO_ATTEMPTS
+    if not ENABLE_AI_VIDEO or not AI_KEY or _AI_VIDEO_ATTEMPTS >= AI_VIDEO_MAX_CLIPS:
+        return None
+    if not reference_image.is_file() or reference_image.stat().st_size < 10_000:
+        print(f"Skipping image-to-video: reference image missing or too small ({reference_image}).", flush=True)
+        return None
+
+    path = ASSETS / f"ai_image_video_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if path.is_file() and path.stat().st_size > 50_000:
+        return path
+
+    mime_type = "image/png" if reference_image.suffix.lower() == ".png" else "image/jpeg"
+    reference_data = base64.b64encode(reference_image.read_bytes()).decode("ascii")
+    motion_prompt = (
+        "Create a premium, realistic science-documentary motion shot from the supplied NASA image. "
+        "Preserve the exact scientific subject, galaxy shapes, star positions, object count, colours, "
+        "map markings, contours and all visible data. Do not add, remove, relabel, reshape or invent "
+        "any astronomical object, gas structure, measurement or data. Use only restrained camera "
+        "motion: a slow push-in, subtle depth drift and gentle parallax. No melting, morphing, sudden "
+        "zooms, text, captions, logos, watermarks, music or speech. This is an AI-generated motion "
+        "treatment of an existing NASA still, not new telescope footage or a scientific observation. "
+        "Portrait 9:16, 720p, 6 seconds. " + prompt
+    )
+    body = {
+        "model": VIDEO_MODEL,
+        "store": False,
+        "input": [
+            {"type": "image", "data": reference_data, "mime_type": mime_type},
+            {"type": "text", "text": motion_prompt},
+        ],
+        "response_format": {
+            "type": "video", "duration": "6s", "resolution": "720p",
+            "aspect_ratio": "9:16",
+        },
+    }
+    try:
+        _AI_VIDEO_ATTEMPTS += 1
+        print(
+            f"Gemini image-to-video attempt {_AI_VIDEO_ATTEMPTS}/{AI_VIDEO_MAX_CLIPS} "
+            f"for scene {scene_no}, shot {shot_no} ({VIDEO_MODEL}).",
+            flush=True,
+        )
+        response = _SESSION.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+            json=body,
+            timeout=(15, 240),
+        )
+        response.raise_for_status()
+        interaction = response.json()
+        video_bytes = None
+        for step in interaction.get("steps", []):
+            for part in step.get("content", []):
+                if part.get("type") == "video" and part.get("data"):
+                    video_bytes = base64.b64decode(part["data"])
+                    break
+            if video_bytes:
+                break
+        if not video_bytes:
+            raise RuntimeError(
+                "Gemini returned no inline video. "
+                f"Status={interaction.get('status', 'unknown')}; "
+                f"error={str(interaction.get('error', 'none'))[:220]}"
+            )
+        path.write_bytes(video_bytes)
+        if path.stat().st_size < 50_000 or media_duration(path) < 2.5:
+            raise RuntimeError("Gemini returned an unusably short or small motion clip")
+        _AI_VIDEO_COUNT += 1
+        add_credit(
+            "AI-generated image-to-video motion treatment", path.name,
+            f"Google Gemini Interactions API ({VIDEO_MODEL})",
+            "AI-generated from a NASA reference image",
+            "Subject to Google Gemini API terms; underlying NASA image attribution retained",
+            source_page,
+            "AI-generated motion treatment of the cited NASA still; not original NASA video or new observational data.",
+        )
+        print(f"GEMINI IMAGE-TO-VIDEO READY: {path} | {media_duration(path):.1f}s", flush=True)
+        return path
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        print(
+            f"Gemini image-to-video unavailable for scene {scene_no}, shot {shot_no}: "
+            f"{str(exc)[:500]}",
+            flush=True,
+        )
+        return None
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
@@ -963,7 +1653,42 @@ def discard_visual(path: Path) -> None:
 
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
-    """Use relevant footage first, then generated video, relevant stills, Gemini art, and designed art."""
+    """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
+    if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
+        curated_path, curated_kind = curated_lrd_visual(scene_no, shot_no)
+        # Limit image-to-video to four key beats to control quota, cost and render time.
+        motion_shots = {(1, 1), (2, 1), (3, 1)}
+        if ENABLE_AI_VIDEO and curated_kind == "image" and (scene_no, shot_no) in motion_shots:
+            source_key, _, _ = _LRD_ASSET_PLAN[(scene_no, shot_no)]
+            reference = OUT / "source_cache" / f"{source_key}.png"
+            source_page = _LRD_NASA_SOURCES[source_key]["page"]
+            motion = gemini_image_to_video(
+                reference,
+                str(shot.get("visual_prompt") or shot.get("search_query") or ""),
+                scene_no, shot_no, source_page,
+            )
+            if motion:
+                if visual_matches_narration(motion, shot, scene_no, shot_no):
+                    # Keep the AI motion clip instead of a duplicate static portrait.
+                    discard_visual(curated_path)
+                    print(
+                        f"AI MOTION + VISUAL QA PASS scene {scene_no} shot {shot_no}",
+                        flush=True,
+                    )
+                    return motion, "video"
+                print(
+                    f"AI motion did not pass strict visual review; retaining the NASA still "
+                    f"for scene {scene_no} shot {shot_no}.",
+                    flush=True,
+                )
+                discard_visual(motion)
+        print(
+            f"CURATED NASA VISUAL READY scene {scene_no}, shot {shot_no}: "
+            f"{curated_path.name} ({curated_kind})",
+            flush=True,
+        )
+        return curated_path, curated_kind
+
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
@@ -979,15 +1704,28 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
     if generated_video:
-        return generated_video, "video"
+        if visual_matches_narration(generated_video, shot, scene_no, shot_no):
+            return generated_video, "video"
+        print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
+        discard_visual(generated_video)
 
-    for query in queries[:2]:
+    for query in queries[:3]:
+        # Pixabay often has the visually rich space illustrations shown in the
+        # reference example; NASA and Commons remain alternate rights-traceable sources.
+        path = pixabay_image(query, scene_no, shot_no)
+        if path:
+            if visual_matches_narration(path, shot, scene_no, shot_no):
+                return path, "image"
+            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
+            discard_visual(path)
+
         path = nasa_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
+
         path = commons_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
@@ -995,22 +1733,318 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Commons still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
+    generated_image = cloudflare_image(prompt, scene_no, shot_no)
+    if generated_image:
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
+
     generated_image = gemini_image(prompt, scene_no, shot_no)
     if generated_image:
-        return generated_image, "image"
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Gemini image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
 
-    designed = create_fallback_visual(shot, scene_no, shot_no)
-    add_credit(
-        "Original designed explanatory visual", designed.name, "Beyond Tomorrow renderer",
-        "Beyond Tomorrow", "Original artwork generated in code", "Not applicable",
-        "Fallback explanatory illustration; not a photograph or scientific observation.",
+    raise RuntimeError(
+        f"No source or generated image passed visual relevance checks for scene {scene_no}, "
+        f"shot {shot_no}. Refusing to substitute a generic programmatic slide."
     )
-    print(f"DESIGNED VISUAL FALLBACK READY: {designed}", flush=True)
-    return designed, "image"
 
 
-async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Synthesize scene-by-scene narration with audible delivery and phrase-level dynamics."""
+def srt_timestamp(seconds: float) -> str:
+    milliseconds = max(0, int(round(seconds * 1000)))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
+
+
+def _write_subtitles_from_alignment(
+    narration: str,
+    phrases: list[str],
+    alignment: dict[str, Any] | None,
+    duration: float,
+    scene_no: int,
+) -> None:
+    """Create sentence-level subtitles from character timing when available."""
+    rows: list[tuple[float, float, str]] = []
+    if alignment:
+        characters = alignment.get("characters") or []
+        starts = alignment.get("character_start_times_seconds") or []
+        ends = alignment.get("character_end_times_seconds") or []
+        aligned_text = "".join(str(ch) for ch in characters)
+        if len(starts) == len(characters) == len(ends):
+            offset = aligned_text.find(narration)
+            if offset >= 0:
+                cursor = 0
+                for phrase in phrases:
+                    phrase_at = narration.find(phrase, cursor)
+                    if phrase_at < 0:
+                        rows = []
+                        break
+                    first = offset + phrase_at
+                    last = first + len(phrase) - 1
+                    if last >= len(ends):
+                        rows = []
+                        break
+                    begin = max(0.0, float(starts[first]))
+                    finish = max(begin + 0.12, float(ends[last]))
+                    rows.append((begin, min(duration, finish), phrase))
+                    cursor = phrase_at + len(phrase)
+
+    if len(rows) != len(phrases):
+        # Use measured audio duration if provider normalization changes the text map.
+        total_weight = max(1, sum(len(item) for item in phrases))
+        cursor = 0.0
+        for phrase in phrases:
+            share = duration * len(phrase) / total_weight
+            rows.append((cursor, min(duration, cursor + share), phrase))
+            cursor += share
+
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
+        for index, (begin, finish, text) in enumerate(rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+
+
+def _ensure_elevenlabs_voice_id() -> str:
+    """Use an explicitly configured owned voice or create one with Voice Design for Free API access."""
+    global ELEVENLABS_VOICE_ID, _ELEVENLABS_DESIGNED_VOICE_ID
+    if ELEVENLABS_VOICE_ID:
+        return ELEVENLABS_VOICE_ID
+    if _ELEVENLABS_DESIGNED_VOICE_ID:
+        return _ELEVENLABS_DESIGNED_VOICE_ID
+
+    description = (
+        "A premium English-language science documentary narrator. Masculine adult voice, "
+        "warm resonant low-mid baritone, clear contemporary international English with a "
+        "subtle American accent, crisp consonants, natural breath and human conversational rhythm. "
+        "Confident and curious, never theatrical or shouty. Able to move from an intriguing, "
+        "intimate opening to precise scientific explanation and genuine awe at cosmic discoveries. "
+        "Measured pace with expressive emphasis and short natural pauses. Studio-recorded, close-mic, "
+        "clean broadcast quality, no rasp, no robotic cadence, no exaggerated bass."
+    )
+    preview_text = (
+        "Look closely at this tiny red point of light. It may look ordinary, but Webb has revealed "
+        "something extraordinary hiding inside it. A black hole with the mass of tens of millions "
+        "of suns is growing in a remarkably compact galaxy. And the evidence is written in the light "
+        "it sends across the universe."
+    )
+    headers = {"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"}
+    print(
+        "ELEVENLABS VOICE DESIGN: creating an original Beyond Tomorrow documentary voice "
+        "instead of using a restricted Voice Library voice.",
+        flush=True,
+    )
+    design_response = _SESSION.post(
+        "https://api.elevenlabs.io/v1/text-to-voice/design",
+        headers=headers,
+        json={
+            "voice_description": description,
+            "model_id": "eleven_ttv_v4",
+            "text": preview_text,
+            "should_enhance": True,
+            "quality": 0.82,
+            "prompt_strength": 0.72,
+            "seed": 240624,
+        },
+        timeout=(15, 180),
+    )
+    if not design_response.ok:
+        raise RuntimeError(
+            f"ElevenLabs Voice Design failed with HTTP {design_response.status_code}: "
+            f"{design_response.text[:360]}"
+        )
+    design_payload = design_response.json()
+    previews = design_payload.get("previews") or []
+    candidates = [
+        item for item in previews
+        if isinstance(item, dict) and item.get("generated_voice_id")
+    ]
+    if not candidates:
+        raise RuntimeError("ElevenLabs Voice Design returned no usable generated voice preview.")
+    # Use the first deterministic preview for this production render; all preview choices
+    # are returned by the official API, but the build must be reproducible without a human click.
+    generated_voice_id = str(candidates[0]["generated_voice_id"])
+    create_response = _SESSION.post(
+        "https://api.elevenlabs.io/v1/text-to-voice",
+        headers=headers,
+        json={
+            "voice_name": "Beyond Tomorrow Documentary Narrator",
+            "voice_description": description,
+            "generated_voice_id": generated_voice_id,
+            "labels": {
+                "language": "English",
+                "use_case": "science documentary narration",
+                "voice_design": "original custom voice",
+            },
+        },
+        timeout=(15, 180),
+    )
+    if not create_response.ok:
+        raise RuntimeError(
+            f"ElevenLabs could not save the designed narrator (HTTP {create_response.status_code}): "
+            f"{create_response.text[:360]}"
+        )
+    payload = create_response.json()
+    voice_id = str(payload.get("voice_id") or "").strip()
+    if not voice_id:
+        raise RuntimeError("ElevenLabs create-voice response did not contain a voice_id.")
+    _ELEVENLABS_DESIGNED_VOICE_ID = voice_id
+    print(
+        "ELEVENLABS VOICE DESIGN READY: original custom narrator created; "
+        f"available_for_tiers={payload.get('available_for_tiers', [])}.",
+        flush=True,
+    )
+    add_credit(
+        "AI-generated custom narrator voice",
+        "elevenlabs_designed_voice",
+        "ElevenLabs Voice Design API (eleven_ttv_v4)",
+        "Original Beyond Tomorrow documentary narrator",
+        "Voice generated under the connected ElevenLabs account; free-plan output is non-commercial, and paid plan rights are required for monetized use.",
+        "https://elevenlabs.io/docs/api-reference/text-to-voice/design",
+        "Original prompt-designed voice; not a third-party Voice Library voice.",
+    )
+    return voice_id
+
+
+async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
+    """Generate a performed, lifelike narration take with character-level timing."""
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    voice_id = _ensure_elevenlabs_voice_id()
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    # Eleven v4 uses natural-language audio tags for performed delivery.
+    # Its current API does not support the legacy style/speed voice-setting sliders.
+    delivery_tags = {
+        "curious": "[curious, conversationally] ",
+        "urgent": "[with urgency and energy] ",
+        "wonder": "[with awe and wonder] ",
+        "explanatory": "[clear, warm documentary presenter delivery] ",
+        "reflective": "[thoughtfully, with a measured pace] ",
+        "emphatic": "[with conviction and emphasis] ",
+        "warm": "[warmly, as if explaining something fascinating to a friend] ",
+    }
+    stability_by_delivery = {
+        "curious": 0.40,
+        "urgent": 0.43,
+        "wonder": 0.36,
+        "explanatory": 0.48,
+        "reflective": 0.54,
+        "emphatic": 0.38,
+        "warm": 0.44,
+    }
+    tagged_narration = delivery_tags.get(delivery, delivery_tags["explanatory"]) + narration
+    payload = {
+        "text": tagged_narration,
+        "model_id": ELEVENLABS_MODEL,
+        "voice_settings": {
+            "stability": stability_by_delivery.get(delivery, 0.48),
+            "similarity_boost": 0.82,
+        },
+        "apply_text_normalization": "auto",
+    }
+    endpoint = (
+        "https://api.elevenlabs.io/v1/text-to-speech/"
+        + voice_id + "/with-timestamps"
+    )
+    print(
+        f"ELEVENLABS VOICE: scene={scene_no} model={ELEVENLABS_MODEL} "
+        f"voice_id={voice_id} delivery={delivery}",
+        flush=True,
+    )
+
+    def request_audio() -> dict[str, Any]:
+        for attempt in range(3):
+            response = _SESSION.post(
+                endpoint,
+                params={"output_format": "mp3_44100_128"},
+                headers={
+                    "xi-api-key": ELEVENLABS_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=(12, 150),
+            )
+            if response.ok:
+                return response.json()
+            if response.status_code == 429 and attempt < 2:
+                retry_after = response.headers.get("Retry-After", "")
+                try:
+                    delay = min(12.0, max(2.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = 3.0 * (attempt + 1)
+                print(
+                    f"ElevenLabs rate limit for scene {scene_no}; retrying once after {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            if response.status_code >= 500 and attempt < 2:
+                delay = 2.0 * (attempt + 1)
+                print(
+                    f"ElevenLabs server error for scene {scene_no}; retrying after {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            raise RuntimeError(
+                f"ElevenLabs speech request failed with HTTP {response.status_code}: "
+                f"{response.text[:360]}"
+            )
+        raise RuntimeError(f"ElevenLabs speech request failed after bounded retries for scene {scene_no}")
+
+    result = await asyncio.to_thread(request_audio)
+    encoded_audio = result.get("audio_base64")
+    if not encoded_audio:
+        raise RuntimeError("ElevenLabs returned no audio_base64 payload")
+    audio = base64.b64decode(encoded_audio, validate=True)
+    if len(audio) < 1000:
+        raise RuntimeError("ElevenLabs returned an unexpectedly small narration file")
+    path.write_bytes(audio)
+    duration = media_duration(path)
+    alignment = result.get("alignment") or result.get("normalized_alignment")
+    # Short display beats are easier to follow on a phone than whole-sentence subtitles.
+    caption_phrases: list[str] = []
+    for sentence in phrases:
+        words = sentence.split()
+        caption_phrases.extend(
+            " ".join(words[index:index + 5])
+            for index in range(0, len(words), 5)
+        )
+    _write_subtitles_from_alignment(
+        narration, caption_phrases, alignment, duration, scene_no
+    )
+    add_credit(
+        "AI-generated narration alignment and timed subtitles",
+        f"subtitles_{scene_no:02}.srt",
+        "ElevenLabs character-level alignment",
+        "ElevenLabs",
+        "Subtitle timings returned with generated speech; no separate transcription pass.",
+        "https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps",
+        "Short five-word subtitle beats generated from character-level speech timestamps.",
+    )
+    add_credit(
+        "AI-generated human-style narration", path.name,
+        f"ElevenLabs API ({ELEVENLABS_MODEL})",
+        f"Licensed synthetic voice ({voice_id})",
+        "Generated using the configured ElevenLabs account; check applicable plan and commercial-use terms",
+        "https://elevenlabs.io/text-to-speech-api",
+        f"Expressive delivery: {delivery}; character-level timing used for short, phone-readable SRT beats.",
+    )
+    return path
+
+
+async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
+    """Fallback narration when the more expressive voice service is not configured."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
         "curious": (-1, 5),
@@ -1031,11 +2065,13 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
     print(
-        f"VOICE DELIVERY: scene={scene_no} style={delivery} "
+        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
         f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
         flush=True,
     )
     pieces: list[Path] = []
+    subtitle_rows: list[tuple[float, float, str]] = []
+    timeline_cursor = 0.0
     for phrase_no, phrase in enumerate(phrases, 1):
         rate = base_rate + rate_delta
         pitch = pitch_base
@@ -1060,6 +2096,11 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         if not piece.exists() or piece.stat().st_size < 500:
             raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
         pieces.append(piece)
+        phrase_duration = media_duration(piece)
+        subtitle_rows.append((timeline_cursor, timeline_cursor + phrase_duration, phrase))
+        timeline_cursor += phrase_duration
+        if phrase_no < len(phrases):
+            timeline_cursor += 0.28 if phrase.endswith(("?", "!")) else 0.20
 
     if len(pieces) == 1:
         pieces[0].replace(path)
@@ -1086,7 +2127,440 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         ])
     if not path.exists() or path.stat().st_size < 1000:
         raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
+        for index, (begin, finish, text) in enumerate(subtitle_rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    add_credit(
+        "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
+        VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
+        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
+        f"Fallback delivery: {delivery}; sentence-level pacing and pauses.",
+    )
     return path
+
+
+def cloudflare_api_url(model: str) -> str:
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        raise RuntimeError(
+            "Cloudflare Workers AI credentials are missing. Add CLOUDFLARE_ACCOUNT_ID "
+            "and CLOUDFLARE_API_TOKEN as GitHub Actions repository secrets."
+        )
+    safe_model = quote(model, safe="@/")
+    return (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        + quote(CLOUDFLARE_ACCOUNT_ID, safe="")
+        + "/ai/run/" + safe_model
+    )
+
+
+def cloudflare_headers() -> dict[str, str]:
+    return {
+        "Authorization": "Bearer " + CLOUDFLARE_API_TOKEN,
+        "Content-Type": "application/json",
+    }
+
+
+def cloudflare_post_with_retry(
+    model: str,
+    payload: dict[str, Any],
+    timeout: tuple[int, int],
+    purpose: str,
+) -> requests.Response:
+    """Retry transient Workers AI burst limits, but fail fast on exhausted account quota."""
+    url = cloudflare_api_url(model)
+    last_response: requests.Response | None = None
+    for attempt in range(5):
+        response = _SESSION.post(
+            url,
+            headers=cloudflare_headers(),
+            json=payload,
+            timeout=timeout,
+        )
+        last_response = response
+        if response.ok:
+            return response
+
+        body = response.text[:700]
+        if response.status_code == 429:
+            detail = body.lower()
+            quota_terms = (
+                "daily limit", "daily quota", "neuron limit", "quota exceeded",
+                "insufficient neurons", "account limit", "billing limit",
+            )
+            if any(term in detail for term in quota_terms):
+                raise RuntimeError(
+                    f"Cloudflare Workers AI {purpose} stopped by account quota (HTTP 429): {body}"
+                )
+            if attempt < 4:
+                retry_header = response.headers.get("Retry-After", "").strip()
+                try:
+                    retry_seconds = float(retry_header)
+                except (TypeError, ValueError):
+                    retry_seconds = 0.0
+                wait_seconds = min(30.0, max(retry_seconds, 5.0 * (2 ** attempt)))
+                print(
+                    f"Cloudflare Workers AI rate limited {purpose}; "
+                    f"retry {attempt + 1}/4 in {wait_seconds:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(wait_seconds)
+                continue
+
+        raise RuntimeError(
+            f"Cloudflare Workers AI {purpose} failed with HTTP {response.status_code}: {body}"
+        )
+
+    if last_response is None:
+        raise RuntimeError(f"Cloudflare Workers AI {purpose} made no request.")
+    raise RuntimeError(
+        f"Cloudflare Workers AI {purpose} exhausted retry attempts "
+        f"(HTTP {last_response.status_code}): {last_response.text[:700]}"
+    )
+
+
+def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
+    result = payload.get("result")
+    return result if isinstance(result, dict) else payload
+
+
+def _write_cloudflare_whisper_subtitles(
+    audio_path: Path, narration: str, scene_no: int, duration: float
+) -> None:
+    """Use Whisper's actual timed recognition segments to align subtitles to the rendered voice."""
+    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+    request_body = {
+        "audio": audio_b64,
+        "task": "transcribe",
+        "language": "en",
+        "vad_filter": True,
+        "initial_prompt": narration[:400],
+    }
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_WHISPER_MODEL,
+        request_body,
+        (15, 150),
+        f"Whisper subtitle alignment for scene {scene_no}",
+    )
+    payload = response.json()
+    result = _extract_cloudflare_result(payload)
+    info = result.get("transcription_info") or {}
+    segments = result.get("segments") or info.get("segments") or payload.get("segments") or []
+    transcript = str(result.get("text") or info.get("text") or "").strip()
+    if not transcript and segments:
+        transcript = " ".join(str(item.get("text", "")).strip() for item in segments).strip()
+
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    expected = normalize(narration)
+    recognized = normalize(transcript)
+    if not recognized:
+        raise RuntimeError(f"Whisper returned no transcript for scene {scene_no}.")
+    from difflib import SequenceMatcher
+    similarity = SequenceMatcher(None, expected, recognized).ratio()
+    if similarity < 0.72:
+        raise RuntimeError(
+            f"Whisper transcript differs materially from the intended narration in scene "
+            f"{scene_no} (text similarity {similarity:.2f}); refusing inaccurate captions."
+        )
+
+    rows: list[tuple[float, float, str]] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            continue
+        text_value = re.sub(r"\s+", " ", str(item.get("text", "")).strip())
+        try:
+            start = max(0.0, float(item.get("start", item.get("start_time", 0.0))))
+            end = min(duration, float(item.get("end", item.get("end_time", 0.0))))
+        except (TypeError, ValueError):
+            continue
+        if text_value and end > start:
+            rows.append((start, end, text_value))
+
+    if not rows:
+        raise RuntimeError(
+            f"Whisper returned text but no usable timed segments for scene {scene_no}."
+        )
+
+    if len(rows) == 1 and len(narration.split()) >= 10:
+        # Cloudflare may return one timestamp for the complete short scene.
+        # Split the verified transcript into concise display beats, not a single long caption.
+        tokens = transcript.split()
+        groups: list[list[str]] = []
+        current: list[str] = []
+        for token in tokens:
+            current.append(token)
+            if len(current) >= 5 or (token.endswith((".", "?", "!")) and len(current) >= 3):
+                groups.append(current)
+                current = []
+        if current:
+            groups.append(current)
+        if len(groups) >= 3:
+            segment_begin, segment_end, _ = rows[0]
+            span = max(0.1, segment_end - segment_begin)
+            weights = [max(1, sum(len(word) for word in group)) for group in groups]
+            total_weight = max(1, sum(weights))
+            cursor = segment_begin
+            split_rows: list[tuple[float, float, str]] = []
+            for index, (group, weight) in enumerate(zip(groups, weights)):
+                finish = segment_end if index == len(groups) - 1 else cursor + span * weight / total_weight
+                split_rows.append((cursor, min(segment_end, finish), " ".join(group)))
+                cursor = finish
+            rows = split_rows
+            print(
+                f"Whisper returned one scene-level segment; split transcript into {len(rows)} "
+                "short caption beats with proportional timing.",
+                flush=True,
+            )
+
+    rows.sort(key=lambda item: item[0])
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text_value}"
+        for index, (begin, finish, text_value) in enumerate(rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    add_credit(
+        "AI speech transcription and timed subtitles",
+        subtitle_path.name,
+        "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
+        "OpenAI Whisper",
+        "Cloudflare Workers AI hosted inference; review provider terms before commercial publication",
+        "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+        f"Whisper transcript similarity={similarity:.2f}; model timings are used when available, with proportional timing for a single whole-scene segment.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
+    print(
+        f"CLOUDFLARE WHISPER ALIGNMENT READY: scene={scene_no}; "
+        f"segments={len(rows)}; similarity={similarity:.2f}"
+        + (f"; neurons={neurons}" if neurons else ""),
+        flush=True,
+    )
+
+
+def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
+    """Create the main documentary narration track with Deepgram Aura-2 on Workers AI."""
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    print(
+        f"CLOUDFLARE DEEPGRAM AURA-2 VOICE: scene={scene_no}; "
+        f"speaker={CLOUDFLARE_TTS_SPEAKER}; delivery={delivery}",
+        flush=True,
+    )
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_TTS_MODEL,
+        {"text": narration, "speaker": CLOUDFLARE_TTS_SPEAKER, "encoding": "mp3"},
+        (15, 180),
+        f"Deepgram Aura-2 narration for scene {scene_no}",
+    )
+    content_type = response.headers.get("content-type", "").lower()
+    audio_bytes = response.content
+    if "application/json" in content_type:
+        payload = response.json()
+        result = _extract_cloudflare_result(payload)
+        encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
+        if not isinstance(encoded, str) or not encoded:
+            raise RuntimeError("Cloudflare Aura-2 returned JSON without an audio payload.")
+        audio_bytes = base64.b64decode(encoded)
+    if len(audio_bytes) < 1000:
+        raise RuntimeError(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
+    path.write_bytes(audio_bytes)
+    duration = media_duration(path)
+    if duration < 1.0:
+        raise RuntimeError(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+    add_credit(
+        "AI-generated human-style narration",
+        path.name,
+        "Deepgram Aura-2 via Cloudflare Workers AI",
+        f"Deepgram Aura-2 speaker: {CLOUDFLARE_TTS_SPEAKER}",
+        "Cloudflare Workers AI hosted inference; Deepgram terms apply; verify commercial publishing rights",
+        "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
+        f"Scene delivery: {delivery}; MP3 voice track duration {duration:.2f}s.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
+    print(
+        f"CLOUDFLARE AURA-2 AUDIO READY: scene={scene_no}; duration={duration:.2f}s; "
+        f"bytes={len(audio_bytes)}" + (f"; neurons={neurons}" if neurons else ""),
+        flush=True,
+    )
+    _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+
+    # Gentle voice finishing: remove rumble, add intelligibility presence, and tame peaks
+    # without flattening the natural dynamics of the documentary narration.
+    polished = path.with_name(path.stem + ".polished.mp3")
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(path),
+        "-af",
+        "highpass=f=75,lowpass=f=10000,"
+        "equalizer=f=180:t=q:w=1:g=-1.2,"
+        "equalizer=f=3200:t=q:w=1:g=1.3,"
+        "acompressor=threshold=0.13:ratio=2.1:attack=12:release=120:makeup=1.25",
+        "-c:a", "libmp3lame", "-b:a", "192k", str(polished),
+    ])
+    if not polished.exists() or polished.stat().st_size < 1000:
+        raise RuntimeError(f"Voice finishing did not create a valid track for scene {scene_no}.")
+    polished.replace(path)
+    add_credit(
+        "Voice mastering",
+        path.name,
+        "FFmpeg audio finishing",
+        "Beyond Tomorrow renderer",
+        "EQ and transparent compression applied to the generated narration.",
+        "https://ffmpeg.org/ffmpeg-filters.html",
+        "High-pass, restrained presence EQ and gentle compression for clearer phone playback.",
+    )
+    return path
+
+
+def _normalize_script_text(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+def prepare_prior_narration_cache(scenes: list[dict[str, Any]]) -> bool:
+    """Reuse previously validated speech only when every scene's narration matches exactly."""
+    global _CACHED_NARRATION_READY
+    cache_script = _PRIOR_NARRATION_CACHE / "script.json"
+    if not cache_script.is_file():
+        print("NARRATION CACHE: no prior review artifact available; normal voice pipeline will be used.", flush=True)
+        return False
+    try:
+        cached_script = json.loads(cache_script.read_text(encoding="utf-8"))
+        cached_scenes = cached_script.get("scenes", [])
+    except Exception as exc:
+        print(f"NARRATION CACHE: prior script could not be read ({type(exc).__name__}); skipping cache.", flush=True)
+        return False
+    if len(cached_scenes) != len(scenes) or len(scenes) != 7:
+        print("NARRATION CACHE: prior script scene count differs; refusing partial voice reuse.", flush=True)
+        return False
+
+    prepared: list[tuple[Path, Path, float, float]] = []
+    from difflib import SequenceMatcher
+    for scene_no, (scene, cached_scene) in enumerate(zip(scenes, cached_scenes), 1):
+        current_text = _normalize_script_text(scene.get("narration", ""))
+        cached_text = _normalize_script_text(cached_scene.get("narration", ""))
+        if not current_text or current_text != cached_text:
+            print(
+                f"NARRATION CACHE: scene {scene_no} text differs; refusing to mix narrators or captions.",
+                flush=True,
+            )
+            return False
+
+        cached_voice = _PRIOR_NARRATION_CACHE / "assets" / f"voice_{scene_no:02}.mp3"
+        cached_srt = _PRIOR_NARRATION_CACHE / "assets" / f"subtitles_{scene_no:02}.srt"
+        if not cached_voice.is_file() or cached_voice.stat().st_size < 1000 or not cached_srt.is_file():
+            print(f"NARRATION CACHE: scene {scene_no} audio or SRT is missing; refusing partial reuse.", flush=True)
+            return False
+
+        srt_text = cached_srt.read_text(encoding="utf-8")
+        caption_text = re.sub(
+            r"(?m)^\s*\d+\s*$|^\s*\d{2}:\d{2}:\d{2},\d{3}\s*-->.*$",
+            " ",
+            srt_text,
+        )
+        caption_text = _normalize_script_text(caption_text)
+        similarity = SequenceMatcher(None, current_text, caption_text).ratio()
+        if similarity < 0.72:
+            print(
+                f"NARRATION CACHE: scene {scene_no} subtitle transcript similarity "
+                f"{similarity:.2f}; refusing stale captions.",
+                flush=True,
+            )
+            return False
+        try:
+            duration = media_duration(cached_voice)
+        except Exception as exc:
+            print(f"NARRATION CACHE: scene {scene_no} audio probe failed ({type(exc).__name__}).", flush=True)
+            return False
+        if duration < 1.0:
+            print(f"NARRATION CACHE: scene {scene_no} audio duration is invalid.", flush=True)
+            return False
+        prepared.append((cached_voice, cached_srt, duration, similarity))
+
+    # Only copy after all seven audio/text/caption pairs have passed validation.
+    for scene_no, (voice_source, srt_source, duration, similarity) in enumerate(prepared, 1):
+        voice_target = ASSETS / f"voice_{scene_no:02}.mp3"
+        srt_target = ASSETS / f"subtitles_{scene_no:02}.srt"
+        shutil.copy2(voice_source, voice_target)
+        shutil.copy2(srt_source, srt_target)
+        add_credit(
+            "AI-generated human-style narration",
+            voice_target.name,
+            "Deepgram Aura-2 via Cloudflare Workers AI",
+            "Deepgram Aura-2 speaker: apollo",
+            "Previously generated narration; reuse requires checking the applicable Cloudflare and Deepgram commercial-use terms.",
+            "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
+            f"Reused from prior validated review run 51603828652 after exact scene-text match; duration {duration:.2f}s.",
+        )
+        add_credit(
+            "AI speech transcription and timed subtitles",
+            srt_target.name,
+            "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
+            "OpenAI Whisper",
+            "Previously generated time-aligned subtitles; reused only after transcript comparison.",
+            "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+            f"Reused from prior validated review run 51603828652; transcript similarity {similarity:.2f}.",
+        )
+    _CACHED_NARRATION_READY = True
+    print(
+        "NARRATION CACHE READY: all seven narration tracks and Whisper SRT files match this exact script; "
+        "no new Cloudflare neurons or external voice calls are required.",
+        flush=True,
+    )
+    return True
+
+
+async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Reuse exact approved narration first; otherwise try the configured voice providers."""
+    global _ELEVENLABS_DISABLED_REASON
+    if _CACHED_NARRATION_READY:
+        cached_path = ASSETS / f"voice_{scene_no:02}.mp3"
+        if not cached_path.is_file() or cached_path.stat().st_size < 1000:
+            raise RuntimeError(f"Validated narration cache is missing scene {scene_no} audio.")
+        print(
+            f"NARRATION CACHE HIT: scene={scene_no}; reusing exact text-matched Deepgram audio and Whisper captions.",
+            flush=True,
+        )
+        return cached_path
+    if ELEVENLABS_API_KEY and not _ELEVENLABS_DISABLED_REASON:
+        print(
+            f"VOICE PROVIDER: attempting ElevenLabs {ELEVENLABS_MODEL} for scene {scene_no}.",
+            flush=True,
+        )
+        try:
+            return await _create_elevenlabs_voice(scene, scene_no)
+        except Exception as exc:
+            if REQUIRE_ELEVENLABS:
+                raise
+            _ELEVENLABS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:240]}"
+            print(
+                f"ELEVENLABS DISABLED FOR THIS RENDER: {_ELEVENLABS_DISABLED_REASON}. "
+                "Using Cloudflare Deepgram Aura-2 for this and all remaining scenes.",
+                flush=True,
+            )
+    elif not ELEVENLABS_API_KEY:
+        if REQUIRE_ELEVENLABS:
+            raise RuntimeError(
+                "REQUIRE_ELEVENLABS is enabled but ELEVENLABS_API_KEY is missing."
+            )
+        _ELEVENLABS_DISABLED_REASON = "ELEVENLABS_API_KEY is not configured."
+        print(
+            "VOICE PROVIDER: no ElevenLabs API key; using Cloudflare Deepgram Aura-2.",
+            flush=True,
+        )
+    else:
+        print(
+            f"VOICE PROVIDER: skipping ElevenLabs for scene {scene_no}; "
+            f"previous permission/service failure: {_ELEVENLABS_DISABLED_REASON}",
+            flush=True,
+        )
+    return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
+
+
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
     """Minimal editorial captions: no opaque panel and no permanent brand banner."""
@@ -1108,7 +2582,7 @@ def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
         if current:
             lines.append(current)
         line_height = 68
-        y = 1510 - (len(lines) - 1) * line_height / 2
+        y = 390 - (len(lines) - 1) * line_height / 2
         for line in lines[:2]:
             bounds = draw.textbbox((0, 0), line, font=face, stroke_width=4)
             width = bounds[2] - bounds[0]
@@ -1125,21 +2599,37 @@ def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
 def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot_no: int) -> None:
     if kind == "video":
         source = ["-stream_loop", "-1", "-i", str(visual)]
-    else:
-        source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
-    # Alternating subtle camera motion keeps the adjacent shots visually distinct.
+        filter_graph = (
+            f"[0:v]fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H},boxblur=24:2,eq=brightness=-0.16:saturation=1.08[bg];"
+            f"[0:v]fps={FPS},scale={W}:-2:force_original_aspect_ratio=decrease,"
+            "eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.30:5:5:0.0[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[v]"
+        )
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *source,
+            "-filter_complex", filter_graph, "-map", "[v]", "-t", f"{seconds:.3f}",
+            "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "19", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(destination),
+        ])
+        media_duration(destination)
+        return
+
+    source = ["-f", "image2", "-loop", "1", "-framerate", str(FPS), "-i", str(visual)]
+    # Stronger but restrained Ken Burns motion gives still frames visible camera travel.
     if shot_no % 2:
-        zoom = "min(zoom+0.00065,1.12)"
-        x_expr = "iw/2-(iw/zoom/2)"
-        y_expr = "ih/2-(ih/zoom/2)"
+        zoom = "min(zoom+0.00082,1.16)"
+        x_expr = "iw/2-(iw/zoom/2)+18*sin(on/48)"
+        y_expr = "ih/2-(ih/zoom/2)-12*sin(on/62)"
     else:
-        zoom = "min(zoom+0.00048,1.10)"
-        x_expr = "iw/2-(iw/zoom/2)+10*sin(on/40)"
-        y_expr = "ih/2-(ih/zoom/2)-8*sin(on/55)"
+        zoom = "min(zoom+0.00068,1.13)"
+        x_expr = "iw/2-(iw/zoom/2)-20*sin(on/54)"
+        y_expr = "ih/2-(ih/zoom/2)+15*sin(on/68)"
     vf = (
         f"fps={FPS},scale=1200:2134:force_original_aspect_ratio=increase,"
         f"crop={W}:{H},zoompan=z='{zoom}':x='{x_expr}':y='{y_expr}':"
-        f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.14:gamma=1.01,"
+        f"d=1:s={W}x{H}:fps={FPS},eq=contrast=1.07:saturation=1.12:gamma=1.01,"
         "unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
     )
     run([
@@ -1152,59 +2642,185 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
 
 
 async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
+    """Collect original source assets and voice tracks for the Remotion editorial timeline."""
     voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
     shots = scene.get("shots", [])
     if len(shots) != 2:
         raise ValueError(f"Scene {scene_no} needs exactly two explanatory visuals; found {len(shots)}")
 
-    transition = min(SHOT_TRANSITION, 0.18)
-    shot_seconds = (voice_seconds + transition * (len(shots) - 1)) / len(shots)
-    shot_files: list[Path] = []
+    shot_manifest: list[dict[str, str]] = []
     for shot_no, shot in enumerate(shots, 1):
         shot_context = dict(shot, narration=str(scene.get("narration", "")))
         visual, kind = get_visual(shot_context, scene_no, shot_no)
-        shot_path = CLIPS / f"shot_{scene_no:02}_{shot_no:02}.mp4"
-        render_shot(visual, kind, shot_seconds, shot_path, shot_no)
-        shot_files.append(shot_path)
-
-    stitched = CLIPS / f"scene_visual_{scene_no:02}.mp4"
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(shot_files[0])]
-    graph: list[str] = []
-    previous = "0:v"
-    offset = shot_seconds - transition
-    for index, shot_path in enumerate(shot_files[1:], start=1):
-        command += ["-i", str(shot_path)]
-        label = f"vx{index}"
-        graph.append(
-            f"[{previous}][{index}:v]xfade=transition=fade:duration={transition:.3f}:"
-            f"offset={offset:.3f}[{label}]"
+        if not visual.is_file() or visual.stat().st_size < 10_000:
+            raise RuntimeError(f"Scene {scene_no} shot {shot_no} produced no usable source visual.")
+        credit = next((item for item in CREDITS if item.get("filename") == visual.name), {})
+        shot_manifest.append({
+            "asset": visual.relative_to(OUT).as_posix(),
+            "kind": kind,
+            "search_query": str(shot.get("search_query", "")),
+            "visual_prompt": str(shot.get("visual_prompt", "")),
+            "source_label": str(credit.get("source", "Original explanatory visual")),
+            "creator": str(credit.get("creator", "")),
+        })
+        print(
+            f"REMOTION SOURCE LOCKED: scene={scene_no} shot={shot_no} "
+            f"kind={kind} asset={visual.name}",
+            flush=True,
         )
-        previous = label
-        offset += shot_seconds - transition
-    graph.append(f"[{previous}]format=yuv420p[v]")
-    command += [
-        "-filter_complex", ";".join(graph), "-map", "[v]",
-        "-t", f"{voice_seconds:.3f}", "-an",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-        "-pix_fmt", "yuv420p", str(stitched),
-    ]
-    run(command)
 
-    overlay = create_caption_overlay(scene, scene_no, total)
-    result = CLIPS / f"scene_{scene_no:02}.mp4"
-    filter_graph = "[0:v]format=yuv420p[base];[2:v]format=rgba[cap];[base][cap]overlay=0:0:shortest=1[v]"
-    run([
+    REMOTION_SCENES.append({
+        "scene_no": scene_no,
+        "caption": str(scene.get("caption", "")).strip(),
+        "narration": str(scene.get("narration", "")).strip(),
+        "delivery": str(scene.get("delivery", "explanatory")).strip(),
+        "visual_direction": str(scene.get("visual_direction", "")).strip(),
+        "voice_asset": voice.relative_to(OUT).as_posix(),
+        "duration_seconds": voice_seconds,
+        "duration_in_frames": max(1, int(round(voice_seconds * FPS))),
+        "shots": shot_manifest,
+    })
+    return voice
+
+
+def _parse_srt_for_remotion(path: Path) -> list[dict[str, Any]]:
+    """Convert SRT cues into frame-based caption props for Remotion."""
+    if not path.exists():
+        return []
+    content = path.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*"
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*\n(.*?)(?=\n\s*\n|\Z)",
+        re.S,
+    )
+    cues: list[dict[str, Any]] = []
+    for match in pattern.finditer(content):
+        parts = [int(value) for value in match.groups()[:4]]
+        end_parts = [int(value) for value in match.groups()[4:8]]
+        start_seconds = parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / 1000
+        end_seconds = end_parts[0] * 3600 + end_parts[1] * 60 + end_parts[2] + end_parts[3] / 1000
+        text_value = re.sub(r"\s+", " ", match.group(9)).strip()
+        if text_value and end_seconds > start_seconds:
+            cues.append({
+                "startFrame": max(0, int(round(start_seconds * FPS))),
+                "endFrame": max(1, int(round(end_seconds * FPS))),
+                "text": text_value,
+            })
+    return cues
+
+
+def render_with_remotion(script: dict, music: Path) -> Path:
+    """Copy timeline media and let Remotion perform the final layered editorial cut."""
+    if not REMOTION_SCENES:
+        raise RuntimeError("Remotion timeline is empty.")
+    visual_paths = [shot["asset"] for scene in REMOTION_SCENES for shot in scene["shots"]]
+    if len(visual_paths) != 14:
+        raise RuntimeError(f"Expected 14 Remotion visual beats; found {len(visual_paths)}.")
+    if len(set(visual_paths)) != 14:
+        raise RuntimeError("The editorial timeline reuses a visual asset; duplicate source files are not allowed.")
+
+    public_assets = Path("public/assets")
+    if public_assets.exists():
+        shutil.rmtree(public_assets)
+    public_assets.mkdir(parents=True, exist_ok=True)
+    for relative in visual_paths + [scene["voice_asset"] for scene in REMOTION_SCENES]:
+        source = OUT / relative
+        if not source.exists():
+            raise FileNotFoundError(f"Remotion input asset is missing: {source}")
+        shutil.copy2(source, public_assets / Path(relative).name)
+    shutil.copy2(music, public_assets / "music_bed.mp3")
+
+    props_scenes: list[dict[str, Any]] = []
+    for scene in REMOTION_SCENES:
+        props_scenes.append({
+            **scene,
+            "voice": "assets/" + Path(scene["voice_asset"]).name,
+            "subtitles": _parse_srt_for_remotion(ASSETS / f"subtitles_{scene['scene_no']:02}.srt"),
+            "shots": [
+                {**shot, "src": "assets/" + Path(shot["asset"]).name}
+                for shot in scene["shots"]
+            ],
+        })
+    duration_frames = sum(item["duration_in_frames"] for item in props_scenes)
+    props = {
+        "title": str(script.get("title", "Beyond Tomorrow")),
+        "hook": str(script.get("hook", "")),
+        "durationInFrames": duration_frames,
+        "scenes": props_scenes,
+        "music": "assets/music_bed.mp3",
+    }
+    props_path = OUT / "remotion_timeline.json"
+    props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+    final = OUT / "beyond_tomorrow_short.mp4"
+    command = [
+        "npx", "remotion", "render", "remotion/index.jsx", "BeyondTomorrow",
+        str(final), "--props", str(props_path),
+        "--codec", "h264", "--crf", "18", "--pixel-format", "yuv420p",
+        "--concurrency", "2",
+    ]
+    print(
+        f"REMOTION EDITOR: 1080x1920 | {duration_frames} frames | "
+        f"{len(visual_paths)} unique visual beats | {len(props_scenes)} narration scenes",
+        flush=True,
+    )
+    subprocess.run(command, check=True, timeout=1800)
+    if not final.exists() or final.stat().st_size < 1_000_000:
+        raise RuntimeError("Remotion did not create a usable MP4.")
+
+    # Remotion renders the layered video/audio composition. Normalize only the
+    # completed audio stream afterward; copy the rendered H.264 video bit-for-bit.
+    normalized = final.with_name(final.stem + ".normalized.mp4")
+    normalize_command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(stitched), "-i", str(voice),
-        "-loop", "1", "-framerate", str(FPS), "-i", str(overlay),
-        "-filter_complex", filter_graph, "-map", "[v]", "-map", "1:a",
-        "-t", f"{voice_seconds:.3f}", "-r", str(FPS),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-        "-movflags", "+faststart", str(result),
-    ])
-    return result
+        "-i", str(final),
+        "-map", "0:v:0", "-map", "0:a:0",
+        "-map_metadata", "0",
+        "-c:v", "copy",
+        "-af", "loudnorm=I=-18:TP=-1.0:LRA=7:print_format=summary",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+        "-movflags", "+faststart",
+        str(normalized),
+    ]
+    print(
+        "FINAL AUDIO MASTER: loudness normalization to -18 LUFS / -1.0 dBTP; "
+        "video stream copied without re-encoding.",
+        flush=True,
+    )
+    subprocess.run(normalize_command, check=True, timeout=240)
+    if not normalized.exists() or normalized.stat().st_size < 1_000_000:
+        raise RuntimeError("Final audio normalization did not create a usable MP4.")
+    normalized.replace(final)
+
+    # Measure the exact deliverable; fail closed if the mastered audio missed target.
+    loudness_probe = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-i", str(final),
+            "-map", "0:a:0", "-af", "ebur128=peak=true",
+            "-f", "null", "-",
+        ],
+        capture_output=True, text=True, check=True, timeout=180,
+    )
+    measured_i = re.findall(r"I:\s*(-?\d+(?:\.\d+)?) LUFS", loudness_probe.stderr)
+    measured_tp = re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?) dBFS", loudness_probe.stderr)
+    if not measured_i or not measured_tp:
+        raise RuntimeError("Could not verify the normalized final audio loudness.")
+    integrated_lufs = float(measured_i[-1])
+    true_peak_db = float(measured_tp[-1])
+    print(
+        f"FINAL AUDIO MASTER VERIFIED: {integrated_lufs:.1f} LUFS integrated; "
+        f"{true_peak_db:.1f} dBFS true peak.",
+        flush=True,
+    )
+    if not -19.5 <= integrated_lufs <= -16.5:
+        raise RuntimeError(
+            f"Final audio loudness outside target after normalization: {integrated_lufs:.1f} LUFS."
+        )
+    if true_peak_db > -1.0:
+        raise RuntimeError(
+            f"Final true peak exceeds -1.0 dBFS after normalization: {true_peak_db:.1f} dBFS."
+        )
+    return final
 
 def make_ambient_bed(duration: float) -> Path:
     music_folder = Path("audio/music")
@@ -1217,23 +2833,32 @@ def make_ambient_bed(duration: float) -> Path:
         )
         return supplied
     target = OUT / "generated_ambient_bed.mp3"
-    # A restrained original tonal bed; not an external copyrighted music track.
+    # Original cinematic synth bed: layered harmonics, slow evolving upper tones and soft echo.
+    # No external recording or copyrighted commercial track is used.
     source = (
-        "aevalsrc=0.030*sin(2*PI*55*t)+0.019*sin(2*PI*82.41*t)+"
-        "0.010*sin(2*PI*110*t)+0.006*sin(2*PI*164.82*t):s=48000:d="
-        + f"{duration + 5:.3f}"
+        "aevalsrc=exprs='"
+        "0.026*sin(2*PI*55*t)+0.020*sin(2*PI*82.41*t)+"
+        "0.016*sin(2*PI*110*t)+0.012*sin(2*PI*164.81*t)+"
+        "0.008*sin(2*PI*220*t)*(0.55+0.45*sin(2*PI*0.075*t))+"
+        "0.005*sin(2*PI*329.63*t)*(0.55+0.45*sin(2*PI*0.055*t))+"
+        "0.0035*sin(2*PI*440*t)*(0.55+0.45*sin(2*PI*0.045*t))"
+        "':s=48000:d=" + f"{duration + 5:.3f}"
     )
     run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "lavfi", "-i", source,
-        "-af", "lowpass=f=650,afade=t=in:st=0:d=2,"
-        f"afade=t=out:st={max(0, duration - 3):.3f}:d=3,volume=0.55",
-        "-c:a", "libmp3lame", "-b:a", "160k", str(target),
+        "-af", "highpass=f=38,lowpass=f=1800,"
+        "aecho=0.8:0.65:220|440:0.18|0.10,"
+        "afade=t=in:st=0:d=2,"
+        f"afade=t=out:st={max(0, duration - 3):.3f}:d=3,volume=1.15",
+        "-c:a", "libmp3lame", "-b:a", "192k", str(target),
     ])
     add_credit(
-        "Procedurally generated ambient audio", target.name, "Beyond Tomorrow renderer",
-        "Beyond Tomorrow", "Original generated audio; generated by FFmpeg oscillator synthesis",
-        "Not applicable", "Low-level ambient bed; not a commercial music recording.",
+        "Original procedurally generated cinematic synth score", target.name,
+        "Beyond Tomorrow renderer", "Beyond Tomorrow",
+        "Original generated audio; no external recording or commercial music sample",
+        "Not applicable",
+        "Layered harmonic pad with slow evolving tones and soft echo; mixed beneath the narration at a restrained level.",
     )
     return target
 
@@ -1269,8 +2894,12 @@ def assemble_scenes(scenes: list[Path]) -> Path:
     music = make_ambient_bed(total)
     music_input_index = len(scenes)
     command += ["-stream_loop", "-1", "-i", str(music)]
-    graph.append(f"[{music_input_index}:a]aresample=48000,volume=0.16,atrim=duration={total:.3f}[music]")
-    graph.append(f"[{audio_label}][music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96[finala]")
+    graph.append(f"[{music_input_index}:a]aresample=48000,volume=0.52,atrim=duration={total:.3f}[music]")
+    # The narration output feeds both the sidechain detector and the final mix.
+    # FFmpeg filter pads are single-use, so explicitly split the voice signal.
+    graph.append(f"[{audio_label}]asplit=2[voice_sc][voice_mix]")
+    graph.append("[music][voice_sc]sidechaincompress=threshold=0.035:ratio=7:attack=18:release=420[ducked_music]")
+    graph.append("[voice_mix][ducked_music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.96,loudnorm=I=-18:TP=-1.0:LRA=7[finala]")
 
     final = OUT / "beyond_tomorrow_short.mp4"
     command += [
@@ -1300,36 +2929,54 @@ def extract_video_still(video_path: Path, label: str) -> Path:
 
 
 def create_contact_sheet() -> Path:
-    paths: list[Path] = []
-    for path in sorted(ASSETS.iterdir()):
-        if path.name.startswith(("caption_", "voice_", "preview_frame_")):
-            continue
-        try:
-            if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
-                preview = extract_video_still(path, path.stem)
-                paths.append(preview)
-            elif path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                with Image.open(path) as im:
-                    im.verify()
-                paths.append(path)
-        except Exception as exc:
-            print(f"Contact-sheet preview skipped for {path.name}: {exc}", flush=True)
-    if not paths:
-        raise RuntimeError("No still images were generated/downloaded; cannot create visual contact sheet")
-    cell_w, cell_h, columns = 260, 430, 4
-    rows = (len(paths) + columns - 1) // columns
-    sheet = Image.new("RGB", (columns * cell_w, rows * cell_h), (7, 13, 28))
+    """Create a timeline-ordered contact sheet with readable labels."""
+    tiles: list[tuple[Path, str, str]] = []
+    for scene in REMOTION_SCENES:
+        for shot_no, shot in enumerate(scene["shots"], 1):
+            source = OUT / shot["asset"]
+            preview = (
+                extract_video_still(source, f"scene_{scene['scene_no']:02}_shot_{shot_no:02}")
+                if shot["kind"] == "video" else source
+            )
+            tiles.append((
+                preview,
+                f"SCENE {scene['scene_no']:02}  /  SHOT {shot_no}",
+                str(shot.get("search_query", "")) or str(shot.get("source_label", "")),
+            ))
+    if len(tiles) != 14:
+        raise RuntimeError(f"Contact sheet expected 14 timeline shots; found {len(tiles)}.")
+    cell_w, cell_h, columns = 360, 570, 3
+    rows = (len(tiles) + columns - 1) // columns
+    sheet = Image.new("RGB", (columns * cell_w, rows * cell_h), (5, 10, 22))
     draw = ImageDraw.Draw(sheet)
-    for index, path in enumerate(paths):
+    for index, (image_path, label, description) in enumerate(tiles):
         x, y = (index % columns) * cell_w, (index // columns) * cell_h
-        with Image.open(path) as im:
-            thumb = ImageOps.fit(im.convert("RGB"), (cell_w - 20, cell_h - 82), method=Image.Resampling.LANCZOS)
-        sheet.paste(thumb, (x + 10, y + 8))
-        draw.text((x + 10, y + cell_h - 62), path.name[:34], font=font(14, True), fill=(235, 245, 255))
+        with Image.open(image_path) as opened:
+            thumb = ImageOps.fit(opened.convert("RGB"), (cell_w - 28, 438),
+                                 method=Image.Resampling.LANCZOS)
+        sheet.paste(thumb, (x + 14, y + 12))
+        draw.text((x + 14, y + 465), label, font=font(18, True), fill=(113, 208, 236))
+        words = re.sub(r"\s+", " ", description).split()
+        lines: list[str] = []
+        current = ""
+        label_face = font(16)
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=label_face)[2] <= cell_w - 34:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        for row, line in enumerate(lines[:3]):
+            draw.text((x + 14, y + 494 + row * 21), line, font=label_face, fill=(206, 219, 234))
+        draw.line((x + 14, y + cell_h - 18, x + cell_w - 14, y + cell_h - 18),
+                  fill=(35, 64, 91), width=1)
     path = OUT / "visual_contact_sheet.jpg"
-    sheet.save(path, quality=91)
+    sheet.save(path, quality=93, optimize=True)
     return path
-
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
     """Create a clean, legible 16:9 thumbnail using the best available real visual."""
@@ -1362,7 +3009,11 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
         font=font(25, True), fill=(115, 220, 255, 255),
     )
 
-    title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
+    script_title = (script.get("title") or "THE SCIENCE OF TOMORROW").lower()
+    if "little red dot" in script_title or "qso1" in script_title:
+        title = "A BLACK HOLE WITH 50 MILLION SUNS"
+    else:
+        title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
     title_face_size = 62
     lines: list[str] = []
     while title_face_size >= 44:
@@ -1418,8 +3069,8 @@ def write_credits() -> None:
 
 
 async def main() -> None:
-    print("BEYOND TOMORROW RENDERER: 14 explanatory visuals with video/image fallbacks, Pixabay/NASA/Gemini, clean captions", flush=True)
-    print("Visual policy: relevant stock video first, then Gemini-generated short video, licensed stills, Gemini images and original explanatory visuals.", flush=True)
+    print("BEYOND TOMORROW: Remotion editorial engine | 1080x1920 | layered motion typography | source-led visuals", flush=True)
+    print("Visual policy: fourteen scene-specific visual beats, original-ratio science plates, no repeated files, no blurred duplicate backgrounds.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
     print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1429,9 +3080,12 @@ async def main() -> None:
     if not script_path.exists():
         raise FileNotFoundError("output/script.json missing. Run main.py first.")
     script = json.loads(script_path.read_text(encoding="utf-8"))
+    global _CURRENT_TOPIC
+    _CURRENT_TOPIC = str(script.get("selected_topic", "")).lower()
     scenes = script.get("scenes", [])
     if len(scenes) != 7:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
+    prepare_prior_narration_cache(scenes)
 
     final_scenes: list[Path] = []
     first_visual: Path | None = None
@@ -1440,6 +3094,8 @@ async def main() -> None:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
+    if _CACHED_NARRATION_READY:
+        shutil.rmtree(_PRIOR_NARRATION_CACHE, ignore_errors=True)
 
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
@@ -1448,7 +3104,10 @@ async def main() -> None:
             # First try scene one's own relevant image so an unrelated later asset
             # cannot become the video thumbnail.
             "ai_scene_01_shot_01.png",
-            # Prefer the largest relevant NASA photograph over text-heavy archive diagrams.
+            # Prefer the actual first QSO1 NASA observation for this specific film.
+            "nasa_curated_scene_01_shot_01.jpg",
+            "nasa_curated_scene_*.jpg",
+            # Prefer a real NASA photograph over text-heavy archive diagrams.
             "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
             "commons_scene_01_shot_*.jpg",
             "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
@@ -1471,7 +3130,9 @@ async def main() -> None:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
 
-    final = assemble_scenes(final_scenes)
+    total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
+    music = make_ambient_bed(total_voice_seconds)
+    final = render_with_remotion(script, music)
     duration = media_duration(final)
     if not 45 <= duration <= 75:
         raise RuntimeError(

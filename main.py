@@ -17,6 +17,15 @@ import requests
 from google import genai
 from google.genai import errors, types
 
+from topic_selector import (
+    build_fallback_candidates,
+    build_selection_decision,
+    fetch_recent_headlines,
+    load_topic_history,
+    record_topic_history,
+    score_topic_candidates,
+)
+
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -34,58 +43,148 @@ def make_genai_client() -> genai.Client:
     return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=60_000))
 
 
-def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
-    """Pick a science topic from recent Google News headlines (not fabricated trend metrics)."""
-    url = "https://news.google.com/rss/search"
-    params = {"q": "science OR space OR physics OR astronomy OR technology OR climate when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"}
-    response = requests.get(url, params=params, timeout=30, headers={"User-Agent": "BeyondTomorrowScienceVideo/3.0"})
-    response.raise_for_status()
-    root = ET.fromstring(response.content)
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    headlines: list[dict[str, str]] = []
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        published = (item.findtext("pubDate") or "").strip()
-        source_node = item.find("source")
-        source_name = (source_node.text or "").strip() if source_node is not None else "News source"
-        try:
-            published_dt = parsedate_to_datetime(published).astimezone(timezone.utc)
-        except Exception:
-            published_dt = None
-        if title and link and published_dt and published_dt >= cutoff:
-            headlines.append({"title": title, "url": link, "published": published_dt.isoformat(), "publisher": source_name})
-        if len(headlines) >= 20:
-            break
-    if not headlines:
-        raise RuntimeError("No recent science headlines were returned by Google News RSS. Enter a topic manually in the workflow input.")
+TOPIC_HISTORY_FILE = Path(
+    os.environ.get("TOPIC_HISTORY_FILE", ".cache/topic_history.json")
+)
 
-    compact = json.dumps(headlines, ensure_ascii=False, indent=2)
-    prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims:
-""" + compact
-    last_error: Exception | None = None
-    for model in SCRIPT_MODELS[:2]:
-        try:
-            result = client.models.generate_content(
-                model=model, contents=prompt,
-                config={"response_mime_type": "application/json"},
-            )
-            selected = json.loads(result.text or "{}")
-            topic = str(selected.get("topic", "")).strip()
-            if topic:
-                print(f"Auto-selected recent science topic: {topic}", flush=True)
-                return topic, headlines
-        except Exception as exc:
-            last_error = exc
-            print(f"Trend-topic selection failed with {model}: {exc}", flush=True)
-    fallback_topic = headlines[0]["title"].strip()
-    fallback_topic = re.sub(r"\s+-\s+[^-]+$", "", fallback_topic).strip() or headlines[0]["title"].strip()
+
+def discover_trending_topic(
+    client: genai.Client | None,
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    """Select a fresh, evidence-backed topic from multiple independent science feeds."""
+    headlines = fetch_recent_headlines()
+    history = load_topic_history(TOPIC_HISTORY_FILE)
+    candidates: list[dict[str, Any]] = []
+    selection_method = "deterministic multi-feed RSS clustering"
+
+    if client is not None:
+        compact_headlines = [
+            {
+                "id": item["id"],
+                "title": item["title"],
+                "publisher": item["publisher"],
+                "published": item["published"],
+                "science_feed": item["feed"],
+            }
+            for item in headlines[:48]
+        ]
+        prompt = (
+            "You are a science-news editor choosing candidate stories for an accurate 60-second "
+            "documentary. The records below are Google News RSS discovery signals, not scientific "
+            "proof and not search-volume statistics.\n"
+            "Return JSON only in this schema: "
+            '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
+            '"headline_ids":[0,3,8]}]}.\n'
+            "Return up to five candidates. Each candidate MUST cite at least three different "
+            "headline IDs from at least two different publishers, both from recognised science "
+            "or mainstream news sources. Use only IDs present below. "
+            "The topic must be directly grounded in those headlines and name at least two "
+            "concrete event/discovery details beyond shared organisation, mission, place or "
+            "instrument names. Avoid generic umbrella topics such as 'research on the ISS'. "
+            "Make every cited headline directly relevant to those specific details. It must be "
+            "suitable for a general-audience science documentary. Avoid celebrity, politics, "
+            "product promotion, unverified health advice, predictions presented as results, and "
+            "sensational claims. Prefer a substantive discovery or development with a clear "
+            "scientific question. Do not invent facts, metrics, or supporting headlines.\n\n"
+            + json.dumps(compact_headlines, ensure_ascii=False, indent=2)
+        )
+        for model in SCRIPT_MODELS[:2]:
+            try:
+                result = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"},
+                )
+                payload = json.loads(result.text or "{}")
+                proposed = payload.get("candidates", [])
+                if isinstance(proposed, list):
+                    candidates = [item for item in proposed if isinstance(item, dict)]
+                if candidates:
+                    selection_method = f"Gemini-assisted clustering and evidence scoring ({model})"
+                    print(
+                        f"Topic editor proposed {len(candidates)} candidates using {model}.",
+                        flush=True,
+                    )
+                    break
+            except Exception as exc:
+                print(
+                    f"Trend-topic clustering unavailable with {model}: "
+                    f"{type(exc).__name__}: {str(exc)[:240]}",
+                    flush=True,
+                )
+
+    ranked = score_topic_candidates(candidates, headlines, history)
+    if not ranked:
+        fallback_candidates = build_fallback_candidates(headlines)
+        ranked = score_topic_candidates(fallback_candidates, headlines, history)
+        selection_method = "deterministic headline clustering and evidence scoring"
+    if not ranked:
+        raise RuntimeError(
+            "No recent science topic met the selection rules: at least two independent "
+            "publishers, both recognised science/mainstream sources, at least three headlines "
+            "each directly matching the topic, current coverage, and no near-duplicate topic "
+            "in the last 21 days. Enter a topic manually or retry later."
+        )
+
+    selected = ranked[0]
+    decision = build_selection_decision(selected, method=selection_method)
+    decision["alternatives"] = [
+        {
+            "topic": item["topic"],
+            "trend_score": item["score"],
+            "publisher_count": item["publisher_count"],
+            "headline_count": item["headline_count"],
+        }
+        for item in ranked[1:4]
+    ]
+    topic = str(decision["topic"])
     print(
-        "Gemini topic selection was unavailable; using the first recent science headline "
-        "without inventing trend metrics.",
+        "AUTO TOPIC SELECTED: "
+        f"{topic} | score={decision['trend_score']:.3f} | "
+        f"publishers={decision['publisher_count']} | "
+        f"headlines={decision['headline_count']} | "
+        f"mean age={decision['mean_headline_age_hours']:.1f}h",
         flush=True,
     )
-    return fallback_topic, headlines
+    print(f"Selection basis: {decision['reason']}", flush=True)
+    return topic, headlines, decision
+
+
+def research_with_google_search(client: genai.Client, topic: str) -> dict[str, Any]:
+    """Build a current, source-linked research brief using Gemini's Google Search grounding."""
+    prompt = (
+        "Prepare a fact-checked research brief for a short public science documentary about: "
+        + topic
+        + ". Search the web and prioritize primary/authoritative sources: mission agencies "
+        "(NASA, ESA, NOAA), peer-reviewed papers, universities, and official observatories. "
+        "Cross-check the current mission status, dates, numerical claims, and scientific mechanism. "
+        "Clearly distinguish measured results from forecasts, interpretations, and artist concepts. "
+        "Do not treat a news headline as proof. Return a concise brief with 6-10 numbered factual "
+        "points, uncertainty/caveats, and source titles/URLs. If sources disagree, say so. Do not "
+        "invent a fact or source."
+    )
+    model = os.environ.get("RESEARCH_GROUNDING_MODEL", "gemini-3.8-flash").strip()
+    interaction = client.interactions.create(
+        model=model,
+        input=prompt,
+        tools=[{"type": "google_search"}],
+    )
+    summary = str(getattr(interaction, "output_text", "") or "").strip()
+    citations: list[dict[str, str]] = []
+    for step in (getattr(interaction, "steps", None) or []):
+        for block in (getattr(step, "content", None) or []):
+            for annotation in (getattr(block, "annotations", None) or []):
+                url = str(getattr(annotation, "url", "") or "").strip()
+                title = str(getattr(annotation, "title", "") or "Primary source").strip()
+                if url.startswith("https://") and url not in {item["url"] for item in citations}:
+                    citations.append({"title": title, "url": url})
+    if len(summary) < 300 or not citations:
+        raise RuntimeError(
+            "Grounded primary-source research did not return a sufficiently detailed brief "
+            "with source citations; refusing to create an unverified science script."
+        )
+    print(f"Grounded research brief ready: {len(citations)} cited web sources via {model}.", flush=True)
+    return {"summary": summary, "sources": citations, "model": model}
 
 
 def abstract_from_inverted_index(index: dict[str, list[int]] | None) -> str:
@@ -324,6 +423,206 @@ def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
     return data
 
 
+def _build_roman_first_images_fallback(topic: str) -> dict[str, Any]:
+    """Specific, NASA-sourced fallback storyboard for Roman's December 2026 first images."""
+    narrations = [
+        "Seven first images from NASA’s Roman telescope reveal a new kind of cosmic survey: enormous sky views packed with detail.",
+        "Its Carina Nebula mosaic contains about a billion pixels, captured in just nine hours across a region rich with newborn stars.",
+        "Roman also sees distant galaxy clusters, where hundreds of galaxies trace the universe’s vast cosmic web and its hidden dark matter.",
+        "The secret is its field of view: Roman sees at least a hundred times more sky than Hubble at comparable sharpness.",
+        "A mosaic of the Milky Way’s core contains roughly three hundred million stars, creating a time-lapse laboratory for changing objects.",
+        "One coronagraph test even suppresses a bright star’s glare, demonstrating technology designed to help reveal much fainter orbiting worlds.",
+        "These are commissioning images, not the full survey. Roman’s coming observations could transform how we study dark energy and distant planets.",
+    ]
+    captions = [
+        "SEVEN FIRST VIEWS", "A BILLION PIXELS", "THE COSMIC WEB",
+        "A WIDER WINDOW", "300 MILLION STARS", "HIDING STARLIGHT",
+        "THE SURVEY BEGINS",
+    ]
+    directions = [
+        "Open on the Roman observatory, then reveal the seven first-image targets as a sweeping gallery.",
+        "Push into the Carina Nebula and Gum 31 bubble, then show the scale of its billion-pixel mosaic.",
+        "Reveal Abell 3128 and Fornax A, then pull back to show a web of galaxy clusters.",
+        "Compare Roman's wide-field view with a smaller Hubble-like field, clearly labelled as a field-of-view comparison.",
+        "Pan across the Milky Way core and highlight the dense field of individual stars.",
+        "Show the Beta Carinae coronagraph demonstration: central starlight suppressed, faint surrounding space visible.",
+        "End with a forward-looking survey map linking galaxies, dark energy and exoplanet searches.",
+    ]
+    shot_queries = [
+        ["Nancy Grace Roman telescope first images", "Roman Carina Nebula complex infrared mosaic"],
+        ["Roman Carina Nebula Gum 31 billion pixels", "Roman infrared star formation Carina mosaic"],
+        ["Roman Abell 3128 galaxy cluster", "Roman Fornax A galaxy merger shells"],
+        ["Roman wide field instrument Hubble comparison", "Roman 288 megapixel infrared camera"],
+        ["Roman Milky Way core 300 million stars", "Roman Galactic Bulge Survey variable stars"],
+        ["Roman coronagraph Beta Carinae starlight suppression", "Roman coronagraph dark hole demonstration"],
+        ["Roman dark energy galaxy survey cosmic web", "Roman exoplanet microlensing planet survey"],
+    ]
+    source_urls = [
+        "https://science.nasa.gov/mission/roman-space-telescope/first-images/",
+        "https://www.nasa.gov/news-release/nasa-releases-first-images-from-nancy-grace-roman-space-telescope/",
+        "https://science.nasa.gov/mission/roman-space-telescope/frequently-asked-questions/",
+    ]
+    source_titles = [
+        "NASA Science — Roman's First Images (December 2026)",
+        "NASA — Roman First Images Release (December 7, 2026)",
+        "NASA Science — Roman Space Telescope Frequently Asked Questions",
+    ]
+    scenes = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(shot_queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Scientifically accurate documentary visual of {query}; "
+                    f"{'wide establishing view' if shot_index == 0 else 'distinct explanatory close-up or data detail'}; "
+                    "vertical 9:16, rich but natural astronomical colour, slow camera movement, no text, "
+                    "labels, logos or watermarks. Use genuine NASA imagery when available; otherwise "
+                    "make a clearly illustrative scientific visualization, never archival-looking fake footage."
+                ),
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": ["curious", "wonder", "explanatory", "emphatic", "wonder", "urgent", "reflective"][index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": (
+                "NASA primary source: " + source_titles[0] + " — " + source_urls[0]
+                + ". Check instrument details and commissioning status against the NASA FAQ."
+            ),
+            "shots": shots,
+        })
+    data = {
+        "title": "NASA’s Roman Telescope Just Revealed the Universe in a New Way",
+        "hook": "Seven first images reveal why NASA’s Roman telescope could change how we map the universe.",
+        "description": (
+            "NASA’s Nancy Grace Roman Space Telescope has released seven first images, previewing its wide-field "
+            "infrared surveys and coronagraph technology demonstration. This explainer distinguishes commissioning "
+            "results from the science surveys still to come."
+        ),
+        "tags": ["NASA", "Roman Space Telescope", "first images", "Carina Nebula", "galaxies", "dark energy", "exoplanets", "astronomy", "Beyond Tomorrow"],
+        "scenes": scenes,
+        "generation_model": "NASA-source-specific editorial fallback",
+        "research_sources": [
+            {"title": title, "year": "2026", "type": "NASA primary source", "url": url}
+            for title, url in zip(source_titles, source_urls)
+        ],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(f"NASA Roman first-images fallback validated: {count} words, 3 NASA sources.", flush=True)
+    return data
+
+
+
+def _build_little_red_dots_fallback(topic: str) -> dict[str, Any]:
+    """NASA-primary-source editorial storyboard about Webb's QSO1 Little Red Dot result."""
+    narrations = [
+        "Webb’s images are full of tiny red lights from the early universe. Astronomers call many of them Little Red Dots.",
+        "They are compact, unusually red objects seen when the cosmos was young. Their true nature has been a puzzle.",
+        "One example, QSO1, sits behind the galaxy cluster Abell 2744. The cluster’s gravity magnifies it and makes three images.",
+        "Webb’s NIRSpec instrument mapped gas moving around QSO1. Blue and orange regions show gas moving toward us and away.",
+        "The pattern reveals orderly, Keplerian rotation around a central point: evidence for a black hole weighing about fifty million Suns.",
+        "That black hole makes up at least two-thirds of QSO1’s measured mass, an astonishing proportion compared with nearby galaxies.",
+        "One object cannot explain every red dot. Webb’s next observations will test how these strange early black holes and galaxies formed.",
+    ]
+    captions = [
+        "THE LITTLE RED DOTS", "A COSMIC MYSTERY", "ONE DOT, THREE IMAGES",
+        "MAPPING THE MOTION", "FIFTY MILLION SUNS", "A BLACK HOLE TOO BIG?",
+        "THE MYSTERY CONTINUES",
+    ]
+    deliveries = ["curious", "wonder", "explanatory", "urgent", "emphatic", "reflective", "warm"]
+    directions = [
+        "Open on a real Webb deep-field observation and identify tiny red sources against a crowded galaxy field.",
+        "Show the six-object Webb Little Red Dots sample and move into one unusually compact red source.",
+        "Explain QSO1 behind Abell 2744: foreground cluster lensing creates three observed images of one background source.",
+        "Show the actual NIRSpec integral-field velocity map and a short turntable animation of the NIRSpec instrument.",
+        "Focus on the measured blue/red velocity pattern and a clearly labelled illustrative black-hole model.",
+        "Return to the actual QSO1 velocity map and show the scale of the inferred central black hole.",
+        "Pull back to the Webb sample and end on the telescope that will keep studying the early universe.",
+    ]
+    shot_queries = [
+        ["Webb NIRCam Abell 2744 QSO1 deep field", "James Webb Space Telescope segmented gold mirror illustration"],
+        ["Webb six Little Red Dots NIRCam image", "QSO1A Little Red Dot red source Webb NIRCam"],
+        ["Abell 2744 QSO1A QSO1B QSO1C lensed images", "QSO1A gravitational lens galaxy cluster Webb close view"],
+        ["NASA NIRSpec instrument turntable animation", "QSO1 NIRSpec IFU gas velocity map blue orange"],
+        ["QSO1 gas Keplerian rotation velocity map", "black hole accretion disk central mass scientific illustration"],
+        ["QSO1 50 million solar mass black hole velocity map", "James Webb QSO1 red source NIRCam image"],
+        ["Webb Little Red Dots six object NIRCam sample", "James Webb telescope mirror deep space illustration"],
+    ]
+    source_records = [
+        {
+            "title": "NASA — Little Red Dot Abell2744-QSO1 (NIRCam Image)",
+            "year": "2026", "type": "NASA primary-source image and science description",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1-nircam-image/",
+        },
+        {
+            "title": "NASA — Little Red Dot Abell2744-QSO1a (NIRCam Image with NIRSpec IFU Velocity Map)",
+            "year": "2026", "type": "NASA primary-source data visualization",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dot-abell2744-qso1a-nircam-image-with-nirspec-ifu-velocity-map/",
+        },
+        {
+            "title": "NASA — Little Red Dots (NIRCam Image)",
+            "year": "2025", "type": "NASA primary-source survey image",
+            "url": "https://science.nasa.gov/asset/webb/little-red-dots-nircam-image/",
+        },
+    ]
+    facts = [
+        "NASA describes QSO1 as a prototypical Little Red Dot in the early universe. The category includes multiple objects; do not imply every red dot is identical.",
+        "NASA's sample page says spectroscopic data for some Little Red Dots suggests many are accreting black holes, while further study is required.",
+        "NASA identifies QSO1 as magnified and triply imaged by the foreground galaxy cluster Abell 2744.",
+        "NASA explains that NIRSpec's integral-field unit measured hydrogen-gas velocities using Doppler shifts; blue and orange show motion toward and away.",
+        "NASA reports Keplerian rotation around a central point and calculates a black-hole mass of roughly 50 million solar masses for QSO1.",
+        "NASA states the black hole is at least two-thirds of the total mass of QSO1. This result is for one object, not all Little Red Dots.",
+        "NASA's Little Red Dots sample notes that more study is required. Keep possible explanations separate from established measurements.",
+    ]
+    scenes = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(shot_queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Use genuine NASA/Webb imagery or the named NASA instrument animation for {query}. "
+                    f"{'Wide establishing composition' if shot_index == 0 else 'Different close-up or explanatory angle'}. "
+                    "Portrait 9:16 edit, preserve scientific image detail, slow deliberate camera move, "
+                    "no fake archival footage. Any model illustration must be labelled illustrative."
+                ),
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": facts[index] + " Source: " + source_records[min(index, 2)]["url"],
+            "shots": shots,
+        })
+    data = {
+        "title": "Webb Found a 50-Million-Solar-Mass Black Hole in a Little Red Dot",
+        "hook": "A tiny red dot may hide a black hole weighing fifty million Suns.",
+        "description": (
+            "NASA's James Webb Space Telescope has revealed a remarkable black hole inside the early-universe object "
+            "Abell2744-QSO1, one of the mysterious Little Red Dots. We follow the real Webb images and gas-velocity "
+            "measurements, while keeping this result distinct from what is still unknown about the wider population."
+        ),
+        "tags": [
+            "James Webb Space Telescope", "NASA Webb", "Little Red Dots", "QSO1",
+            "black hole", "early universe", "NIRSpec", "astronomy", "science documentary",
+        ],
+        "scenes": scenes,
+        "generation_model": "NASA-source-specific Little Red Dot editorial fallback",
+        "research_sources": source_records,
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"NASA Little Red Dot / QSO1 editorial fallback validated: {count} words, "
+        f"{len(source_records)} NASA primary sources.",
+        flush=True,
+    )
+    return data
+
+
 def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str]:
     """Extract meaningful subject words; discard headline glue and generic shot directions."""
     stop = {
@@ -350,10 +649,16 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         str(source.get("title", "")) + " " + str(source.get("abstract", "")[:500])
         for source in sources[:3]
     )).lower()
+    if "little red dot" in searchable_topic or "qso1" in searchable_topic:
+        return _build_little_red_dots_fallback(topic)
     if "hubble" in searchable_topic and any(
         term in searchable_topic for term in ("supernova", "exploding star", "exploding")
     ):
         return _build_hubble_supernova_fallback(topic)
+    if "roman" in searchable_topic and any(
+        term in searchable_topic for term in ("first image", "first light", "telescope")
+    ):
+        return _build_roman_first_images_fallback(topic)
 
     topic_terms = _fallback_topic_terms(topic, sources)
     topic_phrase = " ".join(topic.split()[:7]) or "this scientific development"
@@ -675,33 +980,128 @@ def main() -> None:
 
     client = make_genai_client()
     try:
-        trend_headlines: list[dict[str, str]] = []
+        trend_headlines: list[dict[str, Any]] = []
         if REQUESTED_TOPIC:
             topic = REQUESTED_TOPIC
+            topic_selection: dict[str, Any] = {
+                "topic": topic,
+                "selected_at": datetime.now(timezone.utc).isoformat(),
+                "selection_method": "user-supplied workflow input",
+                "trend_score": None,
+                "headline_count": 0,
+                "publisher_count": 0,
+                "reason": "A topic was explicitly supplied; automatic trend scoring was bypassed.",
+                "supporting_headlines": [],
+            }
             print(f"Using supplied topic: {topic}", flush=True)
         else:
-            print("No topic supplied: discovering a recent science topic from Google News RSS", flush=True)
-            topic, trend_headlines = discover_trending_topic(client)
+            print(
+                "No topic supplied: scanning six recent science-news feeds, "
+                "scoring independent coverage and freshness, and avoiding recent repeats.",
+                flush=True,
+            )
+            topic, trend_headlines, topic_selection = discover_trending_topic(client)
     finally:
         client.close()
 
-    print(f"Researching topic with OpenAlex: {topic}", flush=True)
-    sources = research_topic(topic)
-    print(f"Research sources with abstracts: {len(sources)}", flush=True)
-    try:
-        data, model = generate_script(topic, sources)
-    except Exception as exc:
-        print(
-            f"WARNING: Gemini script generation failed ({exc}). "
-            "Building a cautious storyboard from the retrieved research records.",
-            flush=True,
-        )
-        data = build_fallback_script(topic, sources)
+    if "little red dot" in topic.lower() or "qso1" in topic.lower():
+        print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
+        data = _build_little_red_dots_fallback(topic)
         model = data["generation_model"]
+    else:
+        print(f"Researching topic with OpenAlex: {topic}", flush=True)
+        sources = research_topic(topic)
+        print(f"Research sources with abstracts: {len(sources)}", flush=True)
+        try:
+            research_client = make_genai_client()
+            try:
+                grounded = research_with_google_search(research_client, topic)
+            finally:
+                research_client.close()
+            research_label = "Google Search-grounded primary-source research brief"
+            research_type = "primary-source research synthesis"
+            print("Using Gemini Google Search-grounded research.", flush=True)
+        except Exception as exc:
+            # Gemini quota/availability must not block a sourced documentary draft.
+            # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
+            scholarly = [
+                {"title": item["title"], "url": item["url"]}
+                for item in sources
+                if str(item.get("url", "")).startswith("https://")
+            ]
+            if len(scholarly) < 3:
+                raise RuntimeError(
+                    "Gemini grounding failed and fewer than three linked scholarly records "
+                    "were available; refusing to generate an unsupported science script."
+                ) from exc
+            grounded = {
+                "summary": (
+                    "Gemini Google Search grounding was unavailable for this run. This brief uses "
+                    "the linked OpenAlex scholarly records and their abstracts as a limited research "
+                    "basis. Treat claims as a cautious synthesis of those papers; verify current "
+                    "mission/status facts against the original agency sources before publication. "
+                    "A news headline is used only for topic discovery, never as scientific proof."
+                ),
+                "sources": scholarly,
+                "model": "OpenAlex scholarly-record fallback",
+            }
+            research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
+            research_type = "scholarly-record synthesis; human fact-check required"
+            print(
+                f"Gemini research unavailable ({str(exc)[:220]}). "
+                f"Continuing with {len(scholarly)} linked scholarly records.",
+                flush=True,
+            )
+        citation_lines = "\n".join(
+            f"- {item['title']}: {item['url']}" for item in grounded["sources"]
+        )
+        sources.append({
+            "title": research_label,
+            "year": str(datetime.now(timezone.utc).year),
+            "authors": f"Research synthesis ({grounded['model']})",
+            "type": research_type,
+            "url": "; ".join(item["url"] for item in grounded["sources"]),
+            "abstract": grounded["summary"] + "\n\nCited sources:\n" + citation_lines,
+        })
+        try:
+            data, model = generate_script(topic, sources)
+        except Exception as exc:
+            if "roman" in topic.lower() and any(
+                term in topic.lower() for term in ("first image", "first light", "telescope")
+            ):
+                print(
+                    f"Gemini script generation failed ({str(exc)[:220]}); "
+                    "using the NASA-source-specific Roman first-images storyboard.",
+                    flush=True,
+                )
+                data = _build_roman_first_images_fallback(topic)
+                model = data["generation_model"]
+            elif "hubble" in topic.lower() and any(
+                term in topic.lower() for term in ("supernova", "exploding star", "exploding")
+            ):
+                print(
+                    f"Gemini script generation failed ({str(exc)[:220]}); using the narrow, researched Hubble fallback.",
+                    flush=True,
+                )
+                data = _build_hubble_supernova_fallback(topic)
+                model = data["generation_model"]
+            else:
+                print(
+                    f"Gemini script generation unavailable ({str(exc)[:220]}). "
+                    "Building the cautious research-template fallback from linked scholarly records.",
+                    flush=True,
+                )
+                data = build_fallback_script(topic, sources)
+                model = data["generation_model"]
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
+    data["topic_selection"] = topic_selection
     script_path = OUT / "script.json"
     script_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    (OUT / "topic_selection.json").write_text(
+        json.dumps(topic_selection, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     reference_lines = [f"- {s['title']} ({s['year']}) — {s['url']}" for s in data["research_sources"]]
     if trend_headlines:
         reference_lines += ["Recent topic-discovery headlines (not used as scientific proof):"]
@@ -713,14 +1113,40 @@ def main() -> None:
         "category_id": "28",
         "made_for_kids": False,
         "selected_topic": topic,
+        "topic_selection": topic_selection,
     }
     (OUT / "video_metadata.json").write_text(
         json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    record_topic_history(
+        TOPIC_HISTORY_FILE,
+        topic,
+        selected_at=datetime.fromisoformat(str(topic_selection["selected_at"]).replace("Z", "+00:00")),
+        mode="automatic" if not REQUESTED_TOPIC else "manual",
+    )
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        summary = [
+            "## Beyond Tomorrow topic decision",
+            "",
+            f"**Selected topic:** {topic}",
+            "",
+            str(topic_selection.get("reason", "")),
+            "",
+            f"- Selection method: {topic_selection.get('selection_method', 'unknown')}",
+            f"- Trend score: {topic_selection.get('trend_score', 'not applicable')}",
+            f"- Supporting headlines: {topic_selection.get('headline_count', 0)}",
+            f"- Independent publishers: {topic_selection.get('publisher_count', 0)}",
+            "",
+            "Headlines are discovery signals only; scientific claims are verified separately against research and primary sources.",
+        ]
+        with open(summary_path, "a", encoding="utf-8") as summary_file:
+            summary_file.write("\n".join(summary) + "\n")
     print(
         f"SUCCESS: topic={topic!r}; {len(data['scenes'])} scenes, "
         f"{data['narration_word_count']} words, model={model}; "
-        f"saved {script_path} and output/video_metadata.json",
+        f"topic decision saved to output/topic_selection.json; "
+        f"script saved to {script_path} and output/video_metadata.json",
         flush=True,
     )
 
