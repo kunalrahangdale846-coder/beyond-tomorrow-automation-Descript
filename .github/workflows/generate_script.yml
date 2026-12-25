@@ -1,16 +1,18 @@
 name: Beyond Tomorrow - Generate Review Video
-# PRs run code/tests only; provider calls and full rendering are reserved for real manual dispatches.
+# Reusable production job called by select_trending_topic.yml. Pull requests run deterministic checks only.
 
 on:
+  # Pull requests keep running deterministic code/tests. Production runs are
+  # started only by select_trending_topic.yml, which calls this workflow below
+  # as a reusable job in the SAME GitHub Actions run.
   pull_request:
     branches: [main]
-  workflow_dispatch:
+  workflow_call:
     inputs:
       topic:
-        description: Science topic; leave blank to select from recent science headlines
-        required: false
+        description: Evidence-backed science topic selected by the parent workflow
+        required: true
         type: string
-        default: ''
 
 permissions:
   actions: read
