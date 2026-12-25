@@ -57,6 +57,13 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(ranked[0]["headline_count"], 3)
         self.assertGreater(ranked[0]["score"], 0.5)
 
+    def test_two_publisher_story_is_not_enough_to_be_a_trend(self) -> None:
+        ranked = score_topic_candidates([{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "headline_ids": [0, 1],
+        }], self.headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
     def test_single_publisher_candidate_is_rejected(self) -> None:
         headlines = [
             article(0, "NASA Webb telescope discovers black hole in red galaxy", "Reuters", 8),
