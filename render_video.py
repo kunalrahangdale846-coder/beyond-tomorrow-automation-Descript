@@ -2057,6 +2057,34 @@ def _write_cloudflare_whisper_subtitles(
     )
 
 
+def _write_proportional_subtitles(narration: str, duration: float, scene_no: int) -> None:
+    """Create conservative sentence-level subtitle timings if Whisper is rate-limited."""
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Cannot create subtitle timings for empty scene {scene_no}.")
+    gap = min(0.12, duration / max(20, len(phrases) * 10))
+    available = max(0.5, duration - gap * max(0, len(phrases) - 1))
+    weights = [max(1, len(phrase.split())) for phrase in phrases]
+    total = sum(weights)
+    cursor = 0.0
+    rows = []
+    for index, (phrase, weight) in enumerate(zip(phrases, weights), 1):
+        finish = min(duration, cursor + available * weight / total)
+        rows.append(
+            f"{index}\\n{srt_timestamp(cursor)} --> {srt_timestamp(finish)}\\n{phrase}"
+        )
+        cursor = min(duration, finish + gap)
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_path.write_text("\\n\\n".join(rows) + "\\n", encoding="utf-8")
+    add_credit(
+        "Timed subtitles", subtitle_path.name, "Proportional sentence timing fallback",
+        "Beyond Tomorrow renderer",
+        "Sentence-level cue timing estimated from narration word counts because Whisper timing was unavailable.",
+        "https://ffmpeg.org/ffmpeg-filters.html",
+        f"Whisper unavailable for scene {scene_no}; subtitle text still matches the exact narration.",
+    )
+
+
 def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     """Create the main documentary narration track with Deepgram Aura-2 on Workers AI."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -2105,7 +2133,15 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         f"bytes={len(audio_bytes)}" + (f"; neurons={neurons}" if neurons else ""),
         flush=True,
     )
-    _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+    try:
+        _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+    except Exception as exc:
+        print(
+            f"Whisper subtitle timing unavailable for scene {scene_no} "
+            f"({type(exc).__name__}); using sentence-level timing fallback.",
+            flush=True,
+        )
+        _write_proportional_subtitles(narration, duration, scene_no)
 
     # Gentle voice finishing: remove rumble, add intelligibility presence, and tame peaks
     # without flattening the natural dynamics of the documentary narration.
