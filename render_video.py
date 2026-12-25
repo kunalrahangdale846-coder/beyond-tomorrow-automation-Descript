@@ -2059,7 +2059,7 @@ def _write_cloudflare_whisper_subtitles(
 
 def _write_proportional_subtitles(narration: str, duration: float, scene_no: int) -> None:
     """Create conservative sentence-level subtitle timings if Whisper is rate-limited."""
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", narration) if part.strip()]
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
     if not phrases:
         raise RuntimeError(f"Cannot create subtitle timings for empty scene {scene_no}.")
     gap = min(0.12, duration / max(20, len(phrases) * 10))
@@ -2071,11 +2071,11 @@ def _write_proportional_subtitles(narration: str, duration: float, scene_no: int
     for index, (phrase, weight) in enumerate(zip(phrases, weights), 1):
         finish = min(duration, cursor + available * weight / total)
         rows.append(
-            f"{index}\\n{srt_timestamp(cursor)} --> {srt_timestamp(finish)}\\n{phrase}"
+            f"{index}\n{srt_timestamp(cursor)} --> {srt_timestamp(finish)}\n{phrase}"
         )
         cursor = min(duration, finish + gap)
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_path.write_text("\\n\\n".join(rows) + "\\n", encoding="utf-8")
+    subtitle_path.write_text("\n\n".join(rows) + "\n", encoding="utf-8")
     add_credit(
         "Timed subtitles", subtitle_path.name, "Proportional sentence timing fallback",
         "Beyond Tomorrow renderer",
