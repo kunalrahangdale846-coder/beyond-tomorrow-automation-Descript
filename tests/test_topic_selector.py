@@ -65,11 +65,11 @@ class TopicScoringTests(unittest.TestCase):
         }], self.headlines, [], now=NOW)
         self.assertEqual(ranked, [])
 
-    def test_three_publishers_with_one_trusted_source_are_eligible(self) -> None:
+    def test_three_publishers_with_two_trusted_sources_are_eligible(self) -> None:
         headlines = [
             article(0, "NASA Webb telescope detects black hole in a red galaxy", "Nature", 8),
             article(1, "Webb black hole discovery in red galaxy explained", "The Register", 18),
-            article(2, "Astronomers study Webb black hole in red galaxy", "Popular Mechanics", 30),
+            article(2, "Astronomers study Webb black hole in red galaxy", "New Scientist", 30),
         ]
         ranked = score_topic_candidates([{
             "topic": "Webb black hole in a red galaxy",
@@ -77,7 +77,7 @@ class TopicScoringTests(unittest.TestCase):
         }], headlines, [], now=NOW)
         self.assertEqual(len(ranked), 1)
         self.assertEqual(ranked[0]["publisher_count"], 3)
-        self.assertEqual(ranked[0]["trusted_publisher_count"], 1)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 2)
 
     def test_single_publisher_candidate_is_rejected(self) -> None:
         headlines = [
