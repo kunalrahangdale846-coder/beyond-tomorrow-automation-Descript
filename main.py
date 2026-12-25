@@ -123,6 +123,15 @@ def discover_trending_topic(
 
     selected = ranked[0]
     decision = build_selection_decision(selected, method=selection_method)
+    decision["alternatives"] = [
+        {
+            "topic": item["topic"],
+            "trend_score": item["score"],
+            "publisher_count": item["publisher_count"],
+            "headline_count": item["headline_count"],
+        }
+        for item in ranked[1:4]
+    ]
     topic = str(decision["topic"])
     print(
         "AUTO TOPIC SELECTED: "
