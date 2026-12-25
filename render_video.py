@@ -947,6 +947,60 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.polygon([(cx+355, cy-300), (cx+320, cy-280), (cx+365, cy-260)],
                      fill=(255, 205, 105, 255))
 
+    elif (is_iss_spacewalk_topic(_CURRENT_TOPIC) or any(term in lower for term in ("spacewalk", "astronaut", "space station", "ammonia", "fluid line", "pump module", "thermal repair")) or re.search(r"\biss\b", lower)):
+        # A clearly labelled editorial reconstruction for this specific mission.
+        # This is deliberately not passed off as archival NASA footage.
+        earth_y = 1080 + (scene_no % 3) * 28
+        draw.ellipse((-420, earth_y, 1500, 2420),
+                     fill=(5, 34, 78, 255), outline=(85, 190, 255, 255), width=18)
+        draw.arc((-420, earth_y-70, 1500, 2420),
+                 188, 352, fill=(115, 220, 255, 245), width=22)
+        # ISS truss and solar arrays, rendered as a recognisable station silhouette.
+        truss_y = 590 + (scene_no % 2) * 36
+        draw.line((130, truss_y, 950, truss_y+35),
+                  fill=(195, 215, 230, 255), width=28)
+        draw.line((540, truss_y-10, 540, truss_y+95),
+                  fill=(220, 230, 240, 255), width=18)
+        for side in (-1, 1):
+            sx = 540 + side * 270
+            draw.rounded_rectangle((sx-170, truss_y-115, sx+170, truss_y-35),
+                                   radius=8, fill=(9, 43, 90, 255),
+                                   outline=(110, 190, 245, 255), width=5)
+            for panel_x in range(sx-130, sx+150, 55):
+                draw.line((panel_x, truss_y-110, panel_x, truss_y-40),
+                          fill=(70, 135, 205, 255), width=3)
+        # EVA astronaut with helmet, backpack, articulated arms and tether.
+        ax = 730 if shot_no == 1 else 350
+        ay = 830 if shot_no == 1 else 900
+        draw.ellipse((ax-72, ay-190, ax+72, ay-46),
+                     fill=(205, 218, 228, 255), outline=(255, 255, 255, 255), width=9)
+        draw.ellipse((ax-43, ay-160, ax+43, ay-76),
+                     fill=(8, 28, 54, 255), outline=(115, 205, 255, 255), width=8)
+        draw.rounded_rectangle((ax-92, ay-35, ax+92, ay+230), radius=48,
+                               fill=(215, 225, 232, 255), outline=(255, 255, 255, 255), width=9)
+        draw.rounded_rectangle((ax+65, ay+8, ax+145, ay+170), radius=18,
+                               fill=(125, 145, 165, 255), outline=(225, 235, 245, 255), width=6)
+        draw.line((ax-75, ay+30, ax-205, ay+135), fill=(220, 230, 238, 255), width=34)
+        draw.line((ax+75, ay+35, ax+190, ay+115), fill=(220, 230, 238, 255), width=34)
+        draw.line((ax+110, ay+185, ax+280, ay+320),
+                  fill=(245, 190, 95, 235), width=8)
+        # A highlighted service connection makes the repair beat specific.
+        module_x = 240 if shot_no == 1 else 820
+        module_y = 1260 if shot_no == 1 else 1200
+        draw.rounded_rectangle((module_x-165, module_y-115, module_x+165, module_y+115),
+                               radius=28, fill=(18, 42, 68, 245),
+                               outline=(105, 205, 255, 255), width=7)
+        draw.line((module_x-110, module_y, module_x+110, module_y),
+                  fill=(255, 185, 85, 255), width=18)
+        draw.ellipse((module_x-28, module_y-28, module_x+28, module_y+28),
+                     fill=(245, 195, 100, 255), outline=(255, 245, 205, 255), width=6)
+        draw.text((module_x-130, module_y+135), "FLUID-LINE SERVICE POINT",
+                  font=font(22, True), fill=(180, 225, 255, 255))
+        draw.text((110, 350), "ISS EXTRAVEHICULAR ACTIVITY",
+                  font=font(30, True), fill=(165, 220, 255, 255))
+        draw.text((110, 405), "MISSION-SPECIFIC EXPLANATORY RECONSTRUCTION",
+                  font=font(19, True), fill=(145, 185, 215, 255))
+
     elif "satellite" in lower or "orbit" in lower or "earth" in lower:
         # Earth, orbital path and a recognisable satellite silhouette.
         draw.ellipse((cx-300, cy-300, cx+300, cy+300),
@@ -1061,41 +1115,53 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             x, y = random.randrange(170, 910), random.randrange(430, 1010)
             draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
 
-    # Branded lower panel keeps text readable while preserving the main visual.
-    draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
-                           fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
-    draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-    draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-              font=font(29, True), fill=(100, 215, 255, 255))
-    draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
-              font=font(25, True), fill=(115, 210, 255, 255))
+    # Keep the mission reconstruction full-bleed; use only a compact lower label.
+    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        draw.rounded_rectangle((52, 1600, 1028, 1785), radius=30,
+                               fill=(3, 12, 30, 178), outline=(45, 150, 220, 205), width=3)
+        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+                  font=font(29, True), fill=(100, 215, 255, 255))
+        draw.text((86, 1630), f"MISSION VISUALIZATION  •  {scene_no:02}/07",
+                  font=font(23, True), fill=(150, 220, 255, 255))
+        draw.text((86, 1682), "ILLUSTRATIVE RECONSTRUCTION  •  NOT ARCHIVAL FOOTAGE",
+                  font=font(21, True), fill=(240, 245, 250, 255))
+    else:
+        # Standard fallback panel for non-mission science topics.
+        draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
+                               fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
+        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+                  font=font(29, True), fill=(100, 215, 255, 255))
+        draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
+                  font=font(25, True), fill=(115, 210, 255, 255))
 
-    words = query.split()
-    heading_font = font(47, True)
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 1385
-    for line in lines[:2]:
-        draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
-        y += 62
-    draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-              font=font(18, True), fill=(150, 190, 220, 255))
+        words = query.split()
+        heading_font = font(47, True)
+        lines: list[str] = []
+        current = ""
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        y = 1385
+        for line in lines[:2]:
+            draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
+            y += 62
+        draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
+                  font=font(18, True), fill=(150, 190, 220, 255))
 
     image.convert("RGB").save(path, quality=94)
     add_credit(
         "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
         "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-        "Topic-specific fallback illustration used only when external sources are unavailable.",
+        "Original, visibly labelled topic-specific explanatory reconstruction; not archival footage or a NASA photograph. Used only after source and AI image providers fail.",
     )
     print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
@@ -2410,6 +2476,18 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             return generated_image, "image"
         print(f"Rejected Gemini image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
+
+    # A provider quota outage must not terminate a mission-specific story.
+    # Use a bespoke, visibly labelled explanatory reconstruction only after
+    # authentic/licensed footage and generated imagery have all been rejected.
+    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        fallback = create_fallback_visual(shot, scene_no, shot_no)
+        print(
+            f"ISS EXPLANATORY RECONSTRUCTION READY scene {scene_no} shot {shot_no}: "
+            f"{fallback.name}; no archival-photo claim.",
+            flush=True,
+        )
+        return fallback, "image"
 
     raise RuntimeError(
         f"No source or generated image passed visual relevance checks for scene {scene_no}, "
