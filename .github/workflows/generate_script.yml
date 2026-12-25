@@ -246,9 +246,9 @@ jobs:
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
-          CLOUDFLARE_IMAGE_STEPS: '4'
+          CLOUDFLARE_IMAGE_STEPS: '8'
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
-          ENABLE_AI_IMAGES: 'false'
+          ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
@@ -375,6 +375,9 @@ jobs:
                           if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
                           and not p.name.startswith(('caption_', 'preview_frame_'))]
           visual_assets = video_assets + still_assets
+          weak_fallbacks = [p.name for p in still_assets if p.name.startswith('original_scene_')]
+          if weak_fallbacks:
+              raise SystemExit('Generic programmatic slide fallbacks are not allowed: ' + ', '.join(weak_fallbacks))
           if len(visual_assets) != 14:
               raise SystemExit(f'Expected 14 scene visuals (2 per scene), found {len(visual_assets)} '
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
