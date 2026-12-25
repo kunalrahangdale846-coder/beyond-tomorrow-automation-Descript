@@ -91,6 +91,11 @@ class VisualSearchTests(unittest.TestCase):
         ))
         self.assertFalse(is_iss_spacewalk_topic("NASA Webb Little Red Dots and QSO1"))
 
+    def test_broad_iss_spacewalk_topic_uses_mission_specific_visuals(self):
+        self.assertTrue(is_iss_spacewalk_topic("International Space Station spacewalk repairs"))
+        self.assertTrue(is_iss_spacewalk_topic("ISS spacewalk maintenance"))
+        self.assertFalse(is_iss_spacewalk_topic("NASA Webb Little Red Dots and QSO1"))
+
     def test_spacewalk_queries_target_the_stuck_pump_connector(self):
         queries = iss_spacewalk_visual_queries({
             "search_query": "ISS ammonia quick disconnect fluid line pump module",
