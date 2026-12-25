@@ -37,6 +37,8 @@ _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
+_PIXABAY_DISABLED_REASON = ""
+_OPENVERSE_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -54,7 +56,14 @@ SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
 _CREDITED: set[tuple[str, str]] = set()
 _SESSION = requests.Session()
-_RETRY = Retry(total=0, connect=0, read=0, status=0, redirect=2, allowed_methods=("GET",))
+_RETRY = Retry(
+    total=3, connect=2, read=2, status=3, redirect=2,
+    backoff_factor=0.8,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=frozenset({"GET"}),
+    respect_retry_after_header=True,
+    raise_on_status=False,
+)
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
@@ -174,9 +183,18 @@ def relevant_nasa_item(query: str, metadata: dict) -> bool:
     return title_matches >= 2 or relevance_score(query, metadata) >= 2
 
 
+def _http_status_code(exc: Exception) -> int | None:
+    response = getattr(exc, "response", None)
+    try:
+        return int(response.status_code) if response is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Search Pixabay's official video API; no scraping or browser automation."""
-    if not PIXABAY_API_KEY:
+    global _PIXABAY_DISABLED_REASON
+    if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
     try:
         response = _SESSION.get(
@@ -242,8 +260,12 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
                 return target
             except Exception as exc:
+                if _http_status_code(exc) == 429 or "429" in str(exc):
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
                 print(f"Pixabay candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
         print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -272,7 +294,8 @@ def pixabay_tag_match_score(query: str, tags: str) -> int:
 
 def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Search Pixabay's official image API and rank large, directly relevant artwork."""
-    if not PIXABAY_API_KEY:
+    global _PIXABAY_DISABLED_REASON
+    if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
     try:
         response = _SESSION.get(
@@ -347,8 +370,12 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 return target
             except Exception as exc:
                 target.unlink(missing_ok=True)
+                if _http_status_code(exc) == 429 or "429" in str(exc):
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
                 print(f"Pixabay image candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
         print(f"Pixabay image search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -521,6 +548,122 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 print(f"Commons candidate skipped: {exc}", flush=True)
     except Exception as exc:
         print(f"Wikimedia search unavailable for '{query}': {exc}", flush=True)
+    return None
+
+
+
+
+def openverse_tag_match_score(query: str, metadata: dict[str, Any]) -> int:
+    """Score direct matches in an openly licensed image's title and tags."""
+    stop = {
+        "image", "images", "photo", "photograph", "picture", "visual",
+        "science", "space", "the", "and", "with", "from", "for",
+        "cinematic", "documentary", "portrait", "vertical", "high", "quality",
+    }
+    query_terms = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 2 and token not in stop
+    }
+    tag_values = metadata.get("tags") or []
+    tag_names = [
+        str(tag.get("name", "")) if isinstance(tag, dict) else str(tag)
+        for tag in tag_values
+    ]
+    searchable = " ".join([
+        str(metadata.get("title", "")),
+        str(metadata.get("description", "")),
+        " ".join(tag_names),
+    ]).lower()
+    searchable_tokens = set(re.findall(r"[a-z0-9]+", searchable))
+    matched = {token for token in query_terms if token in searchable_tokens}
+    compact = re.sub(r"[^a-z0-9]", "", searchable)
+    if {"black", "hole"}.issubset(query_terms) and "blackhole" in compact:
+        matched.update({"black", "hole"})
+    return len(matched)
+
+
+def openverse_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Find high-resolution, commercially reusable images with source and licence metadata."""
+    global _OPENVERSE_DISABLED_REASON
+    if _OPENVERSE_DISABLED_REASON:
+        return None
+    try:
+        response = _SESSION.get(
+            "https://api.openverse.org/v1/images/",
+            params={
+                "q": query[:180],
+                "license_type": "commercial",
+                "page_size": 20,
+                "mature": "false",
+                "filter_dead": "true",
+            },
+            timeout=(8, 20),
+        )
+        if response.status_code == 429:
+            _OPENVERSE_DISABLED_REASON = "Openverse rate limit reached; skip further Openverse requests this run."
+            print("Openverse image search rate-limited; continuing with other source providers.", flush=True)
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        allowed_licenses = {"cc0", "pdm", "by", "by-sa"}
+        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        for item in payload.get("results", []):
+            license_code = str(item.get("license", "")).strip().lower()
+            if license_code not in allowed_licenses or item.get("mature") is True:
+                continue
+            width = int(item.get("width") or 0)
+            height = int(item.get("height") or 0)
+            if min(width, height) < 700 or max(width, height) < 1200:
+                continue
+            relevance = openverse_tag_match_score(query, item)
+            if relevance < 2:
+                continue
+            ranked.append((relevance, width * height, item))
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+
+        for relevance, _, item in ranked[:5]:
+            url = str(item.get("url") or "").strip()
+            if not url.startswith("https://"):
+                continue
+            target = ASSETS / f"openverse_image_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+            try:
+                safe_download(url, target, max_bytes=22_000_000, max_seconds=18, timeout=(8, 15))
+                with Image.open(target) as source:
+                    if min(source.size) < 700:
+                        raise ValueError("Openverse source image resolution is too low.")
+                    source.verify()
+                with Image.open(target) as source:
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    image.save(target, "JPEG", quality=95, optimize=True)
+                license_code = str(item.get("license", "unknown")).upper()
+                license_version = str(item.get("license_version", "")).strip()
+                license_url = str(item.get("license_url", "")).strip()
+                creator = str(item.get("creator") or "Creator not identified")
+                page_url = str(item.get("foreign_landing_url") or item.get("detail_url") or "")
+                if not page_url.startswith("https://"):
+                    raise ValueError("Openverse result has no source landing page.")
+                add_credit(
+                    "Openverse openly licensed image",
+                    target.name,
+                    "Openverse / " + str(item.get("provider") or item.get("source") or "open media source"),
+                    creator,
+                    f"{license_code} {license_version}; {license_url}; verify source-page terms before publication",
+                    page_url,
+                    f"Commercial-use filter applied; direct metadata matches={relevance}; search query: {query}",
+                )
+                print(
+                    f"OPENVERSE IMAGE READY: {target} | {item.get('title', '')} | "
+                    f"{license_code} | {item.get('width')}x{item.get('height')} | metadata matches={relevance}",
+                    flush=True,
+                )
+                return target
+            except Exception as exc:
+                target.unlink(missing_ok=True)
+                print(f"Openverse image candidate skipped: {exc}", flush=True)
+    except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _OPENVERSE_DISABLED_REASON = "Openverse rate limit reached; skip further Openverse requests this run."
+        print(f"Openverse image search unavailable for '{query}': {str(exc)[:300]}", flush=True)
     return None
 
 
@@ -971,9 +1114,9 @@ def visual_query_variants(shot: dict) -> list[str]:
     candidates: list[str] = [clean]
     if any(term in lower for term in ("black hole", "black holes", "blackhole")):
         candidates.extend([
-            "black hole accretion disk event horizon",
-            "black hole gravitational lensing simulation",
-            "supermassive black hole glowing accretion disk",
+            "M87 Event Horizon Telescope black hole image",
+            "Sagittarius A star Event Horizon Telescope black hole image",
+            "black hole accretion disk gravitational lensing simulation",
         ])
 
     # Focused aliases broaden a technical phrase without changing its subject.
