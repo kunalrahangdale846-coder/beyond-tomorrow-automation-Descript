@@ -1115,35 +1115,47 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             x, y = random.randrange(170, 910), random.randrange(430, 1010)
             draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
 
-    # Branded lower panel keeps text readable while preserving the main visual.
-    draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
-                           fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
-    draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-    draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-              font=font(29, True), fill=(100, 215, 255, 255))
-    draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
-              font=font(25, True), fill=(115, 210, 255, 255))
+    # Keep the mission reconstruction full-bleed; use only a compact lower label.
+    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        draw.rounded_rectangle((52, 1600, 1028, 1785), radius=30,
+                               fill=(3, 12, 30, 178), outline=(45, 150, 220, 205), width=3)
+        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+                  font=font(29, True), fill=(100, 215, 255, 255))
+        draw.text((86, 1630), f"MISSION VISUALIZATION  •  {scene_no:02}/07",
+                  font=font(23, True), fill=(150, 220, 255, 255))
+        draw.text((86, 1682), "ILLUSTRATIVE RECONSTRUCTION  •  NOT ARCHIVAL FOOTAGE",
+                  font=font(21, True), fill=(240, 245, 250, 255))
+    else:
+        # Standard fallback panel for non-mission science topics.
+        draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
+                               fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
+        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
+        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
+                  font=font(29, True), fill=(100, 215, 255, 255))
+        draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
+                  font=font(25, True), fill=(115, 210, 255, 255))
 
-    words = query.split()
-    heading_font = font(47, True)
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
-            current = candidate
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    y = 1385
-    for line in lines[:2]:
-        draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
-        y += 62
-    draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-              font=font(18, True), fill=(150, 190, 220, 255))
+        words = query.split()
+        heading_font = font(47, True)
+        lines: list[str] = []
+        current = ""
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        y = 1385
+        for line in lines[:2]:
+            draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
+            y += 62
+        draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
+                  font=font(18, True), fill=(150, 190, 220, 255))
 
     image.convert("RGB").save(path, quality=94)
     add_credit(
