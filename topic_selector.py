@@ -410,7 +410,7 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
         if (
             len(ids) < 3
             or len(publishers) < 3
-            or len(trusted) < 2
+            or len(trusted) < 1
             or ids in seen_clusters
         ):
             continue
@@ -477,7 +477,7 @@ def score_topic_candidates(
         if (
             len(supporting) < 3
             or len(independent_publishers) < 3
-            or len(trusted_publishers) < 2
+            or len(trusted_publishers) < 1
         ):
             continue
 
