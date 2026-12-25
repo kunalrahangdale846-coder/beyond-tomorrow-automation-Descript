@@ -1,6 +1,17 @@
 name: Beyond Tomorrow - Trend-to-Video Pipeline
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/select_trending_topic.yml'
+      - '.github/workflows/generate_script.yml'
+      - 'main.py'
+      - 'select_trending_topic.py'
+      - 'topic_selector.py'
+      - 'render_video.py'
+      - 'requirements.txt'
+      - 'tests/**'
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
