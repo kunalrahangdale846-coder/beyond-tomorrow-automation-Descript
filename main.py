@@ -186,11 +186,18 @@ def load_upstream_topic_selection(topic: str, report_path: str | Path) -> tuple[
 
 
 def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
-    value = str(topic).lower()
-    return (
-        ("spacewalk" in value or "eva" in value)
-        and ("thermal" in value or "pump" in value or "cooling" in value or "iss" in value)
+    """Recognize both detailed thermal-repair headlines and broader ISS spacewalk labels."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
+    is_spacewalk = "spacewalk" in value or re.search(r"\beva\b", value) is not None
+    is_station = (
+        "iss" in value
+        or "international space station" in value
+        or "space station" in value
     )
+    is_repair_context = any(term in value for term in (
+        "thermal", "pump", "cooling", "repair", "repairs", "maintenance"
+    ))
+    return bool(is_spacewalk and (is_station or is_repair_context))
 
 
 def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
@@ -246,6 +253,18 @@ def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
                 "the crew and station remained in a stable configuration with the other cooling loop operating."
             ),
         },
+        {
+            "title": "NASA — Spacewalk 103 no earlier than Dec. 27 after pump-module repair planning update",
+            "year": "2026",
+            "authors": "NASA International Space Station Blog",
+            "type": "NASA primary-source mission status update",
+            "url": "https://www.nasa.gov/blogs/spacestation/2026/12/",
+            "abstract": (
+                "NASA's Dec. 24 evening station-blog update states that coverage of the second spacewalk "
+                "will continue no earlier than Sunday, Dec. 27, and identifies the next excursion as U.S. "
+                "spacewalk 103. This is a planning window, not confirmation that the repair has been completed."
+            ),
+        },
     ]
     narrations = [
         "On Christmas Eve, two astronauts worked outside the International Space Station on a repair vital to its cooling system.",
@@ -254,7 +273,7 @@ def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
         "They removed two of four fluid-line connections, but a stubborn positioning clamp blocked the next step, leaving another line attached.",
         "The crew switched tasks, disconnected three electrical connectors, loosened bolts on both pump modules, and moved an adjustable grapple bar.",
         "Engineers will study the astronauts’ photos and plan another attempt; the spare pump has not been installed yet.",
-        "The station’s second cooling loop remains operating, while more spacewalks are planned. In orbit, one stubborn connector can reshape an entire repair.",
+        "NASA says the next spacewalk is no earlier than December twenty-seventh. The station's other cooling loop remains operating, but the pump swap is unfinished.",
     ]
     captions = [
         "A REPAIR IN ORBIT", "TWO ASTRONAUTS OUTSIDE", "THE COOLING LOOP",
