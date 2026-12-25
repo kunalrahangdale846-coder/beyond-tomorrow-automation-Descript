@@ -47,7 +47,7 @@ The separate **Beyond Tomorrow - Select Trending Science Topic** workflow runs d
 The selector:
 - Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, and supplements them with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds.
 - Considers articles published in the last seven days.
-- Requires at least three matching headlines from at least two independent publishers, both recognised science or mainstream news sources. Every counted headline or its RSS summary must directly match at least two specific topic terms; unrelated articles cannot pad a cluster.
+- Requires at least three matching headlines from at least two independent publishers, both recognised science or mainstream news sources. The topic must include at least two concrete event/discovery details beyond a shared organisation or mission name, and every counted headline or RSS summary must directly match at least two of those details.
 - Maintains a versioned 21-day cooldown: history created under older, weaker scoring rules is re-evaluated rather than blocking topics under the current rules. Company-owned and promotional sources do not count as independent coverage.
 - Scores topic candidates using independent publisher coverage, article breadth, freshness and feed diversity. This is a transparent editorial score, not search volume, views or a claim about platform-wide popularity.
 - Avoids near-duplicate topics from the last 21 days using a small GitHub Actions cache of recent selections.
