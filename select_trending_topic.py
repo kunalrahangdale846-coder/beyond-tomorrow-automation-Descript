@@ -90,21 +90,24 @@ def _write_no_selection_report(reason: str) -> None:
         encoding="utf-8",
     )
     (OUT / "selected_topic.txt").write_text(
-        "NO QUALIFIED TOPIC — do not start video generation.\\n",
+        "NO QUALIFIED TOPIC — do not start video generation." + chr(10),
         encoding="utf-8",
     )
     output_path = os.environ.get("GITHUB_OUTPUT", "").strip()
     if output_path:
         with open(output_path, "a", encoding="utf-8") as handle:
-            handle.write("topic=\\nselection_status=no_qualified_topic\\n")
+            # Write a truly empty output value. Escaped backslash-n text would be
+            # parsed as part of the topic and could incorrectly trigger video generation.
+            handle.write("topic=" + chr(10))
+            handle.write("selection_status=no_qualified_topic" + chr(10))
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write(
-                "# Beyond Tomorrow — No topic selected\\n\\n"
-                "No current story met the independent-source and freshness requirements. "
-                "No video, TTS or YouTube upload was started.\\n\\n"
-                f"Reason: {reason}\\n"
+                "# Beyond Tomorrow — No topic selected" + chr(10) + chr(10)
+                + "No current story met the independent-source and freshness requirements. "
+                + "No video, TTS or YouTube upload was started." + chr(10) + chr(10)
+                + f"Reason: {reason}" + chr(10)
             )
     print(
         "NO QUALIFIED TOPIC TODAY: " + reason
