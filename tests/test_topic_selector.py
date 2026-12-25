@@ -90,12 +90,15 @@ class TopicScoringTests(unittest.TestCase):
         }], headlines, [], now=NOW)
         self.assertEqual(ranked, [])
 
-    def test_two_publisher_story_is_not_enough_to_be_a_trend(self) -> None:
+    def test_two_direct_matches_from_two_trusted_publishers_are_eligible(self) -> None:
         ranked = score_topic_candidates([{
             "topic": "Webb telescope black hole in a red galaxy",
             "headline_ids": [0, 1],
         }], self.headlines, [], now=NOW)
-        self.assertEqual(ranked, [])
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["publisher_count"], 2)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 2)
+        self.assertEqual(ranked[0]["headline_count"], 2)
 
     def test_three_publishers_with_two_trusted_sources_are_eligible(self) -> None:
         headlines = [
