@@ -84,16 +84,6 @@ jobs:
           restore-keys: |
             bt-topic-history-${{ github.repository_id }}-
 
-      - name: Download exact prior narration cache for quota-safe final render
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: beyond-tomorrow-review-51603828652
-          path: prior_voice_cache
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 51603828652
-
       - name: Check Python syntax and research fallback
         run: |
           python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
@@ -221,7 +211,7 @@ jobs:
                   'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
               )
           print('Cloudflare Workers AI credentials are present; token values are never displayed.')
-          print('Deepgram Aura-2, Whisper Large V3 Turbo and FLUX.1 Schnell will be tested by live render requests.')
+          print('FLUX.1 Schnell will be used for relevant AI-generated still images when stock/agency footage is unavailable.')
           PY
 
       - name: Research topic and generate script/storyboard
@@ -237,17 +227,10 @@ jobs:
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
-          ELEVENLABS_MODEL: eleven_v4
-          REQUIRE_ELEVENLABS: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
-          CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
           CLOUDFLARE_IMAGE_STEPS: '8'
-          CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
           ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
@@ -268,7 +251,6 @@ jobs:
 
       - name: Verify MP4, research, visuals and review assets
         env:
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
         run: |
           python - <<'PY'
           import json
