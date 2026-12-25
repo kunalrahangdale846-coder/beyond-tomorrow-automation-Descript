@@ -76,6 +76,14 @@ jobs:
           rm -rf output
           mkdir -p output
 
+      - name: Restore recent topic history
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/topic_history.json
+          key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
+          restore-keys: |
+            bt-topic-history-${{ github.repository_id }}-
+
       - name: Download exact prior narration cache for quota-safe final render
         uses: actions/download-artifact@v4
         continue-on-error: true
@@ -219,7 +227,8 @@ jobs:
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          VIDEO_TOPIC: ${{ inputs.topic || 'NASA Webb Little Red Dots and the QSO1 black hole' }}
+          # Pull-request QA stays deterministic; a blank manual dispatch means auto-select a current trend.
+          VIDEO_TOPIC: ${{ github.event_name == 'pull_request' && 'NASA Webb Little Red Dots and the QSO1 black hole' || inputs.topic }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
         run: python -u main.py
 
@@ -481,6 +490,13 @@ jobs:
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
+
+      - name: Save topic history after successful video QA
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/topic_history.json
+          key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
 
       - name: Upload complete review package
         uses: actions/upload-artifact@v7
