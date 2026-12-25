@@ -1096,36 +1096,36 @@ def main() -> None:
                 research_type = "primary-source research synthesis"
                 print("Using Gemini Google Search-grounded research.", flush=True)
             except Exception as exc:
-            # Gemini quota/availability must not block a sourced documentary draft.
-            # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
-            scholarly = [
-                {"title": item["title"], "url": item["url"]}
-                for item in sources
-                if str(item.get("url", "")).startswith("https://")
-            ]
-            if len(scholarly) < 3:
-                raise RuntimeError(
-                    "Gemini grounding failed and fewer than three linked scholarly records "
-                    "were available; refusing to generate an unsupported science script."
-                ) from exc
-            grounded = {
-                "summary": (
-                    "Gemini Google Search grounding was unavailable for this run. This brief uses "
-                    "the linked OpenAlex scholarly records and their abstracts as a limited research "
-                    "basis. Treat claims as a cautious synthesis of those papers; verify current "
-                    "mission/status facts against the original agency sources before publication. "
-                    "A news headline is used only for topic discovery, never as scientific proof."
-                ),
-                "sources": scholarly,
-                "model": "OpenAlex scholarly-record fallback",
-            }
-            research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
-            research_type = "scholarly-record synthesis; human fact-check required"
-            print(
-                f"Gemini research unavailable ({str(exc)[:220]}). "
-                f"Continuing with {len(scholarly)} linked scholarly records.",
-                flush=True,
-            )
+                # Gemini quota/availability must not block a sourced documentary draft.
+                # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
+                scholarly = [
+                    {"title": item["title"], "url": item["url"]}
+                    for item in sources
+                    if str(item.get("url", "")).startswith("https://")
+                ]
+                if len(scholarly) < 3:
+                    raise RuntimeError(
+                        "Gemini grounding failed and fewer than three linked scholarly records "
+                        "were available; refusing to generate an unsupported science script."
+                    ) from exc
+                grounded = {
+                    "summary": (
+                        "Gemini Google Search grounding was unavailable for this run. This brief uses "
+                        "the linked OpenAlex scholarly records and their abstracts as a limited research "
+                        "basis. Treat claims as a cautious synthesis of those papers; verify current "
+                        "mission/status facts against the original agency sources before publication. "
+                        "A news headline is used only for topic discovery, never as scientific proof."
+                    ),
+                    "sources": scholarly,
+                    "model": "OpenAlex scholarly-record fallback",
+                }
+                research_label = "OpenAlex scholarly research fallback (Google Search grounding unavailable)"
+                research_type = "scholarly-record synthesis; human fact-check required"
+                print(
+                    f"Gemini research unavailable ({str(exc)[:220]}). "
+                    f"Continuing with {len(scholarly)} linked scholarly records.",
+                    flush=True,
+                )
         citation_lines = "\n".join(
             f"- {item['title']}: {item['url']}" for item in grounded["sources"]
         )
