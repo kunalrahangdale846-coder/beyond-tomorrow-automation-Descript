@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from html import unescape
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Iterable
@@ -90,6 +91,14 @@ def _parse_published(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def clean_feed_summary(value: str) -> str:
+    """Strip RSS markup and normalise a short publisher-provided article summary."""
+    value = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", str(value))
+    value = re.sub(r"(?s)<[^>]+>", " ", value)
+    value = unescape(value)
+    return re.sub(r"\\s+", " ", value).strip()[:1600]
 
 
 def normalize_text(value: str) -> str:
@@ -181,6 +190,7 @@ def fetch_recent_headlines(
                 if source_node is not None else ""
             )
             publisher = publisher or urlparse(source_url or link).netloc or "Unknown publisher"
+            article_summary = clean_feed_summary(item.findtext("description") or "")
 
             # Google News titles often append " - Publisher"; remove that tail
             # while keeping the publisher as a separate evidence field.
@@ -204,6 +214,7 @@ def fetch_recent_headlines(
                 "publisher": publisher,
                 "publisher_key": _publisher_key(publisher),
                 "feed": feed_name,
+                "summary": article_summary,
             })
             accepted += 1
             if accepted >= min(per_feed, 14) or len(headlines) >= MAX_HEADLINES:
@@ -259,6 +270,15 @@ def fetch_recent_headlines(
                 published_dt = _parse_published(date_value)
                 if not title or not published_dt:
                     continue
+                summary_value = ""
+                for child in item:
+                    if child.tag.split("}")[-1].lower() in {
+                        "description", "summary", "content", "encoded"
+                    }:
+                        summary_value = " ".join(child.itertext()).strip()
+                        if summary_value:
+                            break
+                article_summary = clean_feed_summary(summary_value)
                 age_hours = (current - published_dt).total_seconds() / 3600
                 if age_hours < -1 or published_dt < cutoff:
                     continue
@@ -279,6 +299,7 @@ def fetch_recent_headlines(
                     "publisher": feed_publisher,
                     "publisher_key": _publisher_key(feed_publisher),
                     "feed": category,
+                    "summary": article_summary,
                     "discovery_source": "direct_rss",
                 })
                 accepted += 1
@@ -464,11 +485,15 @@ def score_topic_candidates(
         topic_terms = informative_tokens(topic)
         supporting: list[dict[str, Any]] = []
         for article in raw_supporting:
-            article_terms = informative_tokens(str(article.get("title", "")))
+            article_text = (
+                str(article.get("title", "")) + " "
+                + str(article.get("summary", ""))
+            )
+            article_terms = informative_tokens(article_text)
             shared_terms = sorted(topic_terms & article_terms)
-            # Count a publisher only when its own headline directly names at
-            # least two specific terms from the proposed topic. A related
-            # story elsewhere in the cluster cannot lend relevance to this one.
+            # Count a publisher only when its own headline/short description
+            # directly supports the topic. A related story elsewhere in the
+            # candidate cluster cannot lend relevance to this article.
             if len(shared_terms) >= 2:
                 supporting.append({
                     **article,
@@ -494,11 +519,25 @@ def score_topic_candidates(
         # A "trend" must have meaningful cross-publisher depth, not merely
         # one article echoed by a second outlet. Require at least three distinct
         # headlines, three independent publishers and two recognised outlets.
+        print(
+            "TOPIC CANDIDATE CHECK: "
+            f"{topic!r} | cited headlines={len(ids)} | "
+            f"directly matching={len(supporting)} | "
+            f"independent publishers={len(independent_publishers)} | "
+            f"trusted publishers={len(trusted_publishers)}",
+            flush=True,
+        )
         if (
             len(supporting) < 3
             or len(independent_publishers) < 3
             or len(trusted_publishers) < 1
         ):
+            print(
+                "TOPIC CANDIDATE REJECTED: needs at least 3 directly matching "
+                "headlines from 3 independent publishers including 1 recognised "
+                "science/mainstream publisher.",
+                flush=True,
+            )
             continue
 
         evidence_terms = set().union(
