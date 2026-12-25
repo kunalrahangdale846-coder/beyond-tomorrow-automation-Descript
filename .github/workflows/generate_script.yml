@@ -83,6 +83,13 @@ jobs:
           rm -rf output
           mkdir -p output
 
+      - name: Download selected topic and evidence from the parent workflow
+        if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@v7
+        with:
+          name: beyond-tomorrow-topic-selection-${{ github.run_id }}
+          path: output/topic-selection
+
       - name: Restore recent topic history
         if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v6
@@ -231,6 +238,7 @@ jobs:
           # Pull-request QA stays deterministic; a blank manual dispatch means auto-select a current trend.
           VIDEO_TOPIC: ${{ github.event_name == 'pull_request' && 'NASA Webb Little Red Dots and the QSO1 black hole' || inputs.topic }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
+          TOPIC_SELECTION_FILE: output/topic-selection/topic_selection.json
         run: python -u main.py
 
       - name: Render 60-second science explainer
