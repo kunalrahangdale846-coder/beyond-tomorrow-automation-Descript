@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
+  actions: write
   contents: read
 
 concurrency:
@@ -42,6 +42,7 @@ jobs:
             bt-topic-history-${{ github.repository_id }}-
 
       - name: Select a fresh, evidence-backed science topic
+        id: select
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TOPIC_HISTORY_FILE: .cache/topic_history.json
@@ -62,3 +63,25 @@ jobs:
             output/selected_topic.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Trigger research, script generation and video rendering
+        if: github.event_name != 'pull_request' && steps.select.outputs.topic != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_TOPIC: ${{ steps.select.outputs.topic }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SELECTED_TOPIC" ]]; then
+            echo "No qualified topic was selected; video generation will not start."
+            exit 0
+          fi
+          echo "Dispatching Generate Review Video for: $SELECTED_TOPIC"
+          gh workflow run generate_script.yml --ref main --field topic="$SELECTED_TOPIC"
+          {
+            echo
+            echo "## Video generation dispatched"
+            echo
+            echo "**Selected topic:** $SELECTED_TOPIC"
+            echo
+            echo "The separate video workflow will now research the topic, generate the script and narration, render the Short, and run its review checks."
+          } >> "$GITHUB_STEP_SUMMARY"
