@@ -257,7 +257,6 @@ jobs:
 
       - name: Verify MP4, research, visuals and review assets
         if: github.event_name != 'pull_request'
-        env:
         run: |
           python - <<'PY'
           import json
