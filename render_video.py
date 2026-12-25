@@ -1844,7 +1844,14 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
         "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
         VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
         "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Fallback delivery: {delivery}; sentence-level pacing and pauses.",
+        f"Primary narration; scene delivery: {delivery}; sentence-level pacing, pitch variation and natural pauses.",
+    )
+    add_credit(
+        "Timed subtitles", subtitle_path.name, "Microsoft Edge TTS phrase timing",
+        "Beyond Tomorrow renderer",
+        "Subtitle cues are timed from the duration of each generated spoken phrase.",
+        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
+        f"Sentence-level captions generated from the same narration text for scene {scene_no}.",
     )
     return path
 
