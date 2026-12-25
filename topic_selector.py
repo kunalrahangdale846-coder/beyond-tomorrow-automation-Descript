@@ -22,7 +22,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.0"
+TOPIC_SELECTOR_VERSION = "2.1"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -460,7 +460,20 @@ def score_topic_candidates(
                 continue
             if article_id in by_id and article_id not in ids:
                 ids.append(article_id)
-        supporting = [by_id[item] for item in ids]
+        raw_supporting = [by_id[item] for item in ids]
+        topic_terms = informative_tokens(topic)
+        supporting: list[dict[str, Any]] = []
+        for article in raw_supporting:
+            article_terms = informative_tokens(str(article.get("title", "")))
+            shared_terms = sorted(topic_terms & article_terms)
+            # Count a publisher only when its own headline directly names at
+            # least two specific terms from the proposed topic. A related
+            # story elsewhere in the cluster cannot lend relevance to this one.
+            if len(shared_terms) >= 2:
+                supporting.append({
+                    **article,
+                    "topic_match_terms": shared_terms,
+                })
         all_publishers = {
             _publisher_key(str(item.get("publisher", "")))
             for item in supporting
@@ -488,7 +501,6 @@ def score_topic_candidates(
         ):
             continue
 
-        topic_terms = informative_tokens(topic)
         evidence_terms = set().union(
             *(informative_tokens(str(item.get("title", ""))) for item in supporting)
         )
