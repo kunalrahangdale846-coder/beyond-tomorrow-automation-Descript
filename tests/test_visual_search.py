@@ -3,6 +3,10 @@ import unittest
 from render_video import (
     curiosity_photo_source_order,
     is_curiosity_topic,
+    is_iss_spacewalk_topic,
+    iss_spacewalk_visual_queries,
+    local_source_relevance_score,
+    local_visual_quality_score,
     normalize_visual_qa_verdict,
     openverse_tag_match_score,
     pixabay_tag_match_score,
@@ -80,6 +84,42 @@ class VisualSearchTests(unittest.TestCase):
     def test_curiosity_track_queries_prioritize_the_rover_tracks_panorama(self):
         choices = curiosity_photo_source_order("Curiosity rover tracks while driving across Mars")
         self.assertEqual(choices[0], "PIA26471")
+
+    def test_iss_spacewalk_topic_is_detected_for_mission_specific_visuals(self):
+        self.assertTrue(is_iss_spacewalk_topic(
+            "Astronauts Complete First Spacewalk for Thermal Repairs"
+        ))
+        self.assertFalse(is_iss_spacewalk_topic("NASA Webb Little Red Dots and QSO1"))
+
+    def test_spacewalk_queries_target_the_stuck_pump_connector(self):
+        queries = iss_spacewalk_visual_queries({
+            "search_query": "ISS ammonia quick disconnect fluid line pump module",
+            "narration": "A stubborn spool positioning clamp blocked the fluid line.",
+        })
+        self.assertTrue(any("quick disconnect" in item.lower() for item in queries))
+        self.assertTrue(any("pump module" in item.lower() for item in queries))
+
+    def test_local_source_gate_matches_actual_source_metadata_not_query_echo(self):
+        credit = {
+            "type": "NASA image",
+            "source": "NASA Image and Video Library",
+            "creator": "NASA/JSC",
+            "source_url": "https://images.nasa.gov/details/example",
+            "notes": "NASA library title: NASA astronaut Anil Menon outside the International Space Station during a spacewalk.",
+        }
+        shot = {"search_query": "Anil Menon ISS spacewalk handrail"}
+        self.assertGreaterEqual(local_source_relevance_score(credit, shot), 3)
+
+    def test_local_source_gate_rejects_unrelated_asset_metadata(self):
+        credit = {
+            "type": "NASA image",
+            "source": "NASA Image and Video Library",
+            "creator": "NASA/JPL",
+            "source_url": "https://images.nasa.gov/details/landscape",
+            "notes": "NASA library title: Curiosity rover panorama of Gale Crater.",
+        }
+        shot = {"search_query": "ISS ammonia pump module cooling loop"}
+        self.assertLess(local_source_relevance_score(credit, shot), 2)
 
 if __name__ == "__main__":
     unittest.main()
