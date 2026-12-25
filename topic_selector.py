@@ -40,7 +40,7 @@ TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
     "washington post", "nature", "science", "scientific american",
     "new scientist", "phys.org", "sciencealert", "live science",
     "space.com", "astronomy.com", "mit technology review", "ieee spectrum",
-    "arstechnica", "the conversation", "national geographic",
+    "arstechnica", "the conversation", "national geographic", "wired",
 )
 
 PROMOTIONAL_PUBLISHER_MARKERS = (
@@ -48,6 +48,17 @@ PROMOTIONAL_PUBLISHER_MARKERS = (
     "unite ai", "eweek",
 )
 
+
+DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
+    ("bbc_science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "BBC News", "general_science"),
+    ("nature_news", "https://www.nature.com/nature.rss", "Nature", "general_science"),
+    ("phys_org", "https://phys.org/rss-feed/", "Phys.org", "general_science"),
+    ("new_scientist", "https://www.newscientist.com/feed/home/", "New Scientist", "general_science"),
+    ("wired_science", "https://www.wired.com/feed/category/science/latest/rss", "WIRED", "frontier_technology"),
+    ("sciencedaily_science", "https://www.sciencedaily.com/rss/top/science.xml", "ScienceDaily", "general_science"),
+    ("sciencedaily_environment", "https://www.sciencedaily.com/rss/top/environment.xml", "ScienceDaily", "climate_energy"),
+    ("nasa_breaking_news", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "NASA", "space_astronomy"),
+)
 
 STOP_WORDS = {
     "about", "after", "again", "amid", "among", "also", "analysis", "around",
@@ -202,6 +213,81 @@ def fetch_recent_headlines(
         )
         if len(headlines) >= MAX_HEADLINES:
             break
+
+    # When Google News is unavailable or returns only a thin sample, broaden
+    # discovery with direct science desks, journals and agency feeds. These
+    # sources are still treated as headlines, never as proof of a claim.
+    if len(headlines) < 18:
+        for feed_name, feed_url, feed_publisher, category in DIRECT_SCIENCE_FEEDS:
+            try:
+                response = session.get(
+                    feed_url,
+                    timeout=(10, 25),
+                    headers=headers,
+                )
+                response.raise_for_status()
+                root = ET.fromstring(response.content)
+            except (requests.RequestException, ET.ParseError) as exc:
+                print(
+                    f"Direct science feed unavailable ({feed_name}): "
+                    f"{type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                continue
+
+            accepted = 0
+            items = root.findall(".//item")
+            if not items:
+                items = root.findall(".//{*}entry")
+            for item in items:
+                title = (item.findtext("title") or "").strip()
+                link_node = item.find("link")
+                link = ""
+                if link_node is not None:
+                    link = (link_node.text or link_node.attrib.get("href", "")).strip()
+                if not link:
+                    continue
+                date_value = ""
+                for child in item:
+                    if child.tag.split("}")[-1].lower() in {
+                        "pubdate", "date", "published", "updated"
+                    }:
+                        date_value = (child.text or "").strip()
+                        if date_value:
+                            break
+                published_dt = _parse_published(date_value)
+                if not title or not published_dt:
+                    continue
+                age_hours = (current - published_dt).total_seconds() / 3600
+                if age_hours < -1 or published_dt < cutoff:
+                    continue
+
+                title = re.sub(r"\s+", " ", title).strip()
+                title_key = normalize_text(title)
+                link_key = link.split("?", 1)[0].rstrip("/")
+                if not title_key or title_key in seen_titles or link_key in seen_links:
+                    continue
+                seen_titles.add(title_key)
+                seen_links.add(link_key)
+                headlines.append({
+                    "id": len(headlines),
+                    "title": title,
+                    "url": link,
+                    "published": published_dt.isoformat(),
+                    "age_hours": round(max(0.0, age_hours), 1),
+                    "publisher": feed_publisher,
+                    "publisher_key": _publisher_key(feed_publisher),
+                    "feed": category,
+                    "discovery_source": "direct_rss",
+                })
+                accepted += 1
+                if accepted >= 12 or len(headlines) >= MAX_HEADLINES:
+                    break
+            print(
+                f"Direct feed {feed_name}: {accepted} unique headlines within "
+                f"{LOOKBACK_DAYS} days.",
+                flush=True,
+            )
 
     headlines.sort(key=lambda item: item["published"], reverse=True)
     for index, item in enumerate(headlines):
