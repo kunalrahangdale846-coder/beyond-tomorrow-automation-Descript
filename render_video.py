@@ -2016,8 +2016,9 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
         metadata = _CURIOSITY_ARM_GIF
         suffix = ".gif"
         source_path = OUT / "source_cache" / "curiosity_pia26673_arm.gif"
+        source_path.parent.mkdir(parents=True, exist_ok=True)
     elif any(term in value for term in ("boxwork", "gale crater", "mount sharp", "valley", "channel",
-                                         "landscape", "terrain", "panorama", "rover tracks")):
+                                         "landscape", "terrain", "panorama", "rover tracks", "martian", "mars")):
         if _CURIOSITY_VIDEO_COUNT >= 5:
             return None
         source_key = "PIA26551" if (scene_no + shot_no) % 2 else "PIA26552"
