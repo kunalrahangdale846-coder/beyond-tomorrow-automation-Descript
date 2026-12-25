@@ -34,6 +34,21 @@ SCIENCE_FEEDS: tuple[tuple[str, str], ...] = (
     ("frontier_technology", "(robotics OR semiconductor OR materials science OR AI research) when:7d"),
 )
 
+TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
+    "reuters", "associated press", "ap news", "bbc", "afp", "cbc",
+    "npr", "dw", "france 24", "the guardian", "the new york times",
+    "washington post", "nature", "science", "scientific american",
+    "new scientist", "phys.org", "sciencealert", "live science",
+    "space.com", "astronomy.com", "mit technology review", "ieee spectrum",
+    "arstechnica", "the conversation", "national geographic",
+)
+
+PROMOTIONAL_PUBLISHER_MARKERS = (
+    "pr newswire", "business wire", "globenewswire", "eu startups",
+    "unite ai", "eweek",
+)
+
+
 STOP_WORDS = {
     "about", "after", "again", "amid", "among", "also", "analysis", "around",
     "because", "been", "before", "being", "between", "breakthrough", "could",
@@ -80,6 +95,24 @@ def informative_tokens(value: str) -> set[str]:
 
 def _publisher_key(value: str) -> str:
     return normalize_text(value)
+
+
+def _publisher_is_promotional(publisher: str, topic: str) -> bool:
+    key = _publisher_key(publisher)
+    if any(marker in key for marker in PROMOTIONAL_PUBLISHER_MARKERS):
+        return True
+    # The company or institution that is the subject of the story is not
+    # counted as an independent publisher of its own announcement.
+    publisher_terms = set(key.split())
+    topic_terms = informative_tokens(topic)
+    return bool(publisher_terms & topic_terms)
+
+
+def _publisher_is_trusted_independent(publisher: str, topic: str) -> bool:
+    key = _publisher_key(publisher)
+    if _publisher_is_promotional(publisher, topic):
+        return False
+    return any(marker in key for marker in TRUSTED_INDEPENDENT_PUBLISHER_MARKERS)
 
 
 def fetch_recent_headlines(
@@ -318,13 +351,28 @@ def score_topic_candidates(
             if article_id in by_id and article_id not in ids:
                 ids.append(article_id)
         supporting = [by_id[item] for item in ids]
-        publishers = {
+        all_publishers = {
             _publisher_key(str(item.get("publisher", "")))
             for item in supporting
             if _publisher_key(str(item.get("publisher", "")))
         }
+        independent_publishers = {
+            _publisher_key(str(item.get("publisher", "")))
+            for item in supporting
+            if _publisher_key(str(item.get("publisher", "")))
+            and not _publisher_is_promotional(str(item.get("publisher", "")), topic)
+        }
+        trusted_publishers = {
+            _publisher_key(str(item.get("publisher", "")))
+            for item in supporting
+            if _publisher_is_trusted_independent(str(item.get("publisher", "")), topic)
+        }
         feeds = {str(item.get("feed", "")) for item in supporting if item.get("feed")}
-        if len(supporting) < 2 or len(publishers) < 2:
+        if (
+            len(supporting) < 2
+            or len(independent_publishers) < 2
+            or len(trusted_publishers) < 1
+        ):
             continue
 
         topic_terms = informative_tokens(topic)
@@ -346,14 +394,26 @@ def score_topic_candidates(
         ]
         mean_age = sum(age_values) / len(age_values)
         freshness = max(0.0, 1.0 - mean_age / 168.0)
-        source_diversity = min(len(publishers), 4) / 4.0
+        source_diversity = min(len(independent_publishers), 4) / 4.0
+        trusted_quality = min(len(trusted_publishers), 3) / 3.0
         article_breadth = min(len(supporting), 6) / 6.0
         feed_diversity = min(len(feeds), 4) / 4.0
-        score = (
-            0.40 * source_diversity
-            + 0.20 * article_breadth
-            + 0.25 * freshness
-            + 0.15 * feed_diversity
+        promotional_hits = sum(
+            1 for item in supporting
+            if any(
+                term in str(item.get("title", "")).lower()
+                for term in ("startup", "funding", "product launch", "new platform", "company announces")
+            )
+        )
+        promotional_penalty = min(0.15, 0.04 * promotional_hits)
+        score = max(
+            0.0,
+            0.32 * source_diversity
+            + 0.16 * trusted_quality
+            + 0.18 * article_breadth
+            + 0.22 * freshness
+            + 0.12 * feed_diversity
+            - promotional_penalty,
         )
         key = normalize_text(topic)
         if key in seen_topics:
@@ -374,7 +434,9 @@ def score_topic_candidates(
             "headline_ids": ids,
             "score": round(score, 4),
             "headline_count": len(supporting),
-            "publisher_count": len(publishers),
+            "publisher_count": len(independent_publishers),
+            "all_publisher_count": len(all_publishers),
+            "trusted_publisher_count": len(trusted_publishers),
             "feed_count": len(feeds),
             "mean_age_hours": round(mean_age, 1),
             "supporting_headlines": selected_headlines[:6],
@@ -414,14 +476,17 @@ def build_selection_decision(
         "trend_score": float(selected["score"]),
         "headline_count": int(selected["headline_count"]),
         "publisher_count": int(selected["publisher_count"]),
+        "all_publisher_count": int(selected.get("all_publisher_count", selected["publisher_count"])),
+        "trusted_publisher_count": int(selected.get("trusted_publisher_count", 0)),
         "feed_count": int(selected["feed_count"]),
         "mean_headline_age_hours": float(selected["mean_age_hours"]),
         "publishers": publishers,
         "science_areas": feeds,
         "reason": (
             f"Supported by {selected['headline_count']} distinct recent headlines "
-            f"from {selected['publisher_count']} publishers across "
-            f"{selected['feed_count']} science-news feeds. The score combines "
+            f"from {selected['publisher_count']} independent publishers, including "
+            f"{selected.get('trusted_publisher_count', 0)} recognised science/mainstream sources, "
+            f"across {selected['feed_count']} science-news feeds. The score combines "
             "coverage breadth and freshness; it is not a search-volume or view-count metric."
         ),
         "model_reason": str(selected.get("reason", "")),
