@@ -1,4 +1,5 @@
 name: Beyond Tomorrow - Generate Review Video
+# PRs run code/tests only; provider calls and full rendering are reserved for real manual dispatches.
 
 on:
   pull_request:
@@ -35,6 +36,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install FFmpeg and ffprobe from Ubuntu packages
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
@@ -47,6 +49,7 @@ jobs:
           ffprobe -version | head -n 2
 
       - name: Set up Node.js for Remotion editorial rendering
+        if: github.event_name != 'pull_request'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -54,9 +57,11 @@ jobs:
           cache-dependency-path: package.json
 
       - name: Install Remotion editorial engine
+        if: github.event_name != 'pull_request'
         run: npm install --no-audit --no-fund
 
       - name: Verify media tools
+        if: github.event_name != 'pull_request'
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -77,22 +82,13 @@ jobs:
           mkdir -p output
 
       - name: Restore recent topic history
+        if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v6
         with:
           path: .cache/topic_history.json
           key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
           restore-keys: |
             bt-topic-history-${{ github.repository_id }}-
-
-      - name: Download exact prior narration cache for quota-safe final render
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: beyond-tomorrow-review-51603828652
-          path: prior_voice_cache
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 51603828652
 
       - name: Check Python syntax and research fallback
         run: |
@@ -205,6 +201,7 @@ jobs:
           PY
 
       - name: Verify Cloudflare Workers AI configuration
+        if: github.event_name != 'pull_request'
         timeout-minutes: 1
         env:
           CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -221,10 +218,11 @@ jobs:
                   'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
               )
           print('Cloudflare Workers AI credentials are present; token values are never displayed.')
-          print('Deepgram Aura-2, Whisper Large V3 Turbo and FLUX.1 Schnell will be tested by live render requests.')
+          print('Deepgram Aura-2 narration, Whisper subtitle timing and FLUX.1 Schnell image generation will be attempted; Edge TTS and local caption timing are the quota-safe voice/subtitle fallbacks.')
           PY
 
       - name: Research topic and generate script/storyboard
+        if: github.event_name != 'pull_request'
         timeout-minutes: 20
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -234,20 +232,17 @@ jobs:
         run: python -u main.py
 
       - name: Render 60-second science explainer
+        if: github.event_name != 'pull_request'
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
-          ELEVENLABS_MODEL: eleven_v4
-          REQUIRE_ELEVENLABS: 'false'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
+          CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
           CLOUDFLARE_IMAGE_STEPS: '8'
-          CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
           ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
@@ -257,7 +252,7 @@ jobs:
         run: python -u render_video.py
 
       - name: Diagnose generated files
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: |
           echo 'Output directory file inventory:'
           if [ -d output ]; then
@@ -267,8 +262,7 @@ jobs:
           fi
 
       - name: Verify MP4, research, visuals and review assets
-        env:
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+        if: github.event_name != 'pull_request'
         run: |
           python - <<'PY'
           import json
@@ -459,38 +453,44 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
-          voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
-          all_voice_credits = [item for item in credits
-                               if item.get('type') == 'AI-generated human-style narration']
-          elevenlabs_voice_credits = [item for item in all_voice_credits
-                                      if 'ElevenLabs API' in item.get('source', '')]
-          deepgram_voice_credits = [item for item in all_voice_credits
-                                    if 'Deepgram Aura-2' in item.get('source', '')]
+          import re
+          voice_files = [p for p in assets_dir.glob('voice_*.mp3')
+                         if re.fullmatch(r'voice_\d{2}\.mp3', p.name) and p.stat().st_size > 1000]
+          deepgram_voice_credits = [item for item in credits
+                                     if item.get('type') == 'AI-generated human-style narration'
+                                     and 'Deepgram Aura-2' in item.get('source', '')]
+          edge_voice_credits = [item for item in credits
+                                if item.get('type') == 'AI text-to-speech narration'
+                                and 'Microsoft Edge TTS' in item.get('source', '')]
           whisper_credits = [item for item in credits
                              if item.get('type') == 'AI speech transcription and timed subtitles'
                              and 'Whisper Large V3 Turbo' in item.get('source', '')]
-          elevenlabs_alignment_credits = [item for item in credits
-                                          if item.get('type') == 'AI-generated narration alignment and timed subtitles'
-                                          and 'ElevenLabs character-level alignment' in item.get('source', '')]
+          edge_subtitle_credits = [item for item in credits
+                                   if item.get('type') == 'Timed subtitles'
+                                   and 'Microsoft Edge TTS phrase timing' in item.get('source', '')]
+          local_subtitle_credits = [item for item in credits
+                                    if item.get('type') == 'Timed subtitles'
+                                    and 'Proportional sentence timing fallback' in item.get('source', '')]
           if len(voice_files) != 7:
-              raise SystemExit(f'Production narrator gate failed: expected 7 MP3 tracks; found {len(voice_files)}.')
-          if len(elevenlabs_voice_credits) == 7 and len(deepgram_voice_credits) == 0:
-              actual_voice_provider = 'ElevenLabs v4'
-              timed_caption_credits = elevenlabs_alignment_credits
-          elif len(deepgram_voice_credits) == 7 and len(elevenlabs_voice_credits) == 0:
+              raise SystemExit(f'Production narrator gate failed: expected 7 final MP3 tracks; found {len(voice_files)}.')
+          if len(deepgram_voice_credits) == 7 and len(edge_voice_credits) == 0:
               actual_voice_provider = 'Deepgram Aura-2 via Cloudflare Workers AI'
-              timed_caption_credits = whisper_credits
+          elif len(edge_voice_credits) == 7 and len(deepgram_voice_credits) == 0:
+              actual_voice_provider = 'Microsoft Edge TTS quota fallback'
           else:
               raise SystemExit(
-                  'Production narrator gate failed: all seven scenes must use one consistent, credited voice provider; '
-                  f'ElevenLabs={len(elevenlabs_voice_credits)}, Deepgram={len(deepgram_voice_credits)}.'
+                  'Production narrator gate failed: all seven scenes must use one consistent voice provider; '
+                  f'Deepgram={len(deepgram_voice_credits)}, Edge TTS={len(edge_voice_credits)}.'
               )
-          if len(timed_caption_credits) != 7:
+          caption_timing_count = len(whisper_credits) + len(edge_subtitle_credits) + len(local_subtitle_credits)
+          if caption_timing_count != 7:
               raise SystemExit(
                   f'Subtitle timing gate failed for {actual_voice_provider}: '
-                  f'found {len(timed_caption_credits)} scene timing credits; expected 7.'
+                  f'found {caption_timing_count} timed subtitle credits; expected 7.'
               )
-          print(f'Narration QA: all seven scenes use {actual_voice_provider} with aligned captions: PASS')
+          print(
+              f'Narration QA: seven consistent {actual_voice_provider} tracks and seven timed subtitle files: PASS'
+          )
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
@@ -503,6 +503,7 @@ jobs:
           key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
 
       - name: Upload complete review package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: beyond-tomorrow-review-${{ github.run_id }}

@@ -40,20 +40,13 @@ _PIXABAY_IMAGE_IDS_USED: set[str] = set()
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
-ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
-_ELEVENLABS_DESIGNED_VOICE_ID = ""
-_ELEVENLABS_DISABLED_REASON = ""
-_CACHED_NARRATION_READY = False
-_PRIOR_NARRATION_CACHE = Path("prior_voice_cache")
-ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_v4").strip()
-REQUIRE_ELEVENLABS = os.environ.get("REQUIRE_ELEVENLABS", "false").lower() == "true"
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura-2-en").strip()
 CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
-CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
+_CLOUDFLARE_TTS_DISABLED_REASON = ""
+CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
 _CF_IMAGE_DISABLED_REASON = ""
 SHOT_TRANSITION = 0.30
@@ -1761,290 +1754,8 @@ def srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
 
 
-def _write_subtitles_from_alignment(
-    narration: str,
-    phrases: list[str],
-    alignment: dict[str, Any] | None,
-    duration: float,
-    scene_no: int,
-) -> None:
-    """Create sentence-level subtitles from character timing when available."""
-    rows: list[tuple[float, float, str]] = []
-    if alignment:
-        characters = alignment.get("characters") or []
-        starts = alignment.get("character_start_times_seconds") or []
-        ends = alignment.get("character_end_times_seconds") or []
-        aligned_text = "".join(str(ch) for ch in characters)
-        if len(starts) == len(characters) == len(ends):
-            offset = aligned_text.find(narration)
-            if offset >= 0:
-                cursor = 0
-                for phrase in phrases:
-                    phrase_at = narration.find(phrase, cursor)
-                    if phrase_at < 0:
-                        rows = []
-                        break
-                    first = offset + phrase_at
-                    last = first + len(phrase) - 1
-                    if last >= len(ends):
-                        rows = []
-                        break
-                    begin = max(0.0, float(starts[first]))
-                    finish = max(begin + 0.12, float(ends[last]))
-                    rows.append((begin, min(duration, finish), phrase))
-                    cursor = phrase_at + len(phrase)
-
-    if len(rows) != len(phrases):
-        # Use measured audio duration if provider normalization changes the text map.
-        total_weight = max(1, sum(len(item) for item in phrases))
-        cursor = 0.0
-        for phrase in phrases:
-            share = duration * len(phrase) / total_weight
-            rows.append((cursor, min(duration, cursor + share), phrase))
-            cursor += share
-
-    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_text = "\n\n".join(
-        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
-        for index, (begin, finish, text) in enumerate(rows, 1)
-    ) + "\n"
-    subtitle_path.write_text(subtitle_text, encoding="utf-8")
-
-
-def _ensure_elevenlabs_voice_id() -> str:
-    """Use an explicitly configured owned voice or create one with Voice Design for Free API access."""
-    global ELEVENLABS_VOICE_ID, _ELEVENLABS_DESIGNED_VOICE_ID
-    if ELEVENLABS_VOICE_ID:
-        return ELEVENLABS_VOICE_ID
-    if _ELEVENLABS_DESIGNED_VOICE_ID:
-        return _ELEVENLABS_DESIGNED_VOICE_ID
-
-    description = (
-        "A premium English-language science documentary narrator. Masculine adult voice, "
-        "warm resonant low-mid baritone, clear contemporary international English with a "
-        "subtle American accent, crisp consonants, natural breath and human conversational rhythm. "
-        "Confident and curious, never theatrical or shouty. Able to move from an intriguing, "
-        "intimate opening to precise scientific explanation and genuine awe at cosmic discoveries. "
-        "Measured pace with expressive emphasis and short natural pauses. Studio-recorded, close-mic, "
-        "clean broadcast quality, no rasp, no robotic cadence, no exaggerated bass."
-    )
-    preview_text = (
-        "Look closely at this tiny red point of light. It may look ordinary, but Webb has revealed "
-        "something extraordinary hiding inside it. A black hole with the mass of tens of millions "
-        "of suns is growing in a remarkably compact galaxy. And the evidence is written in the light "
-        "it sends across the universe."
-    )
-    headers = {"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"}
-    print(
-        "ELEVENLABS VOICE DESIGN: creating an original Beyond Tomorrow documentary voice "
-        "instead of using a restricted Voice Library voice.",
-        flush=True,
-    )
-    design_response = _SESSION.post(
-        "https://api.elevenlabs.io/v1/text-to-voice/design",
-        headers=headers,
-        json={
-            "voice_description": description,
-            "model_id": "eleven_ttv_v4",
-            "text": preview_text,
-            "should_enhance": True,
-            "quality": 0.82,
-            "prompt_strength": 0.72,
-            "seed": 240624,
-        },
-        timeout=(15, 180),
-    )
-    if not design_response.ok:
-        raise RuntimeError(
-            f"ElevenLabs Voice Design failed with HTTP {design_response.status_code}: "
-            f"{design_response.text[:360]}"
-        )
-    design_payload = design_response.json()
-    previews = design_payload.get("previews") or []
-    candidates = [
-        item for item in previews
-        if isinstance(item, dict) and item.get("generated_voice_id")
-    ]
-    if not candidates:
-        raise RuntimeError("ElevenLabs Voice Design returned no usable generated voice preview.")
-    # Use the first deterministic preview for this production render; all preview choices
-    # are returned by the official API, but the build must be reproducible without a human click.
-    generated_voice_id = str(candidates[0]["generated_voice_id"])
-    create_response = _SESSION.post(
-        "https://api.elevenlabs.io/v1/text-to-voice",
-        headers=headers,
-        json={
-            "voice_name": "Beyond Tomorrow Documentary Narrator",
-            "voice_description": description,
-            "generated_voice_id": generated_voice_id,
-            "labels": {
-                "language": "English",
-                "use_case": "science documentary narration",
-                "voice_design": "original custom voice",
-            },
-        },
-        timeout=(15, 180),
-    )
-    if not create_response.ok:
-        raise RuntimeError(
-            f"ElevenLabs could not save the designed narrator (HTTP {create_response.status_code}): "
-            f"{create_response.text[:360]}"
-        )
-    payload = create_response.json()
-    voice_id = str(payload.get("voice_id") or "").strip()
-    if not voice_id:
-        raise RuntimeError("ElevenLabs create-voice response did not contain a voice_id.")
-    _ELEVENLABS_DESIGNED_VOICE_ID = voice_id
-    print(
-        "ELEVENLABS VOICE DESIGN READY: original custom narrator created; "
-        f"available_for_tiers={payload.get('available_for_tiers', [])}.",
-        flush=True,
-    )
-    add_credit(
-        "AI-generated custom narrator voice",
-        "elevenlabs_designed_voice",
-        "ElevenLabs Voice Design API (eleven_ttv_v4)",
-        "Original Beyond Tomorrow documentary narrator",
-        "Voice generated under the connected ElevenLabs account; free-plan output is non-commercial, and paid plan rights are required for monetized use.",
-        "https://elevenlabs.io/docs/api-reference/text-to-voice/design",
-        "Original prompt-designed voice; not a third-party Voice Library voice.",
-    )
-    return voice_id
-
-
-async def _create_elevenlabs_voice(scene: dict, scene_no: int) -> Path:
-    """Generate a performed, lifelike narration take with character-level timing."""
-    path = ASSETS / f"voice_{scene_no:02}.mp3"
-    delivery = str(scene.get("delivery", "explanatory")).lower()
-    voice_id = _ensure_elevenlabs_voice_id()
-    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
-    if not phrases:
-        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
-
-    # Eleven v4 uses natural-language audio tags for performed delivery.
-    # Its current API does not support the legacy style/speed voice-setting sliders.
-    delivery_tags = {
-        "curious": "[curious, conversationally] ",
-        "urgent": "[with urgency and energy] ",
-        "wonder": "[with awe and wonder] ",
-        "explanatory": "[clear, warm documentary presenter delivery] ",
-        "reflective": "[thoughtfully, with a measured pace] ",
-        "emphatic": "[with conviction and emphasis] ",
-        "warm": "[warmly, as if explaining something fascinating to a friend] ",
-    }
-    stability_by_delivery = {
-        "curious": 0.40,
-        "urgent": 0.43,
-        "wonder": 0.36,
-        "explanatory": 0.48,
-        "reflective": 0.54,
-        "emphatic": 0.38,
-        "warm": 0.44,
-    }
-    tagged_narration = delivery_tags.get(delivery, delivery_tags["explanatory"]) + narration
-    payload = {
-        "text": tagged_narration,
-        "model_id": ELEVENLABS_MODEL,
-        "voice_settings": {
-            "stability": stability_by_delivery.get(delivery, 0.48),
-            "similarity_boost": 0.82,
-        },
-        "apply_text_normalization": "auto",
-    }
-    endpoint = (
-        "https://api.elevenlabs.io/v1/text-to-speech/"
-        + voice_id + "/with-timestamps"
-    )
-    print(
-        f"ELEVENLABS VOICE: scene={scene_no} model={ELEVENLABS_MODEL} "
-        f"voice_id={voice_id} delivery={delivery}",
-        flush=True,
-    )
-
-    def request_audio() -> dict[str, Any]:
-        for attempt in range(3):
-            response = _SESSION.post(
-                endpoint,
-                params={"output_format": "mp3_44100_128"},
-                headers={
-                    "xi-api-key": ELEVENLABS_API_KEY,
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=(12, 150),
-            )
-            if response.ok:
-                return response.json()
-            if response.status_code == 429 and attempt < 2:
-                retry_after = response.headers.get("Retry-After", "")
-                try:
-                    delay = min(12.0, max(2.0, float(retry_after)))
-                except (TypeError, ValueError):
-                    delay = 3.0 * (attempt + 1)
-                print(
-                    f"ElevenLabs rate limit for scene {scene_no}; retrying once after {delay:.0f}s.",
-                    flush=True,
-                )
-                time.sleep(delay)
-                continue
-            if response.status_code >= 500 and attempt < 2:
-                delay = 2.0 * (attempt + 1)
-                print(
-                    f"ElevenLabs server error for scene {scene_no}; retrying after {delay:.0f}s.",
-                    flush=True,
-                )
-                time.sleep(delay)
-                continue
-            raise RuntimeError(
-                f"ElevenLabs speech request failed with HTTP {response.status_code}: "
-                f"{response.text[:360]}"
-            )
-        raise RuntimeError(f"ElevenLabs speech request failed after bounded retries for scene {scene_no}")
-
-    result = await asyncio.to_thread(request_audio)
-    encoded_audio = result.get("audio_base64")
-    if not encoded_audio:
-        raise RuntimeError("ElevenLabs returned no audio_base64 payload")
-    audio = base64.b64decode(encoded_audio, validate=True)
-    if len(audio) < 1000:
-        raise RuntimeError("ElevenLabs returned an unexpectedly small narration file")
-    path.write_bytes(audio)
-    duration = media_duration(path)
-    alignment = result.get("alignment") or result.get("normalized_alignment")
-    # Short display beats are easier to follow on a phone than whole-sentence subtitles.
-    caption_phrases: list[str] = []
-    for sentence in phrases:
-        words = sentence.split()
-        caption_phrases.extend(
-            " ".join(words[index:index + 5])
-            for index in range(0, len(words), 5)
-        )
-    _write_subtitles_from_alignment(
-        narration, caption_phrases, alignment, duration, scene_no
-    )
-    add_credit(
-        "AI-generated narration alignment and timed subtitles",
-        f"subtitles_{scene_no:02}.srt",
-        "ElevenLabs character-level alignment",
-        "ElevenLabs",
-        "Subtitle timings returned with generated speech; no separate transcription pass.",
-        "https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps",
-        "Short five-word subtitle beats generated from character-level speech timestamps.",
-    )
-    add_credit(
-        "AI-generated human-style narration", path.name,
-        f"ElevenLabs API ({ELEVENLABS_MODEL})",
-        f"Licensed synthetic voice ({voice_id})",
-        "Generated using the configured ElevenLabs account; check applicable plan and commercial-use terms",
-        "https://elevenlabs.io/text-to-speech-api",
-        f"Expressive delivery: {delivery}; character-level timing used for short, phone-readable SRT beats.",
-    )
-    return path
-
-
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Fallback narration when the more expressive voice service is not configured."""
+    """Fallback narration with scene-specific pace, pitch and phrase pauses."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
         "curious": (-1, 5),
@@ -2137,7 +1848,14 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
         "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
         VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
         "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Fallback delivery: {delivery}; sentence-level pacing and pauses.",
+        f"Primary narration; scene delivery: {delivery}; sentence-level pacing, pitch variation and natural pauses.",
+    )
+    add_credit(
+        "Timed subtitles", subtitle_path.name, "Microsoft Edge TTS phrase timing",
+        "Beyond Tomorrow renderer",
+        "Subtitle cues are timed from the duration of each generated spoken phrase.",
+        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
+        f"Sentence-level captions generated from the same narration text for scene {scene_no}.",
     )
     return path
 
@@ -2187,8 +1905,9 @@ def cloudflare_post_with_retry(
         if response.status_code == 429:
             detail = body.lower()
             quota_terms = (
-                "daily limit", "daily quota", "neuron limit", "quota exceeded",
-                "insufficient neurons", "account limit", "billing limit",
+                "daily limit", "daily quota", "daily free allocation", "daily allocation",
+                "used up your daily free allocation", "neuron", "quota exceeded",
+                "insufficient neurons", "account quota", "account limit", "billing limit",
             )
             if any(term in detail for term in quota_terms):
                 raise RuntimeError(
@@ -2339,6 +2058,34 @@ def _write_cloudflare_whisper_subtitles(
     )
 
 
+def _write_proportional_subtitles(narration: str, duration: float, scene_no: int) -> None:
+    """Create conservative sentence-level subtitle timings if Whisper is rate-limited."""
+    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    if not phrases:
+        raise RuntimeError(f"Cannot create subtitle timings for empty scene {scene_no}.")
+    gap = min(0.12, duration / max(20, len(phrases) * 10))
+    available = max(0.5, duration - gap * max(0, len(phrases) - 1))
+    weights = [max(1, len(phrase.split())) for phrase in phrases]
+    total = sum(weights)
+    cursor = 0.0
+    rows = []
+    for index, (phrase, weight) in enumerate(zip(phrases, weights), 1):
+        finish = min(duration, cursor + available * weight / total)
+        rows.append(
+            f"{index}\n{srt_timestamp(cursor)} --> {srt_timestamp(finish)}\n{phrase}"
+        )
+        cursor = min(duration, finish + gap)
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_path.write_text("\n\n".join(rows) + "\n", encoding="utf-8")
+    add_credit(
+        "Timed subtitles", subtitle_path.name, "Proportional sentence timing fallback",
+        "Beyond Tomorrow renderer",
+        "Sentence-level cue timing estimated from narration word counts because Whisper timing was unavailable.",
+        "https://ffmpeg.org/ffmpeg-filters.html",
+        f"Whisper unavailable for scene {scene_no}; subtitle text still matches the exact narration.",
+    )
+
+
 def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     """Create the main documentary narration track with Deepgram Aura-2 on Workers AI."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -2387,7 +2134,15 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         f"bytes={len(audio_bytes)}" + (f"; neurons={neurons}" if neurons else ""),
         flush=True,
     )
-    _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+    try:
+        _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+    except Exception as exc:
+        print(
+            f"Whisper subtitle timing unavailable for scene {scene_no} "
+            f"({type(exc).__name__}); using sentence-level timing fallback.",
+            flush=True,
+        )
+        _write_proportional_subtitles(narration, duration, scene_no)
 
     # Gentle voice finishing: remove rumble, add intelligibility presence, and tame peaks
     # without flattening the natural dynamics of the documentary narration.
@@ -2417,168 +2172,39 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     return path
 
 
-def _normalize_script_text(value: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(value).lower())
-
-
-def prepare_prior_narration_cache(scenes: list[dict[str, Any]]) -> bool:
-    """Reuse previously validated speech only when every scene's narration matches exactly."""
-    global _CACHED_NARRATION_READY
-    cache_script = _PRIOR_NARRATION_CACHE / "script.json"
-    if not cache_script.is_file():
-        print("NARRATION CACHE: no prior review artifact available; normal voice pipeline will be used.", flush=True)
-        return False
-    try:
-        cached_script = json.loads(cache_script.read_text(encoding="utf-8"))
-        cached_scenes = cached_script.get("scenes", [])
-    except Exception as exc:
-        print(f"NARRATION CACHE: prior script could not be read ({type(exc).__name__}); skipping cache.", flush=True)
-        return False
-    if len(cached_scenes) != len(scenes) or len(scenes) != 7:
-        print("NARRATION CACHE: prior script scene count differs; refusing partial voice reuse.", flush=True)
-        return False
-
-    prepared: list[tuple[Path, Path, float, float]] = []
-    from difflib import SequenceMatcher
-    for scene_no, (scene, cached_scene) in enumerate(zip(scenes, cached_scenes), 1):
-        current_text = _normalize_script_text(scene.get("narration", ""))
-        cached_text = _normalize_script_text(cached_scene.get("narration", ""))
-        if not current_text or current_text != cached_text:
-            print(
-                f"NARRATION CACHE: scene {scene_no} text differs; refusing to mix narrators or captions.",
-                flush=True,
-            )
-            return False
-
-        cached_voice = _PRIOR_NARRATION_CACHE / "assets" / f"voice_{scene_no:02}.mp3"
-        cached_srt = _PRIOR_NARRATION_CACHE / "assets" / f"subtitles_{scene_no:02}.srt"
-        if not cached_voice.is_file() or cached_voice.stat().st_size < 1000 or not cached_srt.is_file():
-            print(f"NARRATION CACHE: scene {scene_no} audio or SRT is missing; refusing partial reuse.", flush=True)
-            return False
-
-        srt_text = cached_srt.read_text(encoding="utf-8")
-        caption_text = re.sub(
-            r"(?m)^\s*\d+\s*$|^\s*\d{2}:\d{2}:\d{2},\d{3}\s*-->.*$",
-            " ",
-            srt_text,
-        )
-        caption_text = _normalize_script_text(caption_text)
-        similarity = SequenceMatcher(None, current_text, caption_text).ratio()
-        if similarity < 0.72:
-            print(
-                f"NARRATION CACHE: scene {scene_no} subtitle transcript similarity "
-                f"{similarity:.2f}; refusing stale captions.",
-                flush=True,
-            )
-            return False
-        try:
-            duration = media_duration(cached_voice)
-        except Exception as exc:
-            print(f"NARRATION CACHE: scene {scene_no} audio probe failed ({type(exc).__name__}).", flush=True)
-            return False
-        if duration < 1.0:
-            print(f"NARRATION CACHE: scene {scene_no} audio duration is invalid.", flush=True)
-            return False
-        prepared.append((cached_voice, cached_srt, duration, similarity))
-
-    # Only copy after all seven audio/text/caption pairs have passed validation.
-    for scene_no, (voice_source, srt_source, duration, similarity) in enumerate(prepared, 1):
-        voice_target = ASSETS / f"voice_{scene_no:02}.mp3"
-        srt_target = ASSETS / f"subtitles_{scene_no:02}.srt"
-        shutil.copy2(voice_source, voice_target)
-        shutil.copy2(srt_source, srt_target)
-        add_credit(
-            "AI-generated human-style narration",
-            voice_target.name,
-            "Deepgram Aura-2 via Cloudflare Workers AI",
-            "Deepgram Aura-2 speaker: apollo",
-            "Previously generated narration; reuse requires checking the applicable Cloudflare and Deepgram commercial-use terms.",
-            "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
-            f"Reused from prior validated review run 51603828652 after exact scene-text match; duration {duration:.2f}s.",
-        )
-        add_credit(
-            "AI speech transcription and timed subtitles",
-            srt_target.name,
-            "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
-            "OpenAI Whisper",
-            "Previously generated time-aligned subtitles; reused only after transcript comparison.",
-            "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
-            f"Reused from prior validated review run 51603828652; transcript similarity {similarity:.2f}.",
-        )
-    _CACHED_NARRATION_READY = True
-    print(
-        "NARRATION CACHE READY: all seven narration tracks and Whisper SRT files match this exact script; "
-        "no new Cloudflare neurons or external voice calls are required.",
-        flush=True,
-    )
-    return True
-
-
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Reuse exact approved narration first; otherwise try the configured voice providers."""
-    global _ELEVENLABS_DISABLED_REASON
-    if _CACHED_NARRATION_READY:
-        cached_path = ASSETS / f"voice_{scene_no:02}.mp3"
-        if not cached_path.is_file() or cached_path.stat().st_size < 1000:
-            raise RuntimeError(f"Validated narration cache is missing scene {scene_no} audio.")
+    """Use Deepgram Aura-2 via Cloudflare; switch once to Edge TTS if quota is unavailable."""
+    global _CLOUDFLARE_TTS_DISABLED_REASON
+    if _CLOUDFLARE_TTS_DISABLED_REASON:
         print(
-            f"NARRATION CACHE HIT: scene={scene_no}; reusing exact text-matched Deepgram audio and Whisper captions.",
+            f"VOICE PROVIDER: using Microsoft Edge TTS for scene {scene_no}; "
+            f"Cloudflare TTS is disabled for this render: {_CLOUDFLARE_TTS_DISABLED_REASON}",
             flush=True,
         )
-        return cached_path
-    if ELEVENLABS_API_KEY and not _ELEVENLABS_DISABLED_REASON:
-        print(
-            f"VOICE PROVIDER: attempting ElevenLabs {ELEVENLABS_MODEL} for scene {scene_no}.",
-            flush=True,
-        )
-        try:
-            return await _create_elevenlabs_voice(scene, scene_no)
-        except Exception as exc:
-            if REQUIRE_ELEVENLABS:
-                raise
-            _ELEVENLABS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:240]}"
-            print(
-                f"ELEVENLABS DISABLED FOR THIS RENDER: {_ELEVENLABS_DISABLED_REASON}. "
-                "Using Cloudflare Deepgram Aura-2 for this and all remaining scenes.",
-                flush=True,
-            )
-    elif not ELEVENLABS_API_KEY:
-        if REQUIRE_ELEVENLABS:
-            raise RuntimeError(
-                "REQUIRE_ELEVENLABS is enabled but ELEVENLABS_API_KEY is missing."
-            )
-        _ELEVENLABS_DISABLED_REASON = "ELEVENLABS_API_KEY is not configured."
-        print(
-            "VOICE PROVIDER: no ElevenLabs API key; using Cloudflare Deepgram Aura-2.",
-            flush=True,
-        )
-    else:
-        print(
-            f"VOICE PROVIDER: skipping ElevenLabs for scene {scene_no}; "
-            f"previous permission/service failure: {_ELEVENLABS_DISABLED_REASON}",
-            flush=True,
-        )
+        return await _create_edge_tts_voice(scene, scene_no)
     try:
+        print(
+            f"VOICE PROVIDER: Deepgram Aura-2 via Cloudflare; scene={scene_no}; "
+            f"speaker={CLOUDFLARE_TTS_SPEAKER}.",
+            flush=True,
+        )
         return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
     except Exception as exc:
         message = str(exc).lower()
-        quota_exhausted = (
-            "account quota" in message
-            or "daily free allocation" in message
-            or "used up your daily free allocation" in message
-            or "neuron limit" in message
-            or "quota exceeded" in message
-        )
-        if not quota_exhausted:
+        quota_or_rate_limit = any(term in message for term in (
+            "account quota", "daily free allocation", "daily allocation",
+            "daily limit", "daily quota", "neuron", "quota exceeded",
+            "billing limit", "http 429", "rate limit",
+        ))
+        if not quota_or_rate_limit:
             raise
+        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:220]}"
         print(
-            "CLOUDFLARE TTS QUOTA EXHAUSTED: switching this and all remaining scenes "
-            "to the built-in Edge TTS fallback; no further Cloudflare narration calls will be made.",
+            "CLOUDFLARE TTS UNAVAILABLE: switching narration to Microsoft Edge TTS "
+            "for this and all remaining scenes; no further Cloudflare TTS requests will be made.",
             flush=True,
         )
-        _ELEVENLABS_DISABLED_REASON = "Cloudflare Workers AI daily TTS quota exhausted; using Edge TTS."
         return await _create_edge_tts_voice(scene, scene_no)
-
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
@@ -3104,8 +2730,6 @@ async def main() -> None:
     scenes = script.get("scenes", [])
     if len(scenes) != 7:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
-    prepare_prior_narration_cache(scenes)
-
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     for scene_no, scene in enumerate(scenes, 1):
@@ -3113,9 +2737,6 @@ async def main() -> None:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
         final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
-    if _CACHED_NARRATION_READY:
-        shutil.rmtree(_PRIOR_NARRATION_CACHE, ignore_errors=True)
-
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.

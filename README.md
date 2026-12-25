@@ -5,9 +5,9 @@ A review-first production pipeline for vertical science explainers. It creates a
 ## Free-first production stack
 
 - Research and writing: Gemini Flash for the first draft and Google Search grounding where free-tier quota is available; OpenAlex and primary-source NASA/ESA/NOAA research fallbacks remain available. Science claims must be checked against original sources.
-- Preferred narrator: ElevenLabs v4 with performance direction for curious, wonder, explanatory, urgent, emphatic and reflective scenes. An explicitly owned voice ID can be configured; if none is supplied, the renderer can request an original Voice Design voice.
-- Resilient narrator fallback: If the ElevenLabs API key lacks voice_generation permission or the requested voice is blocked by the account tier, the renderer switches once to the verified Deepgram Aura-2 voice for all seven scenes and logs the reason. The final QA checks the actual single provider used.
-- Timed subtitles: Character-level alignment from ElevenLabs speech or Whisper timing from Cloudflare Aura-2, always converted into short, phone-readable caption beats.
+- Primary narrator: Deepgram Aura-2 via Cloudflare Workers AI, with scene-level delivery direction (curious, wonder, explanatory, urgent, emphatic and reflective).
+- Quota-safe narrator fallback: if Cloudflare TTS is rate-limited or its daily neuron allocation is exhausted, the renderer switches to Microsoft Edge TTS for the current and remaining scenes.
+- Timed subtitles: Whisper word/segment timing via Cloudflare when available; if Whisper is rate-limited, local sentence-level timing is generated from the exact narration. Edge TTS provides phrase-duration timing directly.
 - Cinematic still imagery: high-resolution Pixabay images, NASA images and eligible Wikimedia Commons images are searched using scene-specific terms; FLUX.1 Schnell and Gemini image generation provide illustrative fallbacks. Candidate visuals are checked against the exact narration before use, and every external asset receives a source/creator/licence credit.
 - Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Stills receive gentle camera movement in the edit. Paid Gemini video generation is disabled in the free configuration. If no relevant visual passes checks, the render fails instead of inserting a generic slide.
 - Editorial visuals: high-resolution NASA originals, complete source-frame preservation, a sharp source panel over a cinematic full-screen fill, restrained Ken Burns motion, smooth cross-dissolves, clean explanatory graphics, timed captions and mastered sound. Landscape charts and telescope video are contained rather than cropped, preserving scientific labels and all data panels.
@@ -21,8 +21,6 @@ Cloudflare Workers AI currently documents a shared free allocation of 10,000 Neu
 In repository Settings → Secrets and variables → Actions:
 
 - GEMINI_API_KEY — research/script generation and visual QA when the free Gemini tier is available.
-- ELEVENLABS_API_KEY — preferred expressive narration; grant the API key the voice_generation permission. If unavailable, the verified Cloudflare narrator is used.
-- ELEVENLABS_VOICE_ID — optional; use an owned/eligible API voice ID, not a Voice Library voice on the Free API tier.
 - CLOUDFLARE_ACCOUNT_ID — Cloudflare account identifier.
 - CLOUDFLARE_API_TOKEN — Workers AI REST API token with Workers AI Read and Workers AI Edit permissions.
 - PIXABAY_API_KEY — Pixabay stock video and high-resolution still-image search access (recommended).
@@ -33,12 +31,11 @@ Do not put API keys in chat, source files, workflow logs, or commits. Never prin
 
 The default workflow uses:
 
-- TTS: @cf/deepgram/aura-2-en
-- Speaker: apollo
-- Image generation: @cf/black-forest-labs/flux-1-schnell (8 steps for more detail; consumes the shared daily allocation)
-- Speech transcription: @cf/openai/whisper-large-v3-turbo
+- Narration: @cf/deepgram/aura-2-en (speaker: apollo); Microsoft Edge TTS is the quota-safe fallback.
+- Image generation: @cf/black-forest-labs/flux-1-schnell (consumes the shared daily allocation).
+- Speech transcription: @cf/openai/whisper-large-v3-turbo (local subtitle timing is used if the quota is unavailable).
 
-The speaker can be changed in the workflow environment variable CLOUDFLARE_TTS_SPEAKER after listening to sample outputs. Different models and voices are not guaranteed to sound identical; review the actual audio before publication.
+The voice speaker can be changed through `CLOUDFLARE_TTS_SPEAKER`. Review the actual audio before publication.
 
 ## Automated trending-topic selection
 
@@ -68,10 +65,8 @@ Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests; a bla
 ## Free-tier and licensing safeguards
 
 - No paid AI video-generation API is called by the free workflow.
-- The preferred narrator is ElevenLabs v4. The Free API tier cannot call Voice Library voices; API keys also need the voice_generation permission for Voice Design/TTS. If either check fails, the workflow explicitly falls back to Deepgram Aura-2 and validates the actual provider used.
-- ElevenLabs Free output is non-commercial and requires attribution; paid plans unlock commercial use rights. Review the current ElevenLabs plan, voice licensing, API usage and commercial terms before monetizing.
-- Cloudflare's 10,000-Neuron daily allowance is shared by Deepgram Aura-2 narration, Whisper transcription and any other Cloudflare model used. Monitor actual use in the Cloudflare dashboard.
-- Provider API access and model licences are not a blanket guarantee that every generated output is cleared for every commercial use. Check current Deepgram, Cloudflare and model terms before monetized publication.
+- Cloudflare's free daily neuron allocation is shared across Deepgram narration, Whisper transcription and FLUX image generation. When the TTS allocation is exhausted, the renderer switches to Edge TTS and does not keep retrying Cloudflare for narration. FLUX may still be unavailable until the quota resets.
+- Edge TTS and Cloudflare/Deepgram have separate provider terms. Confirm the applicable commercial-use rights before monetizing videos; do not assume that free access automatically grants commercial rights.
 - NASA and Wikimedia assets can have item-specific attribution or third-party restrictions; verify each source page.
 - Pixabay assets are subject to the Pixabay Content License and API limits; retain attribution/source details and do not redistribute unmodified assets as standalone files.
 - YouTube Audio Library tracks can have individual attribution requirements. Check the track page and current YouTube terms.
@@ -100,7 +95,7 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 - FFmpeg and ffprobe are required.
 - The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.
 
-The production workflow must generate seven consistent narration tracks, seven short timed subtitle files, and a reviewed visual package. The actual narrator provider is checked in the artifact QA; ElevenLabs is preferred when the configured key and voice are eligible, with an explicit Deepgram Aura-2 fallback. The generated artifact remains review-only until a human has watched it end-to-end.
+The production workflow must generate seven consistent narration tracks, seven short timed subtitle files, and a reviewed visual package. The actual narrator provider is checked in artifact QA; all seven scenes must use Deepgram Aura-2 or all seven must use the Edge TTS quota fallback, with seven matching timed subtitle files. The generated artifact remains review-only until a human has watched it end-to-end.
 
 
 ## New editing engine
