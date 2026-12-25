@@ -76,8 +76,8 @@ def discover_trending_topic(
             '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
             '"headline_ids":[0,3,8]}]}.\n'
             "Return up to five candidates. Each candidate MUST cite at least three different "
-            "headline IDs from at least three different publishers, including at least one "
-            "recognised science or mainstream news publisher. Use only IDs present below. "
+            "headline IDs from at least two different publishers, both from recognised science "
+            "or mainstream news sources. Use only IDs present below. "
             "The topic must be directly grounded in those headlines, specific enough to research, "
             "and suitable for a general-audience science documentary. Avoid celebrity, politics, "
             "product promotion, unverified health advice, predictions presented as results, and "
@@ -117,10 +117,10 @@ def discover_trending_topic(
         selection_method = "deterministic headline clustering and evidence scoring"
     if not ranked:
         raise RuntimeError(
-            "No recent science topic met the selection rules: at least three independent "
-            "publishers including one recognised science/mainstream source, at least three "
-            "headlines each directly matching the topic, current coverage, and no near-duplicate "
-            "topic in the last 21 days. Enter a topic manually or retry later."
+            "No recent science topic met the selection rules: at least two independent "
+            "publishers, both recognised science/mainstream sources, at least three headlines "
+            "each directly matching the topic, current coverage, and no near-duplicate topic "
+            "in the last 21 days. Enter a topic manually or retry later."
         )
 
     selected = ranked[0]
