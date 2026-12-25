@@ -96,7 +96,8 @@ jobs:
 
       - name: Check Python syntax and research fallback
         run: |
-          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
+          python -m unittest discover -s tests -v
           python - <<'PY'
           from main import build_fallback_script
 
