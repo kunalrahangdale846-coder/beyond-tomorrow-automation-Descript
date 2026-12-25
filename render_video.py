@@ -1754,7 +1754,7 @@ def normalize_visual_qa_verdict(raw: Any) -> dict[str, Any]:
 def is_iss_spacewalk_topic(topic: str) -> bool:
     """Detect both specific repair headlines and the selector's broader ISS-spacewalk topic labels."""
     value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
-    is_spacewalk = "spacewalk" in value or re.search(r"\\beva\\b", value) is not None
+    is_spacewalk = "spacewalk" in value or re.search(r"\beva\b", value) is not None
     is_station = (
         "iss" in value
         or "international space station" in value
