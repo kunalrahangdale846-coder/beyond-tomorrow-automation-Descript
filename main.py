@@ -117,9 +117,10 @@ def discover_trending_topic(
         selection_method = "deterministic headline clustering and evidence scoring"
     if not ranked:
         raise RuntimeError(
-            "No recent science topic met the selection rules: at least two independent "
-            "publishers, multiple matching headlines, direct headline support, freshness, "
-            "and no near-duplicate topic in the last 21 days. Enter a topic manually or retry later."
+            "No recent science topic met the selection rules: at least three independent "
+            "publishers including one recognised science/mainstream source, at least three "
+            "directly matching headlines, freshness, and no near-duplicate topic in the last "
+            "21 days. Enter a topic manually or retry later."
         )
 
     selected = ranked[0]
