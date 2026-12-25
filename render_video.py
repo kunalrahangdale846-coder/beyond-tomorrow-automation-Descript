@@ -1700,6 +1700,47 @@ def gemini_image_to_video(
         return None
 
 
+
+def normalize_visual_qa_verdict(raw: Any) -> dict[str, Any]:
+    """Normalize object and list-shaped JSON QA responses safely."""
+    if isinstance(raw, str):
+        raw = json.loads(raw.strip() or "{}")
+
+    def single_item(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict) and isinstance(value.get("verdict"), dict):
+            value = value["verdict"]
+        if isinstance(value, dict) and isinstance(value.get("result"), dict):
+            nested = value["result"]
+            if "relevant" in nested or "score" in nested:
+                value = nested
+        if not isinstance(value, dict):
+            raise ValueError("Visual QA response item is not a JSON object.")
+        return value
+
+    if isinstance(raw, dict):
+        return single_item(raw)
+    if isinstance(raw, list):
+        items = [single_item(item) for item in raw if isinstance(item, dict)]
+        if not items:
+            raise ValueError("Visual QA returned an empty or non-object JSON list.")
+
+        def number(item: dict[str, Any], key: str, default: float) -> float:
+            try:
+                return max(0.0, min(1.0, float(item.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+
+        return {
+            "relevant": all(item.get("relevant") is True for item in items),
+            "score": min(number(item, "score", 0.0) for item in items),
+            "visual_quality": min(number(item, "visual_quality", 0.70) for item in items),
+            "depicted": "; ".join(str(item.get("depicted", "unknown")) for item in items)[:220],
+            "reason": "; ".join(str(item.get("reason", "")) for item in items)[:320],
+            "quality_reason": "; ".join(str(item.get("quality_reason", "")) for item in items)[:240],
+        }
+    raise ValueError(f"Visual QA returned unsupported JSON type: {type(raw).__name__}")
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
