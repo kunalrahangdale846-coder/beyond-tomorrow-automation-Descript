@@ -947,7 +947,7 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         draw.polygon([(cx+355, cy-300), (cx+320, cy-280), (cx+365, cy-260)],
                      fill=(255, 205, 105, 255))
 
-    elif any(term in lower for term in ("spacewalk", "astronaut", "iss", "space station", "ammonia", "fluid line", "pump module", "thermal repair")):
+    elif (any(term in lower for term in ("spacewalk", "astronaut", "space station", "ammonia", "fluid line", "pump module", "thermal repair")) or re.search(r"\\biss\\b", lower)):
         # A clearly labelled editorial reconstruction for this specific mission.
         # This is deliberately not passed off as archival NASA footage.
         earth_y = 1080 + (scene_no % 3) * 28
