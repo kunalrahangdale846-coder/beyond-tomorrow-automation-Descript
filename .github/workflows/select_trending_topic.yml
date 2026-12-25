@@ -1,6 +1,8 @@
 name: Beyond Tomorrow - Select Trending Science Topic
 
 on:
+  pull_request:
+    branches: [main]
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
