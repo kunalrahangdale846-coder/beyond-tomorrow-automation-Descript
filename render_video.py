@@ -421,6 +421,8 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     metadata.get("center", "NASA"),
                     "NASA media; check the item page for any third-party restrictions",
                     f"https://images.nasa.gov/details/{nasa_id}",
+                    f"NASA library title: {metadata.get('title', '')}. "
+                    f"{str(metadata.get('description', ''))[:500]} "
                     f"Matched query terms for: {query}. Verify context and third-party rights before release.",
                 )
                 print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
@@ -483,6 +485,8 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     metadata.get("center", "NASA"),
                     "NASA media; check item page for third-party restrictions",
                     f"https://images.nasa.gov/details/{nasa_id}",
+                    f"NASA library title: {metadata.get('title', '')}. "
+                    f"{str(metadata.get('description', ''))[:500]} "
                     f"Matched query terms for: {query}. Confirm source attribution before publication.",
                 )
                 print(f"NASA IMAGE READY: {path} | {metadata.get('title', '')}", flush=True)
@@ -540,7 +544,7 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 add_credit(
                     "Wikimedia Commons image", path.name, "Wikimedia Commons",
                     creator, f"{license_name}; {license_url}", page_url,
-                    "Attribution captured from file metadata; comply with the stated licence.",
+                    f"File title: {title}. Attribution captured from file metadata; comply with the stated licence.",
                 )
                 print(f"COMMONS IMAGE READY: {path}", flush=True)
                 return path
@@ -649,6 +653,7 @@ def openverse_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     creator,
                     f"{license_code} {license_version}; {license_url}; verify source-page terms before publication",
                     page_url,
+                    f"Asset title: {item.get('title', '')}. {str(item.get('description', ''))[:350]} "
                     f"Commercial-use filter applied; direct metadata matches={relevance}; search query: {query}",
                 )
                 print(
