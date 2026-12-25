@@ -2558,7 +2558,26 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
             f"previous permission/service failure: {_ELEVENLABS_DISABLED_REASON}",
             flush=True,
         )
-    return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
+    try:
+        return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
+    except Exception as exc:
+        message = str(exc).lower()
+        quota_exhausted = (
+            "account quota" in message
+            or "daily free allocation" in message
+            or "used up your daily free allocation" in message
+            or "neuron limit" in message
+            or "quota exceeded" in message
+        )
+        if not quota_exhausted:
+            raise
+        print(
+            "CLOUDFLARE TTS QUOTA EXHAUSTED: switching this and all remaining scenes "
+            "to the built-in Edge TTS fallback; no further Cloudflare narration calls will be made.",
+            flush=True,
+        )
+        _ELEVENLABS_DISABLED_REASON = "Cloudflare Workers AI daily TTS quota exhausted; using Edge TTS."
+        return await _create_edge_tts_voice(scene, scene_no)
 
 
 
