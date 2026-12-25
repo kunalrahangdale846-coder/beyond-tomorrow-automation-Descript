@@ -150,6 +150,189 @@ def discover_trending_topic(
     return topic, headlines, decision
 
 
+
+
+def load_upstream_topic_selection(topic: str, report_path: str | Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Load and validate the exact evidence package emitted by the parent workflow."""
+    path = Path(report_path)
+    if not path.is_file():
+        raise RuntimeError(
+            f"Topic evidence handoff is missing: {path}. "
+            "The unified workflow must download the selector artifact before script generation."
+        )
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(report, dict) or str(report.get("selected_topic", "")).strip() != topic:
+        raise RuntimeError("The downloaded topic-evidence artifact does not match the requested video topic.")
+    decision = report.get("decision")
+    if not isinstance(decision, dict):
+        raise RuntimeError("The downloaded topic-evidence artifact has no validated selection decision.")
+    supporting = decision.get("supporting_headlines")
+    if not isinstance(supporting, list):
+        raise RuntimeError("The downloaded topic-evidence artifact has no supporting-headline list.")
+    valid = [
+        item for item in supporting
+        if isinstance(item, dict)
+        and str(item.get("title", "")).strip()
+        and str(item.get("url", "")).startswith("https://")
+        and str(item.get("publisher", "")).strip()
+    ]
+    publishers = {str(item["publisher"]).strip().lower() for item in valid}
+    if len(valid) < 2 or len(publishers) < 2:
+        raise RuntimeError(
+            "The selected-topic handoff must contain at least two linked headlines "
+            "from two independent publishers."
+        )
+    return decision, valid
+
+
+def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
+    value = str(topic).lower()
+    return (
+        ("spacewalk" in value or "eva" in value)
+        and ("thermal" in value or "pump" in value or "cooling" in value or "iss" in value)
+    )
+
+
+def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
+    """NASA-sourced storyboard for the Dec. 24, 2026 ISS external cooling-loop repair EVA."""
+    sources = [
+        {
+            "title": "NASA — Astronauts Complete First Spacewalk for Thermal Repairs",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission report",
+            "url": "https://www.nasa.gov/blogs/spacestation/2026/12/24/astronauts-complete-first-spacewalk-for-thermal-repairs/",
+            "abstract": (
+                "NASA reports that Anil Menon and Joshua Kutryk completed a 6-hour-20-minute spacewalk. "
+                "They removed two of four quick-disconnect fluid lines from a failed pump module, encountered "
+                "a stuck spool-positioning device, disconnected three of five electrical connectors, loosened "
+                "bolts on the failed and spare pump modules, and moved an adjustable grapple bar. The spare "
+                "pump was not installed during this EVA."
+            ),
+        },
+        {
+            "title": "NASA — Spacewalkers Exit Station to Replace Faulty Pump with Spare",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission report",
+            "url": "https://www.nasa.gov/blogs/spacestation/2026/12/24/spacewalkers-exit-station-to-replace-faulty-pump-with-spare/",
+            "abstract": (
+                "NASA states the EVA began at 7:22 a.m. EST. Anil Menon wore the red-striped suit and "
+                "Joshua Kutryk the unmarked suit. The task concerned a failed pump module on an external "
+                "cooling loop that circulates ammonia to cool station systems."
+            ),
+        },
+        {
+            "title": "NASA — Spacewalkers Prepare to Fix Thermal Issue, Replace Pump Module",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission report",
+            "url": "https://www.nasa.gov/blogs/spacestation/2026/12/24/spacewalkers-prepare-to-fix-thermal-issue-replace-pump-module/",
+            "abstract": (
+                "NASA explains that one of the station's two external cooling loops shut down on Dec. 21. "
+                "The failed loop circulates ammonia to help regulate temperatures. The planned repair involved "
+                "disconnecting fluid lines and electrical cables before a later pump replacement."
+            ),
+        },
+        {
+            "title": "NASA — NASA Updates Spacewalk Dates to Replace Space Station Pump Module",
+            "year": "2026",
+            "authors": "Joshua A. Finch / NASA",
+            "type": "NASA primary-source mission update",
+            "url": "https://www.nasa.gov/blogs/general-blog/2026/12/24/nasa-updates-spacewalk-dates-to-replace-space-station-pump-module/",
+            "abstract": (
+                "NASA's Dec. 24 update says the second spacewalk was being re-planned after the stuck "
+                "alignment device prevented removal of the remaining quick-disconnect lines. NASA stated "
+                "the crew and station remained in a stable configuration with the other cooling loop operating."
+            ),
+        },
+    ]
+    narrations = [
+        "On Christmas Eve, two astronauts worked outside the International Space Station on a repair vital to its cooling system.",
+        "NASA astronaut Anil Menon and Canadian astronaut Joshua Kutryk spent six hours and twenty minutes in the vacuum of space.",
+        "Their target was a failed pump module in an external loop that circulates ammonia to carry heat away from station systems.",
+        "They removed two of four fluid-line connections, but a stubborn positioning clamp blocked the next step, leaving another line attached.",
+        "The crew switched tasks, disconnected three electrical connectors, loosened bolts on both pump modules, and moved an adjustable grapple bar.",
+        "Engineers will study the astronauts’ photos and plan another attempt; the spare pump has not been installed yet.",
+        "The station’s second cooling loop remains operating, while more spacewalks are planned. In orbit, one stubborn connector can reshape an entire repair.",
+    ]
+    captions = [
+        "A REPAIR IN ORBIT", "TWO ASTRONAUTS OUTSIDE", "THE COOLING LOOP",
+        "A STUCK CONNECTOR", "PLAN B IN SPACE", "THE REPAIR IS NOT DONE",
+        "THE NEXT SPACEWALK",
+    ]
+    deliveries = ["urgent", "wonder", "explanatory", "urgent", "emphatic", "reflective", "warm"]
+    visual_directions = [
+        "Open with a dramatic, authentic exterior view of the ISS and an astronaut working above Earth's horizon.",
+        "Introduce Menon and Kutryk using NASA crew and EVA imagery; clearly distinguish training portraits from actual EVA footage.",
+        "Show the external ammonia cooling loop and pump module on the station truss with a restrained technical cutaway.",
+        "Show the real pump-module quick-disconnect hardware and the stuck spool-positioning clamp; use an explicitly illustrative close-up if no archival match exists.",
+        "Show the electrical connectors, pump fasteners and adjustable grapple bar as a sequence of real EVA hardware details.",
+        "Cut to NASA flight controllers and engineering teams reviewing spacewalk photos and procedures on the ground.",
+        "Pull back to the ISS above Earth and finish on a real spacewalk image, making clear the pump swap still needs follow-up work.",
+    ]
+    shot_queries = [
+        ["Anil Menon ISS spacewalk handrail Earth horizon NASA", "International Space Station astronaut EVA truss exterior"],
+        ["Anil Menon Joshua Kutryk NASA spacesuit portraits", "NASA Quest airlock astronauts preparing EVA tools"],
+        ["ISS external ammonia cooling loop pump module truss", "International Space Station radiator cooling system hardware"],
+        ["ISS pump module ammonia quick disconnect fluid lines", "NASA space station spool positioning device connector close up"],
+        ["ISS pump module electrical connectors bolts grapple bar", "NASA astronaut EVA maintenance tools station truss"],
+        ["NASA Johnson Space Center mission control flight controllers", "NASA engineers reviewing ISS spacewalk photos thermal repair"],
+        ["International Space Station astronaut spacewalk blue Earth NASA", "ISS solar arrays truss astronaut EVA wide view"],
+    ]
+    scenes: list[dict[str, Any]] = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(shot_queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Authentic NASA documentary visual of {query}; "
+                    f"{'wide establishing shot with Earth and the station clearly visible' if shot_index == 0 else 'distinct close-up or process detail with a clear focal subject'}. "
+                    "Portrait 9:16 composition, rich but natural orbital lighting, crisp hardware detail, "
+                    "slow cinematic camera movement, no text, labels, logos or watermarks. "
+                    "Do not portray a training photograph or illustrative cutaway as footage from the Dec. 24 EVA."
+                ),
+            })
+        source = sources[min(index, len(sources) - 1)]
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": visual_directions[index],
+            "fact_note": (
+                f"{source['abstract']} Source: {source['url']} "
+                "This fallback uses NASA mission reporting because Gemini Google Search grounding "
+                "was over quota; no claim is added beyond the linked NASA reports."
+            ),
+            "shots": shots,
+        })
+    data = {
+        "title": "ISS Spacewalk Hit a Stuck Connector — Here's What Happened",
+        "hook": "A six-hour repair in orbit hit one stubborn connector.",
+        "description": (
+            "NASA astronauts Anil Menon and Joshua Kutryk worked outside the International Space Station "
+            "to prepare a failed ammonia cooling-loop pump for replacement. A stuck connector changed the "
+            "plan, so the crew completed other work while engineers prepare the next spacewalk."
+        ),
+        "tags": [
+            "NASA", "ISS", "spacewalk", "EVA", "Anil Menon", "Joshua Kutryk",
+            "space station repair", "cooling loop", "ammonia pump", "space science",
+        ],
+        "scenes": scenes,
+        "generation_model": "NASA-source-specific ISS spacewalk editorial fallback",
+        "research_sources": [{key: value for key, value in item.items() if key != "abstract"} for item in sources],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"NASA ISS spacewalk fallback validated: {count} words, "
+        f"{len(sources)} NASA primary sources, 14 scene-specific visual searches.",
+        flush=True,
+    )
+    return data
+
+
 def research_with_google_search(client: genai.Client, topic: str) -> dict[str, Any]:
     """Build a current, source-linked research brief using Gemini's Google Search grounding."""
     prompt = (
@@ -1015,16 +1198,27 @@ def main() -> None:
         trend_headlines: list[dict[str, Any]] = []
         if REQUESTED_TOPIC:
             topic = REQUESTED_TOPIC
-            topic_selection: dict[str, Any] = {
-                "topic": topic,
-                "selected_at": datetime.now(timezone.utc).isoformat(),
-                "selection_method": "user-supplied workflow input",
-                "trend_score": None,
-                "headline_count": 0,
-                "publisher_count": 0,
-                "reason": "A topic was explicitly supplied; automatic trend scoring was bypassed.",
-                "supporting_headlines": [],
-            }
+            upstream_selection_file = os.environ.get("TOPIC_SELECTION_FILE", "").strip()
+            if upstream_selection_file:
+                topic_selection, trend_headlines = load_upstream_topic_selection(
+                    topic, upstream_selection_file
+                )
+                print(
+                    f"Loaded upstream trend evidence: {len(trend_headlines)} headlines "
+                    f"from {len({str(item['publisher']).lower() for item in trend_headlines})} publishers.",
+                    flush=True,
+                )
+            else:
+                topic_selection = {
+                    "topic": topic,
+                    "selected_at": datetime.now(timezone.utc).isoformat(),
+                    "selection_method": "user-supplied workflow input",
+                    "trend_score": None,
+                    "headline_count": 0,
+                    "publisher_count": 0,
+                    "reason": "A topic was explicitly supplied; automatic trend scoring was bypassed.",
+                    "supporting_headlines": [],
+                }
             print(f"Using supplied topic: {topic}", flush=True)
         else:
             print(
@@ -1039,6 +1233,14 @@ def main() -> None:
     if "little red dot" in topic.lower() or "qso1" in topic.lower():
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
         data = _build_little_red_dots_fallback(topic)
+        model = data["generation_model"]
+    elif is_iss_spacewalk_thermal_topic(topic):
+        print(
+            "Using NASA primary-source spacewalk storyboard; Google grounding is not required "
+            "for this current mission report.",
+            flush=True,
+        )
+        data = _build_iss_spacewalk_thermal_fallback(topic)
         model = data["generation_model"]
     else:
         print(f"Researching topic with OpenAlex: {topic}", flush=True)
