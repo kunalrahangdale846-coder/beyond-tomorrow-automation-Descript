@@ -42,6 +42,10 @@ VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura-2-en").strip()
+CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
+CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
+_CLOUDFLARE_TTS_DISABLED_REASON = ""
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
 _CF_IMAGE_DISABLED_REASON = ""
@@ -1751,7 +1755,7 @@ def srt_timestamp(seconds: float) -> str:
 
 
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Primary narration engine with scene-specific pace, pitch and phrase pauses."""
+    """Fallback narration with scene-specific pace, pitch and phrase pauses."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
         "curious": (-1, 5),
@@ -1772,7 +1776,7 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
     print(
-        f"EDGE TTS NARRATION: scene={scene_no} style={delivery} "
+        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
         f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
         flush=True,
     )
@@ -1935,14 +1939,235 @@ def cloudflare_post_with_retry(
     )
 
 
-async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Generate narration with the configured Edge TTS voice and scene-specific delivery."""
+def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
+    result = payload.get("result")
+    return result if isinstance(result, dict) else payload
+
+
+def _write_cloudflare_whisper_subtitles(
+    audio_path: Path, narration: str, scene_no: int, duration: float
+) -> None:
+    """Use Whisper's actual timed recognition segments to align subtitles to the rendered voice."""
+    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+    request_body = {
+        "audio": audio_b64,
+        "task": "transcribe",
+        "language": "en",
+        "vad_filter": True,
+        "initial_prompt": narration[:400],
+    }
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_WHISPER_MODEL,
+        request_body,
+        (15, 150),
+        f"Whisper subtitle alignment for scene {scene_no}",
+    )
+    payload = response.json()
+    result = _extract_cloudflare_result(payload)
+    info = result.get("transcription_info") or {}
+    segments = result.get("segments") or info.get("segments") or payload.get("segments") or []
+    transcript = str(result.get("text") or info.get("text") or "").strip()
+    if not transcript and segments:
+        transcript = " ".join(str(item.get("text", "")).strip() for item in segments).strip()
+
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    expected = normalize(narration)
+    recognized = normalize(transcript)
+    if not recognized:
+        raise RuntimeError(f"Whisper returned no transcript for scene {scene_no}.")
+    from difflib import SequenceMatcher
+    similarity = SequenceMatcher(None, expected, recognized).ratio()
+    if similarity < 0.72:
+        raise RuntimeError(
+            f"Whisper transcript differs materially from the intended narration in scene "
+            f"{scene_no} (text similarity {similarity:.2f}); refusing inaccurate captions."
+        )
+
+    rows: list[tuple[float, float, str]] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            continue
+        text_value = re.sub(r"\s+", " ", str(item.get("text", "")).strip())
+        try:
+            start = max(0.0, float(item.get("start", item.get("start_time", 0.0))))
+            end = min(duration, float(item.get("end", item.get("end_time", 0.0))))
+        except (TypeError, ValueError):
+            continue
+        if text_value and end > start:
+            rows.append((start, end, text_value))
+
+    if not rows:
+        raise RuntimeError(
+            f"Whisper returned text but no usable timed segments for scene {scene_no}."
+        )
+
+    if len(rows) == 1 and len(narration.split()) >= 10:
+        # Cloudflare may return one timestamp for the complete short scene.
+        # Split the verified transcript into concise display beats, not a single long caption.
+        tokens = transcript.split()
+        groups: list[list[str]] = []
+        current: list[str] = []
+        for token in tokens:
+            current.append(token)
+            if len(current) >= 5 or (token.endswith((".", "?", "!")) and len(current) >= 3):
+                groups.append(current)
+                current = []
+        if current:
+            groups.append(current)
+        if len(groups) >= 3:
+            segment_begin, segment_end, _ = rows[0]
+            span = max(0.1, segment_end - segment_begin)
+            weights = [max(1, sum(len(word) for word in group)) for group in groups]
+            total_weight = max(1, sum(weights))
+            cursor = segment_begin
+            split_rows: list[tuple[float, float, str]] = []
+            for index, (group, weight) in enumerate(zip(groups, weights)):
+                finish = segment_end if index == len(groups) - 1 else cursor + span * weight / total_weight
+                split_rows.append((cursor, min(segment_end, finish), " ".join(group)))
+                cursor = finish
+            rows = split_rows
+            print(
+                f"Whisper returned one scene-level segment; split transcript into {len(rows)} "
+                "short caption beats with proportional timing.",
+                flush=True,
+            )
+
+    rows.sort(key=lambda item: item[0])
+    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+    subtitle_text = "\n\n".join(
+        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text_value}"
+        for index, (begin, finish, text_value) in enumerate(rows, 1)
+    ) + "\n"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    add_credit(
+        "AI speech transcription and timed subtitles",
+        subtitle_path.name,
+        "OpenAI Whisper Large V3 Turbo via Cloudflare Workers AI",
+        "OpenAI Whisper",
+        "Cloudflare Workers AI hosted inference; review provider terms before commercial publication",
+        "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+        f"Whisper transcript similarity={similarity:.2f}; model timings are used when available, with proportional timing for a single whole-scene segment.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
     print(
-        f"VOICE PROVIDER: Microsoft Edge TTS; scene={scene_no}; "
-        f"voice={VOICE}; delivery={scene.get('delivery', 'explanatory')}.",
+        f"CLOUDFLARE WHISPER ALIGNMENT READY: scene={scene_no}; "
+        f"segments={len(rows)}; similarity={similarity:.2f}"
+        + (f"; neurons={neurons}" if neurons else ""),
         flush=True,
     )
-    return await _create_edge_tts_voice(scene, scene_no)
+
+
+def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
+    """Create the main documentary narration track with Deepgram Aura-2 on Workers AI."""
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
+    delivery = str(scene.get("delivery", "explanatory")).lower()
+    print(
+        f"CLOUDFLARE DEEPGRAM AURA-2 VOICE: scene={scene_no}; "
+        f"speaker={CLOUDFLARE_TTS_SPEAKER}; delivery={delivery}",
+        flush=True,
+    )
+    response = cloudflare_post_with_retry(
+        CLOUDFLARE_TTS_MODEL,
+        {"text": narration, "speaker": CLOUDFLARE_TTS_SPEAKER, "encoding": "mp3"},
+        (15, 180),
+        f"Deepgram Aura-2 narration for scene {scene_no}",
+    )
+    content_type = response.headers.get("content-type", "").lower()
+    audio_bytes = response.content
+    if "application/json" in content_type:
+        payload = response.json()
+        result = _extract_cloudflare_result(payload)
+        encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
+        if not isinstance(encoded, str) or not encoded:
+            raise RuntimeError("Cloudflare Aura-2 returned JSON without an audio payload.")
+        audio_bytes = base64.b64decode(encoded)
+    if len(audio_bytes) < 1000:
+        raise RuntimeError(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
+    path.write_bytes(audio_bytes)
+    duration = media_duration(path)
+    if duration < 1.0:
+        raise RuntimeError(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+    add_credit(
+        "AI-generated human-style narration",
+        path.name,
+        "Deepgram Aura-2 via Cloudflare Workers AI",
+        f"Deepgram Aura-2 speaker: {CLOUDFLARE_TTS_SPEAKER}",
+        "Cloudflare Workers AI hosted inference; Deepgram terms apply; verify commercial publishing rights",
+        "https://developers.cloudflare.com/workers-ai/models/aura-2-en/",
+        f"Scene delivery: {delivery}; MP3 voice track duration {duration:.2f}s.",
+    )
+    neurons = response.headers.get("cf-ai-neurons", "")
+    print(
+        f"CLOUDFLARE AURA-2 AUDIO READY: scene={scene_no}; duration={duration:.2f}s; "
+        f"bytes={len(audio_bytes)}" + (f"; neurons={neurons}" if neurons else ""),
+        flush=True,
+    )
+    _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+
+    # Gentle voice finishing: remove rumble, add intelligibility presence, and tame peaks
+    # without flattening the natural dynamics of the documentary narration.
+    polished = path.with_name(path.stem + ".polished.mp3")
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(path),
+        "-af",
+        "highpass=f=75,lowpass=f=10000,"
+        "equalizer=f=180:t=q:w=1:g=-1.2,"
+        "equalizer=f=3200:t=q:w=1:g=1.3,"
+        "acompressor=threshold=0.13:ratio=2.1:attack=12:release=120:makeup=1.25",
+        "-c:a", "libmp3lame", "-b:a", "192k", str(polished),
+    ])
+    if not polished.exists() or polished.stat().st_size < 1000:
+        raise RuntimeError(f"Voice finishing did not create a valid track for scene {scene_no}.")
+    polished.replace(path)
+    add_credit(
+        "Voice mastering",
+        path.name,
+        "FFmpeg audio finishing",
+        "Beyond Tomorrow renderer",
+        "EQ and transparent compression applied to the generated narration.",
+        "https://ffmpeg.org/ffmpeg-filters.html",
+        "High-pass, restrained presence EQ and gentle compression for clearer phone playback.",
+    )
+    return path
+
+
+async def create_voice(scene: dict, scene_no: int) -> Path:
+    """Use Deepgram Aura-2 via Cloudflare; switch once to Edge TTS if quota is unavailable."""
+    global _CLOUDFLARE_TTS_DISABLED_REASON
+    if _CLOUDFLARE_TTS_DISABLED_REASON:
+        print(
+            f"VOICE PROVIDER: using Microsoft Edge TTS for scene {scene_no}; "
+            f"Cloudflare TTS is disabled for this render: {_CLOUDFLARE_TTS_DISABLED_REASON}",
+            flush=True,
+        )
+        return await _create_edge_tts_voice(scene, scene_no)
+    try:
+        print(
+            f"VOICE PROVIDER: Deepgram Aura-2 via Cloudflare; scene={scene_no}; "
+            f"speaker={CLOUDFLARE_TTS_SPEAKER}.",
+            flush=True,
+        )
+        return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
+    except Exception as exc:
+        message = str(exc).lower()
+        quota_or_rate_limit = any(term in message for term in (
+            "account quota", "daily free allocation", "daily allocation",
+            "daily limit", "daily quota", "neuron", "quota exceeded",
+            "billing limit", "http 429", "rate limit",
+        ))
+        if not quota_or_rate_limit:
+            raise
+        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:220]}"
+        print(
+            "CLOUDFLARE TTS UNAVAILABLE: switching narration to Microsoft Edge TTS "
+            "for this and all remaining scenes; no further Cloudflare TTS requests will be made.",
+            flush=True,
+        )
+        return await _create_edge_tts_voice(scene, scene_no)
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
