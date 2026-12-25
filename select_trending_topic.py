@@ -70,11 +70,65 @@ def _write_github_outputs(topic: str, decision: dict[str, Any]) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
+def _write_no_selection_report(reason: str) -> None:
+    """A scheduled scan with no defensible story is a valid outcome, not a broken job."""
+    TOPIC_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if not TOPIC_HISTORY_FILE.exists():
+        TOPIC_HISTORY_FILE.write_text(
+            json.dumps({"topics": []}, indent=2),
+            encoding="utf-8",
+        )
+    report = {
+        "selected_topic": None,
+        "selection_status": "no_qualified_topic",
+        "reason": reason,
+        "headline_discovery_only": True,
+        "scientific_claims_verified": False,
+    }
+    (OUT / "topic_selection.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (OUT / "selected_topic.txt").write_text(
+        "NO QUALIFIED TOPIC — do not start video generation.\\n",
+        encoding="utf-8",
+    )
+    output_path = os.environ.get("GITHUB_OUTPUT", "").strip()
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as handle:
+            handle.write("topic=\\nselection_status=no_qualified_topic\\n")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(
+                "# Beyond Tomorrow — No topic selected\\n\\n"
+                "No current story met the independent-source and freshness requirements. "
+                "No video, TTS or YouTube upload was started.\\n\\n"
+                f"Reason: {reason}\\n"
+            )
+    print(
+        "NO QUALIFIED TOPIC TODAY: " + reason
+        + " The scheduled selector completed safely without video generation.",
+        flush=True,
+    )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     client = make_genai_client() if API_KEY else None
     try:
-        topic, headlines, decision = discover_trending_topic(client)
+        try:
+            topic, headlines, decision = discover_trending_topic(client)
+        except RuntimeError as exc:
+            reason = str(exc)
+            expected_no_selection = (
+                reason.startswith("No recent science topic met the selection rules")
+                or reason.startswith("Fewer than two recent science headlines were available")
+            )
+            if not expected_no_selection:
+                raise
+            _write_no_selection_report(reason)
+            return
     finally:
         if client is not None:
             client.close()
