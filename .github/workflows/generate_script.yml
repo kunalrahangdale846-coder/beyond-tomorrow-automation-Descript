@@ -441,38 +441,28 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
-          voice_files = [p for p in assets_dir.glob('voice_*.mp3') if p.stat().st_size > 1000]
-          all_voice_credits = [item for item in credits
-                               if item.get('type') == 'AI-generated human-style narration']
-          elevenlabs_voice_credits = [item for item in all_voice_credits
-                                      if 'ElevenLabs API' in item.get('source', '')]
-          deepgram_voice_credits = [item for item in all_voice_credits
-                                    if 'Deepgram Aura-2' in item.get('source', '')]
-          whisper_credits = [item for item in credits
-                             if item.get('type') == 'AI speech transcription and timed subtitles'
-                             and 'Whisper Large V3 Turbo' in item.get('source', '')]
-          elevenlabs_alignment_credits = [item for item in credits
-                                          if item.get('type') == 'AI-generated narration alignment and timed subtitles'
-                                          and 'ElevenLabs character-level alignment' in item.get('source', '')]
+          import re
+          voice_files = [p for p in assets_dir.glob('voice_*.mp3')
+                         if re.fullmatch(r'voice_\\d{2}\\.mp3', p.name) and p.stat().st_size > 1000]
+          edge_voice_credits = [item for item in credits
+                                if item.get('type') == 'AI text-to-speech narration'
+                                and 'Microsoft Edge TTS' in item.get('source', '')]
+          subtitle_credits = [item for item in credits
+                              if item.get('type') == 'Timed subtitles'
+                              and 'Microsoft Edge TTS phrase timing' in item.get('source', '')]
           if len(voice_files) != 7:
-              raise SystemExit(f'Production narrator gate failed: expected 7 MP3 tracks; found {len(voice_files)}.')
-          if len(elevenlabs_voice_credits) == 7 and len(deepgram_voice_credits) == 0:
-              actual_voice_provider = 'ElevenLabs v4'
-              timed_caption_credits = elevenlabs_alignment_credits
-          elif len(deepgram_voice_credits) == 7 and len(elevenlabs_voice_credits) == 0:
-              actual_voice_provider = 'Deepgram Aura-2 via Cloudflare Workers AI'
-              timed_caption_credits = whisper_credits
-          else:
+              raise SystemExit(f'Production narrator gate failed: expected 7 final MP3 tracks; found {len(voice_files)}.')
+          if len(edge_voice_credits) != 7:
               raise SystemExit(
-                  'Production narrator gate failed: all seven scenes must use one consistent, credited voice provider; '
-                  f'ElevenLabs={len(elevenlabs_voice_credits)}, Deepgram={len(deepgram_voice_credits)}.'
+                  'Narration provider gate failed: all seven scenes must use Microsoft Edge TTS; '
+                  f'found {len(edge_voice_credits)} credited tracks.'
               )
-          if len(timed_caption_credits) != 7:
+          if len(subtitle_credits) != 7:
               raise SystemExit(
-                  f'Subtitle timing gate failed for {actual_voice_provider}: '
-                  f'found {len(timed_caption_credits)} scene timing credits; expected 7.'
+                  f'Subtitle timing gate failed: expected seven Edge TTS phrase-timing credits; '
+                  f'found {len(subtitle_credits)}.'
               )
-          print(f'Narration QA: all seven scenes use {actual_voice_provider} with aligned captions: PASS')
+          print('Narration QA: seven Microsoft Edge TTS tracks with matching phrase-timed captions: PASS')
           print(f'Scenes: {len(scenes)} | moving video clips: {len(video_assets)} | credited: {len(credits)}')
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
