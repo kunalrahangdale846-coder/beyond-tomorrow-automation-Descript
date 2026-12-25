@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.2"
+TOPIC_SELECTOR_VERSION = "2.3"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -468,7 +468,7 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
             )
         }
         if (
-            len(ids) < 3
+            len(ids) < 2
             or len(publishers) < 2
             or len(trusted) < 2
             or ids in seen_clusters
@@ -560,7 +560,7 @@ def score_topic_candidates(
         }
         feeds = {str(item.get("feed", "")) for item in supporting if item.get("feed")}
         # A "trend" must have meaningful cross-publisher depth, not merely
-        # one article echoed by a second outlet. Require three distinct
+        # one article echoed by a second outlet. Require at least two distinct
         # headlines and two independent recognised science/mainstream publishers.
         print(
             "TOPIC CANDIDATE CHECK: "
@@ -571,12 +571,12 @@ def score_topic_candidates(
             flush=True,
         )
         if (
-            len(supporting) < 3
+            len(supporting) < 2
             or len(independent_publishers) < 2
             or len(trusted_publishers) < 2
         ):
             print(
-                "TOPIC CANDIDATE REJECTED: needs 3 directly matching headlines "
+                "TOPIC CANDIDATE REJECTED: needs 2 directly matching headlines "
                 "from at least 2 independent publishers, both recognised science/"
                 "mainstream outlets.",
                 flush=True,
