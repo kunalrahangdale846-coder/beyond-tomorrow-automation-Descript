@@ -61,12 +61,6 @@ jobs:
           TOPIC_HISTORY_FILE: .cache/topic_history.json
         run: python -u select_trending_topic.py
 
-      - name: Save topic history after successful selection
-        uses: actions/cache/save@v6
-        with:
-          path: .cache/topic_history.json
-          key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
-
       - name: Upload selected topic and evidence
         uses: actions/upload-artifact@v7
         with:
