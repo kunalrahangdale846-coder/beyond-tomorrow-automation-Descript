@@ -1,6 +1,8 @@
 import unittest
 
 from render_video import (
+    curiosity_photo_source_order,
+    is_curiosity_topic,
     normalize_visual_qa_verdict,
     openverse_tag_match_score,
     pixabay_tag_match_score,
@@ -59,6 +61,25 @@ class VisualSearchTests(unittest.TestCase):
         ])
         self.assertFalse(verdict["relevant"])
         self.assertEqual(verdict["score"], 0.20)
+
+    def test_curiosity_topic_uses_curated_mars_media(self):
+        self.assertTrue(is_curiosity_topic(
+            "Scientific exploration and operations of the Curiosity Mars rover"
+        ))
+        self.assertFalse(is_curiosity_topic("Perseverance rover finds an ancient lake"))
+
+    def test_curiosity_boxwork_queries_prioritize_nasa_boxwork_panoramas(self):
+        choices = curiosity_photo_source_order("Curiosity boxwork ridges and geological patterns")
+        self.assertEqual(choices[0], "PIA26696")
+        self.assertIn("PIA26559", choices)
+
+    def test_curiosity_gale_crater_queries_prioritize_the_2026_panorama(self):
+        choices = curiosity_photo_source_order("Gale crater valley panorama and Mount Sharp")
+        self.assertEqual(choices[0], "PIA26781")
+
+    def test_curiosity_track_queries_prioritize_the_rover_tracks_panorama(self):
+        choices = curiosity_photo_source_order("Curiosity rover tracks while driving across Mars")
+        self.assertEqual(choices[0], "PIA26471")
 
 if __name__ == "__main__":
     unittest.main()
