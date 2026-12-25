@@ -1136,7 +1136,7 @@ def main() -> None:
             "Headlines are discovery signals only; scientific claims are verified separately against research and primary sources.",
         ]
         with open(summary_path, "a", encoding="utf-8") as summary_file:
-            summary_file.write("\\n".join(summary) + "\\n")
+            summary_file.write("\n".join(summary) + "\n")
     print(
         f"SUCCESS: topic={topic!r}; {len(data['scenes'])} scenes, "
         f"{data['narration_word_count']} words, model={model}; "
