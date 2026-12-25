@@ -97,6 +97,20 @@ class TopicScoringTests(unittest.TestCase):
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
 
+    def test_company_and_trade_press_only_candidate_is_rejected(self) -> None:
+        launch_headlines = [
+            article(0, "Mistral launches Discovery team to build open AI for scientists", "Mistral AI", 8, "general_science"),
+            article(1, "Mistral Discovery creates new scientific research team", "EU Startups", 12, "general_science"),
+            article(2, "Mistral takes aim at closed AI ecosystems with research division", "Unite.AI", 16, "general_science"),
+            article(3, "Mistral Discovery targets cheaper AI for scientific research", "eWeek", 20, "general_science"),
+            article(4, "Mistral announces new open-science model initiative", "CASRAI", 24, "general_science"),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "The launch of Mistral Discovery for open science AI",
+            "headline_ids": [0, 1, 2, 3, 4],
+        }], launch_headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
     def test_fallback_clustering_finds_cross_publisher_story(self) -> None:
         candidates = build_fallback_candidates(self.headlines)
         selected = score_topic_candidates(candidates, self.headlines, [], now=NOW)
