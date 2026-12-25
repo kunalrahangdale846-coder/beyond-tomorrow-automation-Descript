@@ -1,4 +1,5 @@
 name: Beyond Tomorrow - Generate Review Video
+# PRs run code/tests only; provider calls and full rendering are reserved for real manual dispatches.
 
 on:
   pull_request:
