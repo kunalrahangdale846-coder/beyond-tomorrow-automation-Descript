@@ -1905,8 +1905,9 @@ def cloudflare_post_with_retry(
         if response.status_code == 429:
             detail = body.lower()
             quota_terms = (
-                "daily limit", "daily quota", "neuron limit", "quota exceeded",
-                "insufficient neurons", "account limit", "billing limit",
+                "daily limit", "daily quota", "daily free allocation", "daily allocation",
+                "used up your daily free allocation", "neuron", "quota exceeded",
+                "insufficient neurons", "account quota", "account limit", "billing limit",
             )
             if any(term in detail for term in quota_terms):
                 raise RuntimeError(
