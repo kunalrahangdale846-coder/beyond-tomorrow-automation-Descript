@@ -38,6 +38,7 @@ def _write_github_outputs(topic: str, decision: dict[str, Any]) -> None:
         f"- Selection method: {decision.get('selection_method', 'unknown')}",
         f"- Trend score: {decision.get('trend_score', 0):.3f}",
         f"- Independent publishers: {decision.get('publisher_count', 0)}",
+        f"- Recognised science/mainstream publishers: {decision.get('trusted_publisher_count', 0)}",
         f"- Supporting headlines: {decision.get('headline_count', 0)}",
         f"- Mean headline age: {decision.get('mean_headline_age_hours', 0):.1f} hours",
         "",
@@ -55,7 +56,8 @@ def _write_github_outputs(topic: str, decision: dict[str, Any]) -> None:
         for item in alternatives:
             lines.append(
                 f"- **{item['topic']}** — score {item['trend_score']:.3f}; "
-                f"{item['publisher_count']} publishers, "
+                f"{item['publisher_count']} independent publishers, "
+                f"{item.get('trusted_publisher_count', 0)} trusted, "
                 f"{item['headline_count']} headlines"
             )
     lines.extend([
