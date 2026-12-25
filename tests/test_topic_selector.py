@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+import unittest
+
+from topic_selector import (
+    build_fallback_candidates,
+    load_topic_history,
+    record_topic_history,
+    score_topic_candidates,
+)
+
+
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+
+
+def article(
+    article_id: int,
+    title: str,
+    publisher: str,
+    hours_old: float,
+    feed: str = "space_astronomy",
+) -> dict:
+    published = NOW - timedelta(hours=hours_old)
+    return {
+        "id": article_id,
+        "title": title,
+        "url": f"https://example.org/{article_id}",
+        "published": published.isoformat(),
+        "age_hours": hours_old,
+        "publisher": publisher,
+        "publisher_key": publisher.lower(),
+        "feed": feed,
+    }
+
+
+class TopicScoringTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.headlines = [
+            article(0, "NASA Webb telescope spots massive black hole in tiny red galaxy", "Reuters", 8),
+            article(1, "James Webb finds black hole inside a little red dot galaxy", "BBC", 17),
+            article(2, "Astronomers explain how Webb measured a black hole in a red galaxy", "Nature News", 28, "general_science"),
+            article(3, "New quantum computer sets an unrelated laboratory benchmark", "Science Daily", 12, "physics_quantum"),
+        ]
+
+    def test_independent_recent_coverage_is_ranked(self) -> None:
+        candidates = [{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "reason": "Multiple publishers reported the same Webb observation.",
+            "headline_ids": [0, 1, 2],
+        }]
+        ranked = score_topic_candidates(candidates, self.headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["publisher_count"], 3)
+        self.assertEqual(ranked[0]["headline_count"], 3)
+        self.assertGreater(ranked[0]["score"], 0.5)
+
+    def test_single_publisher_candidate_is_rejected(self) -> None:
+        headlines = [
+            article(0, "NASA Webb telescope discovers black hole in red galaxy", "Reuters", 8),
+            article(1, "Webb black hole observation explained by Reuters", "Reuters", 12),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Webb telescope black hole in red galaxy",
+            "headline_ids": [0, 1],
+        }], headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
+    def test_weakly_grounded_topic_is_rejected(self) -> None:
+        ranked = score_topic_candidates([{
+            "topic": "A cure for every disease is coming",
+            "headline_ids": [0, 1, 2],
+        }], self.headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
+    def test_recent_duplicate_topic_is_rejected(self) -> None:
+        history = [{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "selected_at": (NOW - timedelta(days=5)).isoformat(),
+        }]
+        ranked = score_topic_candidates([{
+            "topic": "Webb black hole in a red galaxy",
+            "headline_ids": [0, 1, 2],
+        }], self.headlines, history, now=NOW)
+        self.assertEqual(ranked, [])
+
+    def test_old_topic_can_be_selected_again_after_cooldown(self) -> None:
+        history = [{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "selected_at": (NOW - timedelta(days=30)).isoformat(),
+        }]
+        ranked = score_topic_candidates([{
+            "topic": "Webb black hole in a red galaxy",
+            "headline_ids": [0, 1, 2],
+        }], self.headlines, history, now=NOW)
+        self.assertEqual(len(ranked), 1)
+
+    def test_fallback_clustering_finds_cross_publisher_story(self) -> None:
+        candidates = build_fallback_candidates(self.headlines)
+        selected = score_topic_candidates(candidates, self.headlines, [], now=NOW)
+        self.assertTrue(any(item["publisher_count"] >= 2 for item in selected))
+
+    def test_history_persists_iso_dates_and_recent_topics(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".cache" / "topic_history.json"
+            record_topic_history(path, "A new science topic", selected_at=NOW)
+            history = load_topic_history(path)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["topic"], "A new science topic")
+            self.assertIsNotNone(datetime.fromisoformat(history[0]["selected_at"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
