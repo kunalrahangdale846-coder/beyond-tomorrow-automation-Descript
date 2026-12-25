@@ -390,12 +390,29 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
         cluster = [
             article for article in headlines
             if article["id"] == anchor["id"]
-            or _cluster_similarity(anchor, article) >= 0.28
+            or _cluster_similarity(anchor, article) >= 0.34
         ]
         cluster = sorted(cluster, key=lambda item: item["published"], reverse=True)
         ids = tuple(sorted({int(item["id"]) for item in cluster}))
-        publishers = {_publisher_key(str(item.get("publisher", ""))) for item in cluster}
-        if len(ids) < 2 or len(publishers) < 2 or ids in seen_clusters:
+        publishers = {
+            _publisher_key(str(item.get("publisher", "")))
+            for item in cluster
+            if _publisher_key(str(item.get("publisher", "")))
+            and not _publisher_is_promotional(str(item.get("publisher", "")), anchor["title"])
+        }
+        trusted = {
+            _publisher_key(str(item.get("publisher", "")))
+            for item in cluster
+            if _publisher_is_trusted_independent(
+                str(item.get("publisher", "")), anchor["title"]
+            )
+        }
+        if (
+            len(ids) < 3
+            or len(publishers) < 3
+            or len(trusted) < 2
+            or ids in seen_clusters
+        ):
             continue
         seen_clusters.add(ids)
         candidates.append({
@@ -454,10 +471,13 @@ def score_topic_candidates(
             if _publisher_is_trusted_independent(str(item.get("publisher", "")), topic)
         }
         feeds = {str(item.get("feed", "")) for item in supporting if item.get("feed")}
+        # A "trend" must have meaningful cross-publisher depth, not merely
+        # one article echoed by a second outlet. Require at least three distinct
+        # headlines, three independent publishers and two recognised outlets.
         if (
-            len(supporting) < 2
-            or len(independent_publishers) < 2
-            or len(trusted_publishers) < 1
+            len(supporting) < 3
+            or len(independent_publishers) < 3
+            or len(trusted_publishers) < 2
         ):
             continue
 
