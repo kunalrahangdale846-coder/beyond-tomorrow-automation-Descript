@@ -17,6 +17,15 @@ import requests
 from google import genai
 from google.genai import errors, types
 
+from topic_selector import (
+    build_fallback_candidates,
+    build_selection_decision,
+    fetch_recent_headlines,
+    load_topic_history,
+    record_topic_history,
+    score_topic_candidates,
+)
+
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -34,58 +43,97 @@ def make_genai_client() -> genai.Client:
     return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=60_000))
 
 
-def discover_trending_topic(client: genai.Client) -> tuple[str, list[dict[str, str]]]:
-    """Pick a science topic from recent Google News headlines (not fabricated trend metrics)."""
-    url = "https://news.google.com/rss/search"
-    params = {"q": "science OR space OR physics OR astronomy OR technology OR climate when:7d", "hl": "en-US", "gl": "US", "ceid": "US:en"}
-    response = requests.get(url, params=params, timeout=30, headers={"User-Agent": "BeyondTomorrowScienceVideo/3.0"})
-    response.raise_for_status()
-    root = ET.fromstring(response.content)
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    headlines: list[dict[str, str]] = []
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        published = (item.findtext("pubDate") or "").strip()
-        source_node = item.find("source")
-        source_name = (source_node.text or "").strip() if source_node is not None else "News source"
-        try:
-            published_dt = parsedate_to_datetime(published).astimezone(timezone.utc)
-        except Exception:
-            published_dt = None
-        if title and link and published_dt and published_dt >= cutoff:
-            headlines.append({"title": title, "url": link, "published": published_dt.isoformat(), "publisher": source_name})
-        if len(headlines) >= 20:
-            break
-    if not headlines:
-        raise RuntimeError("No recent science headlines were returned by Google News RSS. Enter a topic manually in the workflow input.")
+TOPIC_HISTORY_FILE = Path(
+    os.environ.get("TOPIC_HISTORY_FILE", ".cache/topic_history.json")
+)
 
-    compact = json.dumps(headlines, ensure_ascii=False, indent=2)
-    prompt = """Choose ONE strong, responsible science-video topic for a general-audience 60-second documentary from the recent headlines below. Prefer a genuinely interesting recent development, avoid sensational or unsupported claims, and do not invent trend metrics or facts. Return JSON only: {"topic":"specific topic","reason":"one sentence"}. Headlines are discovery signals, not proof of claims:
-""" + compact
-    last_error: Exception | None = None
-    for model in SCRIPT_MODELS[:2]:
-        try:
-            result = client.models.generate_content(
-                model=model, contents=prompt,
-                config={"response_mime_type": "application/json"},
-            )
-            selected = json.loads(result.text or "{}")
-            topic = str(selected.get("topic", "")).strip()
-            if topic:
-                print(f"Auto-selected recent science topic: {topic}", flush=True)
-                return topic, headlines
-        except Exception as exc:
-            last_error = exc
-            print(f"Trend-topic selection failed with {model}: {exc}", flush=True)
-    fallback_topic = headlines[0]["title"].strip()
-    fallback_topic = re.sub(r"\s+-\s+[^-]+$", "", fallback_topic).strip() or headlines[0]["title"].strip()
+
+def discover_trending_topic(
+    client: genai.Client | None,
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    """Select a fresh, evidence-backed topic from multiple independent science feeds."""
+    headlines = fetch_recent_headlines()
+    history = load_topic_history(TOPIC_HISTORY_FILE)
+    candidates: list[dict[str, Any]] = []
+    selection_method = "deterministic multi-feed RSS clustering"
+
+    if client is not None:
+        compact_headlines = [
+            {
+                "id": item["id"],
+                "title": item["title"],
+                "publisher": item["publisher"],
+                "published": item["published"],
+                "science_feed": item["feed"],
+            }
+            for item in headlines[:48]
+        ]
+        prompt = (
+            "You are a science-news editor choosing candidate stories for an accurate 60-second "
+            "documentary. The records below are Google News RSS discovery signals, not scientific "
+            "proof and not search-volume statistics.\n"
+            "Return JSON only in this schema: "
+            '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
+            '"headline_ids":[0,3,8]}]}.\n'
+            "Return up to five candidates. Each candidate MUST cite at least two different "
+            "headline IDs from at least two different publishers. Use only IDs present below. "
+            "The topic must be directly grounded in those headlines, specific enough to research, "
+            "and suitable for a general-audience science documentary. Avoid celebrity, politics, "
+            "product promotion, unverified health advice, predictions presented as results, and "
+            "sensational claims. Prefer a substantive discovery or development with a clear "
+            "scientific question. Do not invent facts, metrics, or supporting headlines.\n\n"
+            + json.dumps(compact_headlines, ensure_ascii=False, indent=2)
+        )
+        for model in SCRIPT_MODELS[:2]:
+            try:
+                result = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"},
+                )
+                payload = json.loads(result.text or "{}")
+                proposed = payload.get("candidates", [])
+                if isinstance(proposed, list):
+                    candidates = [item for item in proposed if isinstance(item, dict)]
+                if candidates:
+                    selection_method = f"Gemini-assisted clustering and evidence scoring ({model})"
+                    print(
+                        f"Topic editor proposed {len(candidates)} candidates using {model}.",
+                        flush=True,
+                    )
+                    break
+            except Exception as exc:
+                print(
+                    f"Trend-topic clustering unavailable with {model}: "
+                    f"{type(exc).__name__}: {str(exc)[:240]}",
+                    flush=True,
+                )
+
+    ranked = score_topic_candidates(candidates, headlines, history)
+    if not ranked:
+        fallback_candidates = build_fallback_candidates(headlines)
+        ranked = score_topic_candidates(fallback_candidates, headlines, history)
+        selection_method = "deterministic headline clustering and evidence scoring"
+    if not ranked:
+        raise RuntimeError(
+            "No recent science topic met the selection rules: at least two independent "
+            "publishers, multiple matching headlines, direct headline support, freshness, "
+            "and no near-duplicate topic in the last 21 days. Enter a topic manually or retry later."
+        )
+
+    selected = ranked[0]
+    decision = build_selection_decision(selected, method=selection_method)
+    topic = str(decision["topic"])
     print(
-        "Gemini topic selection was unavailable; using the first recent science headline "
-        "without inventing trend metrics.",
+        "AUTO TOPIC SELECTED: "
+        f"{topic} | score={decision['trend_score']:.3f} | "
+        f"publishers={decision['publisher_count']} | "
+        f"headlines={decision['headline_count']} | "
+        f"mean age={decision['mean_headline_age_hours']:.1f}h",
         flush=True,
     )
-    return fallback_topic, headlines
+    print(f"Selection basis: {decision['reason']}", flush=True)
+    return topic, headlines, decision
 
 
 def research_with_google_search(client: genai.Client, topic: str) -> dict[str, Any]:
@@ -918,13 +966,27 @@ def main() -> None:
 
     client = make_genai_client()
     try:
-        trend_headlines: list[dict[str, str]] = []
+        trend_headlines: list[dict[str, Any]] = []
         if REQUESTED_TOPIC:
             topic = REQUESTED_TOPIC
+            topic_selection: dict[str, Any] = {
+                "topic": topic,
+                "selected_at": datetime.now(timezone.utc).isoformat(),
+                "selection_method": "user-supplied workflow input",
+                "trend_score": None,
+                "headline_count": 0,
+                "publisher_count": 0,
+                "reason": "A topic was explicitly supplied; automatic trend scoring was bypassed.",
+                "supporting_headlines": [],
+            }
             print(f"Using supplied topic: {topic}", flush=True)
         else:
-            print("No topic supplied: discovering a recent science topic from Google News RSS", flush=True)
-            topic, trend_headlines = discover_trending_topic(client)
+            print(
+                "No topic supplied: scanning six recent science-news feeds, "
+                "scoring independent coverage and freshness, and avoiding recent repeats.",
+                flush=True,
+            )
+            topic, trend_headlines, topic_selection = discover_trending_topic(client)
     finally:
         client.close()
 
@@ -1019,8 +1081,13 @@ def main() -> None:
                 model = data["generation_model"]
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
+    data["topic_selection"] = topic_selection
     script_path = OUT / "script.json"
     script_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    (OUT / "topic_selection.json").write_text(
+        json.dumps(topic_selection, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     reference_lines = [f"- {s['title']} ({s['year']}) — {s['url']}" for s in data["research_sources"]]
     if trend_headlines:
         reference_lines += ["Recent topic-discovery headlines (not used as scientific proof):"]
@@ -1032,14 +1099,40 @@ def main() -> None:
         "category_id": "28",
         "made_for_kids": False,
         "selected_topic": topic,
+        "topic_selection": topic_selection,
     }
     (OUT / "video_metadata.json").write_text(
         json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    record_topic_history(
+        TOPIC_HISTORY_FILE,
+        topic,
+        selected_at=datetime.fromisoformat(str(topic_selection["selected_at"]).replace("Z", "+00:00")),
+        mode="automatic" if not REQUESTED_TOPIC else "manual",
+    )
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if summary_path:
+        summary = [
+            "## Beyond Tomorrow topic decision",
+            "",
+            f"**Selected topic:** {topic}",
+            "",
+            str(topic_selection.get("reason", "")),
+            "",
+            f"- Selection method: {topic_selection.get('selection_method', 'unknown')}",
+            f"- Trend score: {topic_selection.get('trend_score', 'not applicable')}",
+            f"- Supporting headlines: {topic_selection.get('headline_count', 0)}",
+            f"- Independent publishers: {topic_selection.get('publisher_count', 0)}",
+            "",
+            "Headlines are discovery signals only; scientific claims are verified separately against research and primary sources.",
+        ]
+        with open(summary_path, "a", encoding="utf-8") as summary_file:
+            summary_file.write("\\n".join(summary) + "\\n")
     print(
         f"SUCCESS: topic={topic!r}; {len(data['scenes'])} scenes, "
         f"{data['narration_word_count']} words, model={model}; "
-        f"saved {script_path} and output/video_metadata.json",
+        f"topic decision saved to output/topic_selection.json; "
+        f"script saved to {script_path} and output/video_metadata.json",
         flush=True,
     )
 
