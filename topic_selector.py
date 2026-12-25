@@ -95,10 +95,10 @@ def _parse_published(value: str) -> datetime | None:
 
 def clean_feed_summary(value: str) -> str:
     """Strip RSS markup and normalise a short publisher-provided article summary."""
-    value = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", str(value))
+    value = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", str(value))
     value = re.sub(r"(?s)<[^>]+>", " ", value)
     value = unescape(value)
-    return re.sub(r"\\s+", " ", value).strip()[:1600]
+    return re.sub(r"\s+", " ", value).strip()[:1600]
 
 
 def normalize_text(value: str) -> str:
