@@ -208,16 +208,48 @@ def research_topic(topic: str) -> list[dict[str, str]]:
         "sort": "relevance_score:desc",
         "select": "id,doi,title,publication_year,type,authorships,primary_location,abstract_inverted_index,open_access",
     }
-    headers = {"User-Agent": "BeyondTomorrowScienceVideo/3.0 (science education project)"}
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=35)
-        response.raise_for_status()
-        works = response.json().get("results", [])
-    except requests.RequestException as exc:
+    headers = {
+        "User-Agent": "BeyondTomorrowScienceVideo/3.1 (science education project; contact: github.com/kunalrahangdale846-coder)"
+    }
+    works: list[dict[str, Any]] = []
+    last_error: requests.RequestException | None = None
+    for attempt in range(4):
+        try:
+            response = requests.get(url, params=params, headers=headers, timeout=(10, 35))
+            if response.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                retry_after = response.headers.get("Retry-After", "").strip()
+                try:
+                    delay = min(30.0, max(2.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = (3.0, 7.0, 15.0)[attempt]
+                print(
+                    f"OpenAlex temporary HTTP {response.status_code}; retry {attempt + 1}/3 in {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            response.raise_for_status()
+            works = response.json().get("results", [])
+            last_error = None
+            break
+        except requests.RequestException as exc:
+            last_error = exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if attempt < 3 and (status is None or status in (429, 500, 502, 503, 504)):
+                delay = (3.0, 7.0, 15.0)[attempt]
+                print(
+                    f"OpenAlex request unavailable ({type(exc).__name__}); retry {attempt + 1}/3 in {delay:.0f}s.",
+                    flush=True,
+                )
+                time.sleep(delay)
+                continue
+            break
+    if last_error is not None:
         raise RuntimeError(
-            "Research lookup failed. GitHub Actions needs outbound HTTPS access to api.openalex.org. "
-            f"Underlying error: {exc}"
-        ) from exc
+            "OpenAlex scholarly lookup remained unavailable after bounded retries; "
+            "the research stage will try Google Search grounding instead. "
+            f"Underlying error: {last_error}"
+        ) from last_error
 
     sources: list[dict[str, str]] = []
     for work in works:
@@ -1010,18 +1042,60 @@ def main() -> None:
         model = data["generation_model"]
     else:
         print(f"Researching topic with OpenAlex: {topic}", flush=True)
-        sources = research_topic(topic)
-        print(f"Research sources with abstracts: {len(sources)}", flush=True)
+        grounded = None
         try:
+            sources = research_topic(topic)
+            print(f"Research sources with abstracts: {len(sources)}", flush=True)
+        except Exception as openalex_exc:
+            print(
+                f"OpenAlex unavailable after retries ({str(openalex_exc)[:220]}). "
+                "Switching to source-linked Google Search research.",
+                flush=True,
+            )
             research_client = make_genai_client()
             try:
                 grounded = research_with_google_search(research_client, topic)
+            except Exception as grounding_exc:
+                raise RuntimeError(
+                    "Both scholarly lookup and Google Search grounding were unavailable. "
+                    "No unsourced script was generated. Retry after the provider limits recover. "
+                    f"OpenAlex: {str(openalex_exc)[:180]}; Google Search: {str(grounding_exc)[:180]}"
+                ) from grounding_exc
             finally:
                 research_client.close()
-            research_label = "Google Search-grounded primary-source research brief"
+            if len(grounded.get("sources", [])) < 3:
+                raise RuntimeError(
+                    "OpenAlex was unavailable and Google Search returned fewer than three "
+                    "independent source citations; refusing to generate an inadequately sourced script."
+                )
+            sources = [
+                {
+                    "title": item["title"],
+                    "year": str(datetime.now(timezone.utc).year),
+                    "authors": "Google Search-grounded source",
+                    "type": "primary source / authoritative reference",
+                    "url": item["url"],
+                    "abstract": grounded["summary"][:1800],
+                }
+                for item in grounded["sources"]
+            ]
+            research_label = "Google Search-grounded primary-source research brief (OpenAlex fallback)"
             research_type = "primary-source research synthesis"
-            print("Using Gemini Google Search-grounded research.", flush=True)
-        except Exception as exc:
+            print(
+                f"Research fallback ready: {len(sources)} cited sources via Google Search grounding.",
+                flush=True,
+            )
+        if grounded is None:
+            try:
+                research_client = make_genai_client()
+                try:
+                    grounded = research_with_google_search(research_client, topic)
+                finally:
+                    research_client.close()
+                research_label = "Google Search-grounded primary-source research brief"
+                research_type = "primary-source research synthesis"
+                print("Using Gemini Google Search-grounded research.", flush=True)
+            except Exception as exc:
             # Gemini quota/availability must not block a sourced documentary draft.
             # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
             scholarly = [
