@@ -106,12 +106,32 @@ def normalize_text(value: str) -> str:
 
 
 def informative_tokens(value: str) -> set[str]:
-    tokens = set(re.findall(r"[a-z0-9]+", str(value).lower()))
-    return {
+    lowered = str(value).lower()
+    tokens = set(re.findall(r"[a-z0-9]+", lowered))
+    tokens = {
         token for token in tokens
-        if (len(token) >= 4 or token in {"ai", "rna", "dna", "jwst"})
+        if (len(token) >= 4 or token in {"ai", "rna", "dna", "jwst", "iss", "eva"})
         and token not in STOP_WORDS
     }
+    normalised = normalize_text(lowered)
+
+    # Recognise common science/space reporting variants without pretending
+    # that otherwise unrelated articles are evidence for the same story.
+    if (
+        "international space station" in normalised
+        or "space station" in normalised
+        or "iss" in tokens
+    ):
+        tokens.update({"international", "space", "station", "iss"})
+    if (
+        "extravehicular activity" in normalised
+        or "extravehicular activities" in normalised
+        or "spacewalk" in tokens
+        or "spacewalks" in tokens
+        or "eva" in tokens
+    ):
+        tokens.update({"extravehicular", "activity", "activities", "spacewalk", "eva"})
+    return tokens
 
 
 def _publisher_key(value: str) -> str:
