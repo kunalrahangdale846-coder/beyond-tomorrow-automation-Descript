@@ -63,6 +63,17 @@ DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
     ("nasa_breaking_news", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "NASA", "space_astronomy"),
 )
 
+GENERIC_TOPIC_TERMS = {
+    "science", "scientific", "research", "study", "studies", "technology",
+    "technologies", "latest", "new", "news", "discovery", "discoveries",
+    "breakthrough", "breakthroughs", "development", "developments", "advance",
+    "advances", "advancement", "advancements", "international", "space",
+    "station", "iss", "nasa", "esa", "noaa", "nsf", "nih", "usgs", "nist",
+    "webb", "jwst", "telescope", "mars", "moon", "earth", "orbit",
+    "operations", "operation", "mission", "missions", "project", "projects",
+    "future", "exploration",
+}
+
 STOP_WORDS = {
     "about", "after", "again", "amid", "among", "also", "analysis", "around",
     "because", "been", "before", "being", "between", "breakthrough", "could",
@@ -504,6 +515,15 @@ def score_topic_candidates(
                 ids.append(article_id)
         raw_supporting = [by_id[item] for item in ids]
         topic_terms = informative_tokens(topic)
+        topic_specific_terms = topic_terms - GENERIC_TOPIC_TERMS
+        if len(topic_specific_terms) < 2:
+            print(
+                f"TOPIC CANDIDATE REJECTED: {topic!r} is too broad; "
+                "it has fewer than two story-specific terms beyond the named "
+                "organisation, mission, place or generic science wording.",
+                flush=True,
+            )
+            continue
         supporting: list[dict[str, Any]] = []
         for article in raw_supporting:
             article_text = (
@@ -512,13 +532,15 @@ def score_topic_candidates(
             )
             article_terms = informative_tokens(article_text)
             shared_terms = sorted(topic_terms & article_terms)
+            specific_shared_terms = sorted(topic_specific_terms & article_terms)
             # Count a publisher only when its own headline/short description
-            # directly supports the topic. A related story elsewhere in the
-            # candidate cluster cannot lend relevance to this article.
-            if len(shared_terms) >= 2:
+            # supports at least two concrete story details. Shared mission,
+            # telescope, agency or place names alone are not enough.
+            if len(specific_shared_terms) >= 2:
                 supporting.append({
                     **article,
                     "topic_match_terms": shared_terms,
+                    "story_specific_match_terms": specific_shared_terms,
                 })
         all_publishers = {
             _publisher_key(str(item.get("publisher", "")))
