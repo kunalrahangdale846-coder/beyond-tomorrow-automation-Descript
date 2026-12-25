@@ -48,7 +48,7 @@ class ResearchResilienceTests(unittest.TestCase):
         self.assertEqual(len(data["scenes"]), 7)
         self.assertEqual(sum(len(scene["shots"]) for scene in data["scenes"]), 14)
         self.assertTrue(125 <= data["narration_word_count"] <= 155)
-        self.assertEqual(len(data["research_sources"]), 4)
+        self.assertEqual(len(data["research_sources"]), 5)
         self.assertTrue(all(
             source["url"].startswith("https://www.nasa.gov/")
             for source in data["research_sources"]
@@ -56,6 +56,20 @@ class ResearchResilienceTests(unittest.TestCase):
         all_narration = " ".join(scene["narration"] for scene in data["scenes"])
         self.assertIn("two of four fluid-line connections", all_narration)
         self.assertIn("spare pump has not been installed yet", all_narration)
+
+    def test_broad_international_space_station_spacewalk_topic_uses_fallback(self):
+        self.assertTrue(is_iss_spacewalk_thermal_topic(
+            "International Space Station spacewalk repairs"
+        ))
+        data = _build_iss_spacewalk_thermal_fallback(
+            "International Space Station spacewalk repairs"
+        )
+        self.assertEqual(len(data["scenes"]), 7)
+        self.assertEqual(len(data["research_sources"]), 5)
+        self.assertIn(
+            "no earlier than december twenty-seventh",
+            " ".join(scene["narration"] for scene in data["scenes"]).lower(),
+        )
 
     def test_unrelated_science_topic_does_not_enter_spacewalk_fallback(self):
         self.assertFalse(is_iss_spacewalk_thermal_topic("NASA Webb Little Red Dots and QSO1"))

@@ -1752,11 +1752,18 @@ def normalize_visual_qa_verdict(raw: Any) -> dict[str, Any]:
 
 
 def is_iss_spacewalk_topic(topic: str) -> bool:
-    value = str(topic).lower()
-    return (
-        ("spacewalk" in value or "eva" in value)
-        and ("thermal" in value or "pump" in value or "cooling" in value or "iss" in value)
+    """Detect both specific repair headlines and the selector's broader ISS-spacewalk topic labels."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
+    is_spacewalk = "spacewalk" in value or re.search(r"\beva\b", value) is not None
+    is_station = (
+        "iss" in value
+        or "international space station" in value
+        or "space station" in value
     )
+    is_repair_context = any(term in value for term in (
+        "thermal", "pump", "cooling", "repair", "repairs", "maintenance"
+    ))
+    return bool(is_spacewalk and (is_station or is_repair_context))
 
 
 def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
@@ -1766,6 +1773,7 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
     combined = raw + " " + narration
     if any(term in combined for term in ("quick disconnect", "fluid line", "spool positioning", "stuck connector")):
         candidates = [
+            "NASA U.S. Spacewalk 102 Anil Menon stuck ammonia pump fluid connector December 24 2026",
             "NASA ISS ammonia pump quick disconnect fluid line connector",
             "International Space Station external pump module coolant plumbing",
         ]
@@ -1776,13 +1784,13 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
         ]
     elif any(term in combined for term in ("mission control", "engineer", "ground team", "photos")):
         candidates = [
-            "NASA Johnson Space Center ISS mission control flight controllers",
-            "NASA engineers International Space Station spacewalk operations control room",
+            "NASA Johnson Space Center International Space Station spacewalk 102 mission control flight controllers December 2026",
+            "NASA ISS Expedition 75 flight controllers monitoring Anil Menon Joshua Kutryk spacewalk operations",
         ]
     elif any(term in combined for term in ("airlock", "spacesuit", "portrait", "prepare", "crew")):
         candidates = [
-            "NASA Anil Menon Joshua Kutryk ISS spacesuit EVA crew",
-            "NASA International Space Station Quest airlock spacewalk preparation",
+            "NASA Anil Menon Joshua Kutryk December 24 2026 U.S. spacewalk 102",
+            "NASA International Space Station Quest airlock spacewalk preparation Expedition 75",
         ]
     elif any(term in combined for term in ("cooling loop", "ammonia", "radiator", "heat away")):
         candidates = [
@@ -1791,8 +1799,8 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
         ]
     else:
         candidates = [
-            "NASA Anil Menon ISS spacewalk handrail Earth",
-            "NASA astronaut spacewalk International Space Station exterior truss",
+            "NASA Anil Menon December 24 2026 ISS spacewalk handrail Earth",
+            "NASA Joshua Kutryk U.S. spacewalk 102 International Space Station exterior truss",
         ]
     for term in ("anil menon", "joshua kutryk"):
         if term in combined:
