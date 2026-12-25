@@ -1861,6 +1861,245 @@ def discard_visual(path: Path) -> None:
             _CREDITED.discard((item.get("type", ""), item.get("filename", "")))
 
 
+
+
+# Curated, source-linked Curiosity material. These are real NASA/JPL panorama
+# photographs and NASA SVS zoom/pan animations, not Gemini-generated substitutes.
+_CURIOSITY_PHOTOS = {
+    "PIA26781": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia26/pia26781/PIA26781.png?fit=clip&h=2400&w=8600",
+        "page": "https://science.nasa.gov/photojournal/nasas-curiosity-looks-back-after-reaching-elevation-milestone/",
+        "title": "Curiosity looks back across Gale Crater after reaching an elevation milestone",
+        "creator": "NASA/JPL-Caltech/MSSS",
+        "notes": "2026 Mastcam panorama built from 95 images; genuine Martian terrain, with the rover visible at the right edge.",
+    },
+    "PIA26671": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia26/pia26671/PIA26671.jpg?crop=faces%2Cfocalpoint&fit=clip&h=2398&w=23951",
+        "page": "https://science.nasa.gov/photojournal/curiosity-views-gale-craters-rim-homing-in-on-ancient-river-channel/",
+        "title": "Curiosity panorama of Gale Crater's northern rim and ancient river channel",
+        "creator": "NASA/JPL-Caltech/MSSS",
+        "notes": "Colour Mastcam panorama captured Aug. 25, 2025 in unusually clear Martian conditions.",
+    },
+    "PIA26696": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia26/pia26696/PIA26696.jpg?fit=clip&h=2400&w=8600",
+        "page": "https://science.nasa.gov/photojournal/curiosity-captures-a-360-degree-view-at-nevado-sajama/",
+        "title": "Curiosity's high-resolution Nevado Sajama boxwork panorama",
+        "creator": "NASA/JPL-Caltech/MSSS",
+        "notes": "Mastcam panorama of low ridges and sandy hollows in the boxwork region; resized from NASA's high-resolution panorama.",
+    },
+    "PIA26559": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia26/pia26559/PIA26559.jpg?crop=faces%2Cfocalpoint&fit=clip&h=7728&w=29241",
+        "page": "https://science.nasa.gov/photojournal/curiositys-first-360-degree-view-of-boxwork-patterns/",
+        "title": "Curiosity's first 360-degree panorama of boxwork patterns",
+        "creator": "NASA/JPL-Caltech/MSSS",
+        "notes": "High-resolution Mastcam colour panorama of boxwork ridges, rover tracks and the Gale Crater rim.",
+    },
+    "PIA26471": {
+        "url": "https://assets.science.nasa.gov/dynamicimage/assets/science/psd/photojournal/pia/pia26/pia26471/PIA26471.jpg?crop=faces%2Cfocalpoint&fit=clip&h=7369&w=29240",
+        "page": "https://science.nasa.gov/photojournal/curiosity-makes-rover-tracks-while-heading-west/",
+        "title": "Curiosity's colour panorama showing rover tracks while heading west",
+        "creator": "NASA/JPL-Caltech/MSSS",
+        "notes": "Mastcam panorama of difficult rocky terrain with Curiosity's tracks visible behind the rover.",
+    },
+}
+_CURIOSITY_SVS_VIDEOS = {
+    "PIA26551": {
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a030000/a031300/a031343/mars_PIA26551_zoom_and_pan_1080p30.mp4",
+        "page": "https://science.nasa.gov/svs/curiosity-mars-rover-panoramas/",
+        "title": "Curiosity looks downslope from the sulfate unit — NASA zoom and pan",
+    },
+    "PIA26552": {
+        "url": "https://assets.science.nasa.gov/content/dam/science/cds/svs/a030000/a031300/a031343/mars_PIA26552_zoom_and_pan_1080p30.mp4",
+        "page": "https://science.nasa.gov/svs/curiosity-mars-rover-panoramas/",
+        "title": "Curiosity on the road to boxwork formations — NASA zoom and pan",
+    },
+}
+_CURIOSITY_ARM_GIF = {
+    "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia26/pia26673/PIA26673.gif",
+    "page": "https://science.nasa.gov/photojournal/curiosity-works-its-robotic-arm-during-sunset/",
+    "title": "Curiosity works its robotic arm during sunset",
+}
+_CURIOSITY_VIDEO_COUNT = 0
+
+
+def is_curiosity_topic(topic: str) -> bool:
+    value = str(topic).lower()
+    return "curiosity" in value and ("mars" in value or "rover" in value)
+
+
+def curiosity_photo_source_order(query: str, scene_no: int = 1, shot_no: int = 1) -> tuple[str, ...]:
+    """Choose official source images by the actual shot subject, not a broad Mars keyword."""
+    value = str(query).lower()
+    if any(term in value for term in ("boxwork", "ridge", "geologic formation", "rock pattern")):
+        return ("PIA26696", "PIA26559", "PIA26781")
+    if any(term in value for term in ("rover track", "tracks", "driving", "drive", "wheel")):
+        return ("PIA26471", "PIA26781", "PIA26671")
+    if any(term in value for term in ("river", "channel", "gale crater", "mount sharp", "valley", "landscape", "terrain")):
+        return ("PIA26781", "PIA26671", "PIA26559")
+    order = ("PIA26781", "PIA26671", "PIA26696", "PIA26559", "PIA26471")
+    offset = ((max(1, scene_no) - 1) * 2 + max(1, shot_no) - 1) % len(order)
+    return order[offset:] + order[:offset]
+
+
+def _curiosity_cached_source(source_key: str, metadata: dict, suffix: str,
+                             max_bytes: int = 44_000_000) -> Path:
+    cache_dir = OUT / "source_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    source_path = cache_dir / f"curiosity_{source_key.lower()}{suffix}"
+    if not source_path.exists() or source_path.stat().st_size < 10_000:
+        safe_download(
+            metadata["url"], source_path, max_bytes=max_bytes,
+            max_seconds=45, timeout=(8, 20),
+        )
+    return source_path
+
+
+def _curiosity_portrait_crop(source_path: Path, target: Path, focus_x: float) -> Path:
+    """Create a sharp 9:16 editorial crop from an official high-resolution Mars panorama."""
+    with Image.open(source_path) as opened:
+        source = ImageOps.exif_transpose(opened).convert("RGB")
+    width, height = source.size
+    if width < 1000 or height < 1700:
+        raise ValueError(f"NASA panorama is too small for a clean 9:16 crop: {width}x{height}")
+    crop_width = min(width, max(1, int(height * 9 / 16)))
+    center = max(0.12, min(0.88, float(focus_x))) * width
+    left = int(max(0, min(width - crop_width, center - crop_width / 2)))
+    crop = source.crop((left, 0, left + crop_width, height))
+    if crop.width < 1000 or crop.height < 1700:
+        raise ValueError(f"Portrait crop would need excessive upscaling: {crop.width}x{crop.height}")
+    crop = ImageOps.fit(crop, (W, H), method=Image.Resampling.LANCZOS)
+    crop = ImageEnhance.Color(crop).enhance(1.06)
+    crop = ImageEnhance.Contrast(crop).enhance(1.045)
+    crop = ImageEnhance.Sharpness(crop).enhance(1.12)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    crop.save(target, "JPEG", quality=95, optimize=True)
+    return target
+
+
+def curiosity_curated_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Use high-resolution real Curiosity Mastcam panoramas before generic stock or AI art."""
+    focus_positions = (0.22, 0.39, 0.56, 0.73, 0.84, 0.31, 0.66)
+    focus_x = focus_positions[((scene_no - 1) * 2 + shot_no - 1) % len(focus_positions)]
+    target = ASSETS / f"nasa_curiosity_curated_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    for source_key in curiosity_photo_source_order(query, scene_no, shot_no):
+        metadata = _CURIOSITY_PHOTOS[source_key]
+        try:
+            source_path = _curiosity_cached_source(source_key, metadata, ".jpg")
+            _curiosity_portrait_crop(source_path, target, focus_x)
+            add_credit(
+                "NASA/JPL Curiosity Mastcam panorama",
+                target.name,
+                "NASA / Jet Propulsion Laboratory Photojournal",
+                metadata["creator"],
+                "NASA/JPL media; credit NASA/JPL-Caltech/MSSS and check the linked source page for any third-party restrictions.",
+                metadata["page"],
+                f"{metadata['title']}. {metadata['notes']} Portrait crop centred at {focus_x:.2f} of the panorama; original observation, not AI-generated.",
+            )
+            print(
+                f"CURATED NASA CURIOSITY IMAGE READY: {target} | {source_key} | "
+                f"{metadata['title']} | crop focus={focus_x:.2f}",
+                flush=True,
+            )
+            return target
+        except Exception as exc:
+            print(f"Curiosity NASA photo {source_key} unavailable: {str(exc)[:220]}", flush=True)
+            target.unlink(missing_ok=True)
+    return None
+
+
+def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Use NASA SVS zoom-and-pan clips, or the real robotic-arm animation for instrument shots."""
+    global _CURIOSITY_VIDEO_COUNT
+    value = str(query).lower()
+    if any(term in value for term in ("robotic arm", "turret", "instrument arm", "sample arm")):
+        source_key = "PIA26673_ARM"
+        metadata = _CURIOSITY_ARM_GIF
+        suffix = ".gif"
+        source_path = OUT / "source_cache" / "curiosity_pia26673_arm.gif"
+        source_path.parent.mkdir(parents=True, exist_ok=True)
+    elif any(term in value for term in ("boxwork", "gale crater", "mount sharp", "valley", "channel",
+                                         "landscape", "terrain", "panorama", "rover tracks", "martian", "mars")):
+        if _CURIOSITY_VIDEO_COUNT >= 5:
+            return None
+        source_key = "PIA26551" if (scene_no + shot_no) % 2 else "PIA26552"
+        metadata = _CURIOSITY_SVS_VIDEOS[source_key]
+        suffix = ".mp4"
+        source_path = _curiosity_cached_source(source_key, metadata, suffix, max_bytes=44_000_000)
+    else:
+        return None
+
+    try:
+        if suffix == ".gif":
+            if not source_path.exists() or source_path.stat().st_size < 10_000:
+                safe_download(metadata["url"], source_path, max_bytes=8_000_000,
+                              max_seconds=20, timeout=(8, 15))
+            target = ASSETS / f"nasa_curiosity_arm_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-stream_loop", "-1", "-i", str(source_path), "-t", "6",
+                "-an", "-vf", "fps=30,scale=1080:-2:force_original_aspect_ratio=decrease",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
+            ])
+            credit_url = metadata["page"]
+            creator = "NASA/JPL-Caltech"
+            title = metadata["title"]
+        else:
+            duration = media_duration(source_path)
+            clip_duration = min(6.0, duration)
+            max_start = max(0.0, duration - clip_duration)
+            start = (scene_no * 3.7 + shot_no * 1.9) % (max_start + 0.01)
+            target = ASSETS / f"nasa_curiosity_svs_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", f"{start:.3f}", "-i", str(source_path), "-t", f"{clip_duration:.3f}",
+                "-an", "-vf", "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease,"
+                "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
+            ])
+            credit_url = metadata["page"]
+            creator = "NASA Goddard Space Flight Center Scientific Visualization Studio"
+            title = metadata["title"]
+            _CURIOSITY_VIDEO_COUNT += 1
+
+        if not target.exists() or target.stat().st_size < 10_000:
+            raise RuntimeError("NASA Curiosity motion clip is missing or unexpectedly small.")
+        media_duration(target)
+        add_credit(
+            "NASA Curiosity moving image sequence",
+            target.name,
+            "NASA / NASA Science Visualization Studio",
+            creator,
+            "NASA media; source attribution is included in the credits file. The clip is a zoom/pan animation of NASA rover imagery, not live video from Mars.",
+            credit_url,
+            f"{title}. Scene-specific six-second cut from authentic NASA Curiosity media.",
+        )
+        print(f"CURATED NASA CURIOSITY VIDEO READY: {target} | {source_key}", flush=True)
+        return target
+    except Exception as exc:
+        print(f"Curiosity NASA motion source {source_key} unavailable: {str(exc)[:260]}", flush=True)
+        return None
+
+
+def curiosity_curated_visuals(shot: dict, scene_no: int, shot_no: int) -> list[tuple[Path, str]]:
+    """Return a small, source-prioritized set; strict frame QA still decides what is used."""
+    query = " ".join([
+        str(shot.get("search_query", "")),
+        str(shot.get("visual_prompt", "")),
+        str(shot.get("narration", "")),
+    ]).strip()
+    candidates: list[tuple[Path, str]] = []
+    moving = curiosity_curated_video(query, scene_no, shot_no)
+    if moving:
+        candidates.append((moving, "video"))
+    still = curiosity_curated_image(query, scene_no, shot_no)
+    if still:
+        candidates.append((still, "image"))
+    return candidates
+
+
+
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
     if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
@@ -1897,6 +2136,23 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             flush=True,
         )
         return curated_path, curated_kind
+
+    if is_curiosity_topic(_CURRENT_TOPIC):
+        curated_candidates = curiosity_curated_visuals(shot, scene_no, shot_no)
+        for curated_path, curated_kind in curated_candidates:
+            if visual_matches_narration(curated_path, shot, scene_no, shot_no):
+                print(
+                    f"CURATED NASA SOURCE + STRICT VISUAL QA PASS: "
+                    f"scene {scene_no}, shot {shot_no} | {curated_path.name}",
+                    flush=True,
+                )
+                return curated_path, curated_kind
+            print(
+                f"Curiosity source failed relevance/quality review; trying the next licensed source: "
+                f"{curated_path.name}",
+                flush=True,
+            )
+            discard_visual(curated_path)
 
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
