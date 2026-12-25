@@ -134,7 +134,7 @@ class VisualSearchTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
                 with Image.open(path) as image:
                     self.assertEqual(image.size, (1080, 1920))
-                self.assertIn("original programmatic science infographic", add_credit.call_args.args[0])
+                self.assertIn("original programmatic science infographic", add_credit.call_args.args[0].lower())
                 self.assertIn("not archival footage", add_credit.call_args.args[-1].lower())
 
     def test_local_source_gate_rejects_unrelated_asset_metadata(self):
