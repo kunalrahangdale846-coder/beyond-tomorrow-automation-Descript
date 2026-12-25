@@ -45,9 +45,9 @@ The speaker can be changed in the workflow environment variable CLOUDFLARE_TTS_S
 The separate **Beyond Tomorrow - Select Trending Science Topic** workflow runs daily at 08:00 India time and can also be started manually from the Actions tab. It does not render a video, call TTS, use Cloudflare video-generation credits or upload to YouTube.
 
 The selector:
-- Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science.
+- Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds as a fallback if Google News is unavailable.
 - Considers articles published in the last seven days.
-- Requires multiple matching headlines from at least two distinct publishers and checks that the proposed topic is grounded in those headlines.
+- Requires multiple matching headlines from at least two independent publishers, including at least one recognised science or mainstream news source, and checks that the proposed topic is grounded in those headlines. Company-owned and promotional sources do not count as independent coverage.
 - Scores topic candidates using independent publisher coverage, article breadth, freshness and feed diversity. This is a transparent editorial score, not search volume, views or a claim about platform-wide popularity.
 - Avoids near-duplicate topics from the last 21 days using a small GitHub Actions cache of recent selections.
 - Produces a reviewable `topic_selection.json` with supporting headline links, publishers, dates, selection method and alternative topics.
