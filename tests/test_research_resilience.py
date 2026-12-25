@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from main import research_topic
+from main import _build_iss_spacewalk_thermal_fallback, is_iss_spacewalk_thermal_topic, research_topic
 
 
 class ResearchResilienceTests(unittest.TestCase):
@@ -40,6 +40,25 @@ class ResearchResilienceTests(unittest.TestCase):
         self.assertEqual(sources[0]["title"], work["title"])
         self.assertEqual(sources[0]["url"], "https://example.org/paper")
 
+
+    def test_spacewalk_topic_uses_nasa_primary_source_fallback(self):
+        topic = "Astronauts Complete First Spacewalk for Thermal Repairs"
+        self.assertTrue(is_iss_spacewalk_thermal_topic(topic))
+        data = _build_iss_spacewalk_thermal_fallback(topic)
+        self.assertEqual(len(data["scenes"]), 7)
+        self.assertEqual(sum(len(scene["shots"]) for scene in data["scenes"]), 14)
+        self.assertTrue(125 <= data["narration_word_count"] <= 155)
+        self.assertEqual(len(data["research_sources"]), 4)
+        self.assertTrue(all(
+            source["url"].startswith("https://www.nasa.gov/")
+            for source in data["research_sources"]
+        ))
+        all_narration = " ".join(scene["narration"] for scene in data["scenes"])
+        self.assertIn("two of four fluid-line connections", all_narration)
+        self.assertIn("spare pump has not been installed yet", all_narration)
+
+    def test_unrelated_science_topic_does_not_enter_spacewalk_fallback(self):
+        self.assertFalse(is_iss_spacewalk_thermal_topic("NASA Webb Little Red Dots and QSO1"))
 
 if __name__ == "__main__":
     unittest.main()
