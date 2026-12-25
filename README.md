@@ -96,7 +96,18 @@ After the **Generate Review Video** workflow completes all research, rendering a
 Before enabling this job, add these two repository Actions secrets under Settings → Secrets and variables → Actions:
 
 - `YOUTUBE_CLIENT_SECRETS_JSON` — the full OAuth 2.0 Desktop app client JSON downloaded from Google Cloud Console.
-- `YOUTUBE_TOKEN_JSON` — the full authorized token JSON produced by running `authorize_youtube.py` with that client file. It must include a refresh token and the `https://www.googleapis.com/auth/youtube.upload` scope.
+- `YOUTUBE_TOKEN_JSON` — an authorized token JSON containing an access token, refresh token and the `https://www.googleapis.com/auth/youtube.upload` scope.
+
+**Android-friendly authorization option:**
+
+1. In Google Cloud Console, create/select a project, enable **YouTube Data API v3**, configure the OAuth consent screen, and create an OAuth client of type **Web application**.
+2. Add this exact authorized redirect URI to that OAuth client: `https://developers.google.com/oauthplayground`.
+3. Open the official [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground/). Open its settings, enable **Use your own OAuth credentials**, and enter the Web application's client ID and client secret. Set access type to **Offline** and force consent.
+4. In Step 1, enter the scope `https://www.googleapis.com/auth/youtube.upload`, authorize it with the Google account that owns the target YouTube channel, then in Step 2 exchange the authorization code for tokens.
+5. Add the downloaded Web application client JSON as `YOUTUBE_CLIENT_SECRETS_JSON`. Create `YOUTUBE_TOKEN_JSON` as JSON with `token` set to the Playground access token, `refresh_token` set to its refresh token, `token_uri` set to `https://oauth2.googleapis.com/token`, `client_id` and `client_secret` from the Web client, and `scopes` set to `["https://www.googleapis.com/auth/youtube.upload"]`.
+6. Add both values under the repository's Settings → Secrets and variables → Actions. Never paste either secret into chat or commit them.
+
+Google notes that unattended access requires offline access and a refresh token. If the OAuth consent screen remains in Testing, refresh tokens for these scopes can expire after seven days; configure the app's publishing status appropriately for long-term use and complete any Google verification requirements that apply.
 
 Keep both JSON files private and never commit them. The uploader refreshes an expired access token using the refresh token. If consent is revoked or the refresh token expires, re-authorize and replace the token secret.
 
