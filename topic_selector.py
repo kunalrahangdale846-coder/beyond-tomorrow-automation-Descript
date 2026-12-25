@@ -22,7 +22,8 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-MAX_HEADLINES = 90
+TOPIC_SELECTOR_VERSION = "2.0"
+MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
 SCIENCE_FEEDS: tuple[tuple[str, str], ...] = (
@@ -205,7 +206,7 @@ def fetch_recent_headlines(
                 "feed": feed_name,
             })
             accepted += 1
-            if accepted >= per_feed or len(headlines) >= MAX_HEADLINES:
+            if accepted >= min(per_feed, 14) or len(headlines) >= MAX_HEADLINES:
                 break
         print(
             f"Trend feed {feed_name}: {accepted} unique headlines within {LOOKBACK_DAYS} days.",
@@ -217,7 +218,7 @@ def fetch_recent_headlines(
     # When Google News is unavailable or returns only a thin sample, broaden
     # discovery with direct science desks, journals and agency feeds. These
     # sources are still treated as headlines, never as proof of a claim.
-    if len(headlines) < 18:
+    if len(headlines) < MAX_HEADLINES:
         for feed_name, feed_url, feed_publisher, category in DIRECT_SCIENCE_FEEDS:
             try:
                 response = session.get(
@@ -281,7 +282,7 @@ def fetch_recent_headlines(
                     "discovery_source": "direct_rss",
                 })
                 accepted += 1
-                if accepted >= 12 or len(headlines) >= MAX_HEADLINES:
+                if accepted >= 8 or len(headlines) >= MAX_HEADLINES:
                     break
             print(
                 f"Direct feed {feed_name}: {accepted} unique headlines within "
@@ -344,6 +345,7 @@ def record_topic_history(
         "topic": topic,
         "selected_at": now.isoformat(),
         "mode": mode,
+        "selector_version": TOPIC_SELECTOR_VERSION,
     })
     history = history[-MAX_HISTORY_ITEMS:]
     history_path.parent.mkdir(parents=True, exist_ok=True)
@@ -361,6 +363,11 @@ def _recent_duplicate(
 ) -> str | None:
     cutoff = now - timedelta(days=TOPIC_COOLDOWN_DAYS)
     for entry in history:
+        # Ignore records produced by earlier selector versions. A topic chosen
+        # under a weaker source threshold should not block re-evaluation under
+        # the current editorial quality rules.
+        if str(entry.get("selector_version", "")) != TOPIC_SELECTOR_VERSION:
+            continue
         old_topic = str(entry.get("topic", "")).strip()
         selected_at = _parse_published(str(entry.get("selected_at", "")))
         if not old_topic or not selected_at or selected_at < cutoff:
@@ -603,4 +610,5 @@ def build_selection_decision(
         "supporting_headlines": selected.get("supporting_headlines", []),
         "trend_window_days": LOOKBACK_DAYS,
         "duplicate_cooldown_days": TOPIC_COOLDOWN_DAYS,
+        "selector_version": TOPIC_SELECTOR_VERSION,
     }
