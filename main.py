@@ -178,10 +178,10 @@ def research_with_google_search(client: genai.Client, topic: str) -> dict[str, A
                 title = str(getattr(annotation, "title", "") or "Primary source").strip()
                 if url.startswith("https://") and url not in {item["url"] for item in citations}:
                     citations.append({"title": title, "url": url})
-    if len(summary) < 300 or not citations:
+    if len(summary) < 300 or len(citations) < 3:
         raise RuntimeError(
             "Grounded primary-source research did not return a sufficiently detailed brief "
-            "with source citations; refusing to create an unverified science script."
+            "with at least three source citations; refusing to create an unverified science script."
         )
     print(f"Grounded research brief ready: {len(citations)} cited web sources via {model}.", flush=True)
     return {"summary": summary, "sources": citations, "model": model}
