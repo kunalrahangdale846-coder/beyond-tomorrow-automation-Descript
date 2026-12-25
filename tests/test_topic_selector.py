@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from topic_selector import (
+    TOPIC_SELECTOR_VERSION,
     build_fallback_candidates,
     load_topic_history,
     record_topic_history,
@@ -100,6 +101,7 @@ class TopicScoringTests(unittest.TestCase):
         history = [{
             "topic": "Webb telescope black hole in a red galaxy",
             "selected_at": (NOW - timedelta(days=5)).isoformat(),
+            "selector_version": TOPIC_SELECTOR_VERSION,
         }]
         ranked = score_topic_candidates([{
             "topic": "Webb black hole in a red galaxy",
@@ -111,6 +113,7 @@ class TopicScoringTests(unittest.TestCase):
         history = [{
             "topic": "Webb telescope black hole in a red galaxy",
             "selected_at": (NOW - timedelta(days=30)).isoformat(),
+            "selector_version": TOPIC_SELECTOR_VERSION,
         }]
         ranked = score_topic_candidates([{
             "topic": "Webb black hole in a red galaxy",
@@ -136,6 +139,18 @@ class TopicScoringTests(unittest.TestCase):
         candidates = build_fallback_candidates(self.headlines)
         selected = score_topic_candidates(candidates, self.headlines, [], now=NOW)
         self.assertTrue(any(item["publisher_count"] >= 2 for item in selected))
+
+    def test_old_selector_history_does_not_block_new_evidence_rules(self) -> None:
+        history = [{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "selected_at": (NOW - timedelta(days=2)).isoformat(),
+            "selector_version": "1.0",
+        }]
+        ranked = score_topic_candidates([{
+            "topic": "Webb black hole in a red galaxy",
+            "headline_ids": [0, 1, 2],
+        }], self.headlines, history, now=NOW)
+        self.assertEqual(len(ranked), 1)
 
     def test_history_persists_iso_dates_and_recent_topics(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
