@@ -91,7 +91,16 @@ Watch the entire MP4 and verify:
 
 ## YouTube upload
 
-The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manually triggered and requires an approved generation run ID. It never uploads automatically after generation. Keep the first upload unlisted until the video and metadata have been reviewed.
+After the **Generate Review Video** workflow completes all research, rendering and quality checks successfully, a dependent job automatically uploads the MP4 to the connected YouTube channel with privacy set to **Unlisted**. Pull-request QA renders are never uploaded. If upload credentials are missing or invalid, the upload job fails visibly; the generated review artifact remains available in GitHub Actions.
+
+Before enabling this job, add these two repository Actions secrets under Settings → Secrets and variables → Actions:
+
+- `YOUTUBE_CLIENT_SECRETS_JSON` — the full OAuth 2.0 Desktop app client JSON downloaded from Google Cloud Console.
+- `YOUTUBE_TOKEN_JSON` — the full authorized token JSON produced by running `authorize_youtube.py` with that client file. It must include a refresh token and the `https://www.googleapis.com/auth/youtube.upload` scope.
+
+Keep both JSON files private and never commit them. The uploader refreshes an expired access token using the refresh token. If consent is revoked or the refresh token expires, re-authorize and replace the token secret.
+
+The uploader sets the video to Unlisted by default. Review the video, title, description, thumbnail, credits and synthetic-media disclosure in YouTube Studio. Change it to Public yourself only when approved. The separate manual upload workflow remains available for deliberate re-uploads and supports an explicitly chosen privacy status.
 
 ## Technical notes
 
