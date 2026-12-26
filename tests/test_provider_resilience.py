@@ -201,6 +201,77 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
         self.assertEqual(model.call_count, 1)
 
 
+
+class NarrationProviderLockTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        render_video.CREDITS.clear()
+        render_video._CREDITED.clear()
+        render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_MODEL_DISABLED_REASONS.clear()
+
+    def tearDown(self):
+        render_video.CREDITS.clear()
+        render_video._CREDITED.clear()
+
+    @staticmethod
+    def add_voice_credit(scene_no: int, provider: str):
+        path_name = f"voice_{scene_no:02}.mp3"
+        if provider == "Cloudflare Deepgram Aura-2":
+            kind, source = "AI-generated human-style narration", "Deepgram Aura-2 via Cloudflare Workers AI"
+        else:
+            kind, source = "AI text-to-speech narration", "Microsoft Edge TTS"
+        render_video.add_credit(
+            kind, path_name, source, "test voice",
+            "test license", "https://example.com/voice",
+        )
+
+    async def test_mid_run_cloudflare_quota_switch_rebuilds_all_scenes_with_one_voice(self):
+        async def initial_voice(scene, scene_no):
+            provider = "Cloudflare Deepgram Aura-2" if scene_no == 1 else "Microsoft Edge TTS"
+            self.add_voice_credit(scene_no, provider)
+            return Path(f"output/assets/voice_{scene_no:02}.mp3")
+
+        async def edge_voice(scene, scene_no):
+            self.add_voice_credit(scene_no, "Microsoft Edge TTS")
+            return Path(f"output/assets/voice_{scene_no:02}.mp3")
+
+        scenes = [{"narration": f"Scene {index} narration."} for index in range(1, 4)]
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            render_video, "ASSETS", Path(directory)
+        ), patch("render_video.create_voice", side_effect=initial_voice) as create, patch(
+            "render_video._create_edge_tts_voice", new_callable=AsyncMock, side_effect=edge_voice
+        ) as edge:
+            tracks = await render_video.prepare_voice_tracks(scenes)
+
+        self.assertEqual(len(tracks), 3)
+        self.assertEqual(create.await_count, 3)
+        self.assertEqual(edge.await_count, 3)
+        self.assertEqual(
+            {render_video._voice_provider_for_asset(path) for path in tracks},
+            {"Microsoft Edge TTS"},
+        )
+        self.assertFalse(any("Deepgram" in item["source"] for item in render_video.CREDITS))
+
+    async def test_all_cloudflare_scenes_remain_cloudflare_without_unnecessary_regeneration(self):
+        async def cloudflare_voice(scene, scene_no):
+            self.add_voice_credit(scene_no, "Cloudflare Deepgram Aura-2")
+            return Path(f"output/assets/voice_{scene_no:02}.mp3")
+
+        scenes = [{"narration": f"Scene {index} narration."} for index in range(1, 4)]
+        with patch("render_video.create_voice", side_effect=cloudflare_voice) as create, patch(
+            "render_video._create_edge_tts_voice", new_callable=AsyncMock
+        ) as edge:
+            tracks = await render_video.prepare_voice_tracks(scenes)
+
+        self.assertEqual(create.await_count, 3)
+        edge.assert_not_awaited()
+        self.assertEqual(
+            {render_video._voice_provider_for_asset(path) for path in tracks},
+            {"Cloudflare Deepgram Aura-2"},
+        )
+
+
 class GeminiQuotaClassificationTests(unittest.TestCase):
     def test_quota_and_rate_limit_responses_are_recognized(self):
         self.assertTrue(is_gemini_quota_or_rate_limit_error(RuntimeError("429 RESOURCE_EXHAUSTED")))
