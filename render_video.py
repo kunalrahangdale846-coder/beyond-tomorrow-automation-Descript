@@ -169,6 +169,11 @@ def select_nasa_plus_spacewalk_page(items: list[dict], topic_text: str) -> tuple
         ranked.append((score, date_value, title, link, description))
     if not ranked:
         return None
+    if prefer_christmas_eve and not any(
+        "102" in row[2].lower() or row[1].startswith("2026-12-24")
+        for row in ranked
+    ):
+        return None
     ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
     _, _, title, link, description = ranked[0]
     return title, link, description
@@ -203,7 +208,10 @@ def nasa_plus_spacewalk_page(query: str) -> tuple[str, str, str] | None:
 
     # A resilient, source-verified fallback for the current Christmas Eve pump
     # repair story. Future ISS events are selected from the NASA+ archive API.
-    if any(term in topic_text for term in ("christmas eve", "finicky", "stuck connector")):
+    if (
+        any(term in topic_text for term in ("christmas eve", "finicky", "stuck connector"))
+        and time.strftime("%Y-%m-%d", time.gmtime()) <= "2026-12-27"
+    ):
         _NASA_PLUS_SPACEWALK_PAGE_CACHE = (
             "U.S. Spacewalk 102",
             "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/",
@@ -218,15 +226,15 @@ def nasa_plus_spacewalk_page(query: str) -> tuple[str, str, str] | None:
 def extract_nasa_plus_hls_url(page_html: str, page_url: str) -> str | None:
     """Extract only the public HLS source attached to NASA+'s main video element."""
     video = re.search(
-        r"<video\\b(?=[^>]*\\bid\\s*=\\s*['\\\"]main-video['\\\"])[^>]*>(.*?)</video>",
+        r"<video\b(?=[^>]*\bid\s*=\s*['\"]main-video['\"])[^>]*>(.*?)</video>",
         page_html or "",
         re.IGNORECASE | re.DOTALL,
     )
     if not video:
         return None
-    for source_tag in re.findall(r"<source\\b[^>]*>", video.group(1), re.IGNORECASE):
-        source_type = re.search(r"\\btype\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", source_tag, re.IGNORECASE)
-        source_url = re.search(r"\\bsrc\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", source_tag, re.IGNORECASE)
+    for source_tag in re.findall(r"<source\b[^>]*>", video.group(1), re.IGNORECASE):
+        source_type = re.search(r"\btype\s*=\s*['\"]([^'\"]+)['\"]", source_tag, re.IGNORECASE)
+        source_url = re.search(r"\bsrc\s*=\s*['\"]([^'\"]+)['\"]", source_tag, re.IGNORECASE)
         if not source_type or not source_url:
             continue
         if source_type.group(1).strip().lower() not in {
@@ -263,7 +271,7 @@ def nasa_plus_spacewalk_video(query: str, scene_no: int, shot_no: int) -> Path |
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
             "-ss", f"{start_seconds:.3f}",
             "-rw_timeout", "20000000",
-            "-headers", f"Referer: {page_url}\\r\\nUser-Agent: BeyondTomorrowScienceVideo/3.0\\r\\n",
+            "-headers", f"Referer: {page_url}\r\nUser-Agent: BeyondTomorrowScienceVideo/3.0\r\n",
             "-i", stream_url,
             "-t", "6.000",
             "-an",
