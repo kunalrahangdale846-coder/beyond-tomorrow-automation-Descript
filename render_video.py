@@ -2673,7 +2673,7 @@ def curiosity_curated_image(query: str, scene_no: int, shot_no: int) -> Path | N
 
 
 def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Use NASA SVS zoom-and-pan clips, or the real robotic-arm animation for instrument shots."""
+    """Create a bounded six-second NASA Curiosity motion cut without downloading the full SVS master."""
     global _CURIOSITY_VIDEO_COUNT
     value = str(query).lower()
     if any(term in value for term in ("robotic arm", "turret", "instrument arm", "sample arm")):
@@ -2689,23 +2689,20 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
         source_key = "PIA26551" if (scene_no + shot_no) % 2 else "PIA26552"
         metadata = _CURIOSITY_SVS_VIDEOS[source_key]
         suffix = ".mp4"
-        source_path = OUT / "source_cache" / f"curiosity_{source_key.lower()}{suffix}"
+        source_path = None
     else:
         return None
 
+    target = ASSETS / (
+        f"nasa_curiosity_arm_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+        if suffix == ".gif"
+        else f"nasa_curiosity_svs_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    )
     try:
-        # Keep download and media processing inside the guarded block. A NASA
-        # source may be temporarily unavailable or larger than our size budget;
-        # that should skip this motion candidate, not abort the whole render.
-        if suffix == ".mp4":
-            source_path = _curiosity_cached_source(
-                source_key, metadata, suffix, max_bytes=44_000_000
-            )
         if suffix == ".gif":
             if not source_path.exists() or source_path.stat().st_size < 10_000:
                 safe_download(metadata["url"], source_path, max_bytes=8_000_000,
                               max_seconds=20, timeout=(8, 15))
-            target = ASSETS / f"nasa_curiosity_arm_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             run([
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-stream_loop", "-1", "-i", str(source_path), "-t", "6",
@@ -2713,46 +2710,51 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
             ])
-            credit_url = metadata["page"]
             creator = "NASA/JPL-Caltech"
             title = metadata["title"]
         else:
-            duration = media_duration(source_path)
-            clip_duration = min(6.0, duration)
-            max_start = max(0.0, duration - clip_duration)
-            start = (scene_no * 3.7 + shot_no * 1.9) % (max_start + 0.01)
-            target = ASSETS / f"nasa_curiosity_svs_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+            # The original 1080p30 NASA SVS masters exceed the workflow's safe
+            # download cap. FFmpeg seeks over HTTPS and reads only a six-second
+            # excerpt instead of downloading the entire multi-minute master.
+            clip_duration = 6.0
+            start_seconds = 4.0 + ((scene_no * 3.7 + shot_no * 1.9) % 18.0)
             run([
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-ss", f"{start:.3f}", "-i", str(source_path), "-t", f"{clip_duration:.3f}",
-                "-an", "-vf", "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease,"
+                "-ss", f"{start_seconds:.3f}",
+                "-rw_timeout", "20000000",
+                "-user_agent", "BeyondTomorrowScienceVideo/3.0",
+                "-i", metadata["url"],
+                "-t", f"{clip_duration:.3f}",
+                "-an",
+                "-vf", "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease,"
                 "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
             ])
-            credit_url = metadata["page"]
             creator = "NASA Goddard Space Flight Center Scientific Visualization Studio"
             title = metadata["title"]
             _CURIOSITY_VIDEO_COUNT += 1
 
         if not target.exists() or target.stat().st_size < 10_000:
             raise RuntimeError("NASA Curiosity motion clip is missing or unexpectedly small.")
-        media_duration(target)
+        duration = media_duration(target)
+        if not 5.0 <= duration <= 6.5:
+            raise RuntimeError(f"NASA Curiosity motion cut must be about six seconds; found {duration:.2f}s.")
         add_credit(
             "NASA Curiosity moving image sequence",
             target.name,
             "NASA / NASA Science Visualization Studio",
             creator,
-            "NASA media; source attribution is included in the credits file. The clip is a zoom/pan animation of NASA rover imagery, not live video from Mars.",
-            credit_url,
-            f"{title}. Scene-specific six-second cut from authentic NASA Curiosity media.",
+            "NASA media; source attribution is included in the credits file. The clip is a NASA-created zoom/pan animation of authentic Curiosity rover imagery, not live video from Mars.",
+            metadata["page"],
+            f"{title}. Bounded six-second scene cut from NASA Curiosity media; source master streamed directly and not stored.",
         )
         print(f"CURATED NASA CURIOSITY VIDEO READY: {target} | {source_key}", flush=True)
         return target
     except Exception as exc:
+        target.unlink(missing_ok=True)
         print(f"Curiosity NASA motion source {source_key} unavailable: {str(exc)[:260]}", flush=True)
         return None
-
 
 def curiosity_curated_visuals(shot: dict, scene_no: int, shot_no: int) -> list[tuple[Path, str]]:
     """Return a small, source-prioritized set; strict frame QA still decides what is used."""
