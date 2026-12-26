@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 import render_video
@@ -21,6 +22,12 @@ from render_video import (
     iss_spacewalk_visual_queries,
     iss_spacewalk_context_visual_queries,
     iss_spacewalk_context_visual_brief,
+    is_iss_archive_motion_eligible,
+    iss_archive_source_order,
+    iss_archive_segment_start,
+    iss_curated_archive_video,
+    remote_video_duration,
+    render_remote_video_excerpt,
     is_verified_pixabay_credit,
     local_source_relevance_score,
     local_source_visual_gate,
@@ -867,12 +874,13 @@ class VisualSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             assets = Path(directory) / "assets"
             assets.mkdir()
-            downloads = []
-            def download(url, target, **kwargs):
-                downloads.append(url)
+            attempted = []
+
+            def render_excerpt(url, target, start, duration):
+                attempted.append((url, start, duration))
                 if "1080p" in url:
-                    raise ValueError("Asset exceeds 45,000,000 byte download limit")
-                target.write_bytes(b"valid NASA HD video" * 2000)
+                    raise RuntimeError("NASA 1080p rendition returned HTTP 503")
+                target.write_bytes(b"valid NASA portrait HD excerpt" * 2000)
                 return target
 
             with (
@@ -880,20 +888,20 @@ class VisualSearchTests(unittest.TestCase):
                 patch("render_video._NASA_DISABLED_REASON", ""),
                 patch("render_video._NASA_VIDEO_IDS_USED", set()),
                 patch("render_video._SESSION.get", side_effect=[search_response, listing_response]),
-                patch("render_video.safe_download", side_effect=download),
-                patch("render_video.media_duration", return_value=8.0),
+                patch("render_video.remote_video_duration", return_value=433.67),
+                patch("render_video.render_remote_video_excerpt", side_effect=render_excerpt),
                 patch("render_video.add_credit") as add_credit,
             ):
                 result = render_video.nasa_video("ISS spacewalk astronaut pump", 3, 1)
 
             self.assertIsNotNone(result)
             self.assertTrue(result.is_file())
-            self.assertEqual(downloads, [
-                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_1080p30.mp4",
-                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_720p30.mp4",
-            ])
+            self.assertEqual(len(attempted), 2)
+            self.assertIn("1080p", attempted[0][0])
+            self.assertIn("720p", attempted[1][0])
+            self.assertGreater(attempted[1][2], 90)
             add_credit.assert_called_once()
-            self.assertIn("720p", add_credit.call_args.args[-1])
+            self.assertIn("433.7s source", add_credit.call_args.args[-1])
 
     def test_video_frame_sampling_preserves_480p_short_edge_for_local_qa(self):
         noise = Image.effect_noise((854, 480), 100).convert("RGB")
