@@ -1962,6 +1962,77 @@ def is_approved_iss_reconstruction(
     )
 
 
+def validate_cinematic_motion_coverage(
+    scenes: list[dict[str, Any]],
+    minimum_motion_beats: int = 4,
+    minimum_motion_scenes: int = 4,
+) -> dict[str, Any]:
+    """Reject a 14-still slideshow; require genuine video files spread across the edit."""
+    shots = [
+        (scene, shot)
+        for scene in scenes
+        for shot in scene.get("shots", [])
+    ]
+    if len(shots) != 14:
+        return {
+            "passed": False,
+            "motion_beats": 0,
+            "motion_scenes": 0,
+            "message": f"Expected 14 unique visual beats; found {len(shots)}.",
+        }
+
+    video_extensions = {".mp4", ".mov", ".m4v"}
+    moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    invalid: list[str] = []
+    for scene, shot in shots:
+        asset = str(shot.get("asset", "")).strip()
+        suffix = Path(asset).suffix.lower()
+        kind = str(shot.get("kind", "")).lower()
+        is_video_file = suffix in video_extensions
+        if kind == "video" and not is_video_file:
+            invalid.append(asset or "<missing video asset>")
+        elif kind != "video" and is_video_file:
+            invalid.append(f"{asset} (video file labelled {kind or 'without a kind'})")
+        elif kind == "video":
+            moving.append((scene, shot))
+
+    if invalid:
+        return {
+            "passed": False,
+            "motion_beats": len(moving),
+            "motion_scenes": len({int(scene.get("scene_no", 0)) for scene, _ in moving}),
+            "message": "Video-kind/asset mismatch: " + "; ".join(invalid[:5]),
+        }
+
+    motion_scenes = {
+        int(scene.get("scene_no", 0))
+        for scene, _ in moving
+    }
+    if len(moving) < minimum_motion_beats or len(motion_scenes) < minimum_motion_scenes:
+        return {
+            "passed": False,
+            "motion_beats": len(moving),
+            "motion_scenes": len(motion_scenes),
+            "message": (
+                f"Only {len(moving)}/14 moving-video beats across {len(motion_scenes)} scenes; "
+                f"requires at least {minimum_motion_beats} moving beats across "
+                f"{minimum_motion_scenes} different scenes. Static Ken Burns movement does not "
+                "count as video. Search more relevant NASA/Pixabay clips or stop rather than "
+                "release a slideshow."
+            ),
+        }
+
+    return {
+        "passed": True,
+        "motion_beats": len(moving),
+        "motion_scenes": len(motion_scenes),
+        "message": (
+            f"Cinematic motion coverage PASS: {len(moving)}/14 genuine video beats "
+            f"across {len(motion_scenes)} scenes."
+        ),
+    }
+
+
 def validate_visual_asset_policy(
     asset_names: list[str], topic: str, credits: list[dict[str, Any]]
 ) -> str | None:
@@ -2606,6 +2677,31 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                     flush=True,
                 )
                 discard_visual(motion)
+        if curated_kind == "image":
+            # The QSO1 storyboard has authenticated NASA stills and four curated
+            # NASA motion beats. For every remaining still, search subject-led
+            # NASA/Pixabay video before accepting the static source image.
+            motion_queries = visual_query_variants(shot)
+            for provider in (nasa_video, pixabay_video):
+                for query in motion_queries[:2]:
+                    motion_candidate = provider(query, scene_no, shot_no)
+                    if not motion_candidate:
+                        continue
+                    if visual_matches_narration(motion_candidate, shot, scene_no, shot_no):
+                        discard_visual(curated_path)
+                        print(
+                            f"QSO1 SUBJECT-MATCHED MOTION PASS scene {scene_no} shot {shot_no}: "
+                            f"{motion_candidate.name}",
+                            flush=True,
+                        )
+                        return motion_candidate, "video"
+                    print(
+                        f"Rejected QSO1 motion candidate after frame inspection: "
+                        f"{motion_candidate.name}",
+                        flush=True,
+                    )
+                    discard_visual(motion_candidate)
+
         print(
             f"CURATED NASA VISUAL READY scene {scene_no}, shot {shot_no}: "
             f"{curated_path.name} ({curated_kind})",
@@ -4149,7 +4245,7 @@ async def main() -> None:
     print("BEYOND TOMORROW: Remotion editorial engine | 1080x1920 | layered motion typography | source-led visuals", flush=True)
     print("Visual policy: fourteen scene-specific visual beats, original-ratio science plates, no repeated files, no blurred duplicate backgrounds.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
-    print("A missing stock-video match must trigger an AI/slide-visual fallback instead of stopping the entire render.", flush=True)
+    print("Cinematic visual policy: reject unrelated assets and do not release a slideshow when minimum moving-footage coverage is missed.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
@@ -4172,6 +4268,13 @@ async def main() -> None:
         final_scenes.append(
             await render_scene(scene, scene_no, len(scenes), voice=voice_track)
         )
+    motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES)
+    print(motion_report["message"], flush=True)
+    if not motion_report["passed"]:
+        raise RuntimeError(
+            "CINEMATIC VISUAL QA FAILED: " + motion_report["message"]
+        )
+
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.
