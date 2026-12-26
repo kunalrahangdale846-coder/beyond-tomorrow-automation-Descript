@@ -3488,6 +3488,180 @@ def _voice_provider_for_asset(path: Path) -> str:
     raise RuntimeError(f"Unrecognised narration provider for {path.name}: {records[0].get('source')}")
 
 
+def calculate_voice_tempo_factor(
+    durations: list[float],
+    max_video_seconds: float = 72.0,
+    max_speed_factor: float = 1.25,
+) -> float:
+    """Return a pitch-preserving speed factor that keeps the Short below its duration ceiling."""
+    if not durations:
+        raise ValueError("At least one narration track is required.")
+    if any(not math.isfinite(float(value)) or float(value) <= 0 for value in durations):
+        raise ValueError("Narration track durations must be finite positive numbers.")
+    if not math.isfinite(max_video_seconds) or max_video_seconds <= 0:
+        raise ValueError("Maximum video duration must be a finite positive number.")
+    if not math.isfinite(max_speed_factor) or max_speed_factor < 1.0:
+        raise ValueError("Maximum audio speed factor must be at least 1.0.")
+
+    total_seconds = sum(float(value) for value in durations)
+    if total_seconds <= max_video_seconds:
+        return 1.0
+    factor = total_seconds / max_video_seconds
+    if factor > max_speed_factor:
+        raise RuntimeError(
+            f"Narration totals {total_seconds:.1f}s and needs {factor:.2f}x speed "
+            f"to fit the {max_video_seconds:.0f}s target; the safe limit is "
+            f"{max_speed_factor:.2f}x. Regenerate a shorter spoken script instead "
+            "of making the voice unnaturally fast."
+        )
+    return factor
+
+
+def _scale_srt_timeline(path: Path, speed_factor: float) -> None:
+    """Scale subtitle timestamps by the same factor as their pitch-preserved audio."""
+    if not path.is_file():
+        raise RuntimeError(f"Cannot retime narration because its subtitle file is missing: {path}")
+    if not math.isfinite(speed_factor) or speed_factor < 1.0:
+        raise ValueError("Subtitle speed factor must be finite and at least 1.0.")
+
+    timestamp = re.compile(
+        r"(?m)^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+"
+        r"(\d{2}:\d{2}:\d{2},\d{3})$"
+    )
+
+    def to_ms(value: str) -> int:
+        hours, minutes, tail = value.split(":")
+        seconds, millis = tail.split(",")
+        return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+
+    def from_ms(value: int) -> str:
+        value = max(0, value)
+        hours, remainder = divmod(value, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        seconds, millis = divmod(remainder, 1_000)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+    content = path.read_text(encoding="utf-8")
+    matches = list(timestamp.finditer(content))
+    if not matches:
+        raise RuntimeError(f"Subtitle file has no valid timing rows and cannot be retimed: {path}")
+    previous_end = -1
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal previous_end
+        start = int(round(to_ms(match.group(1)) / speed_factor))
+        end = int(round(to_ms(match.group(2)) / speed_factor))
+        start = max(start, previous_end, 0)
+        end = max(end, start + 1)
+        previous_end = end
+        return f"{from_ms(start)} --> {from_ms(end)}"
+
+    updated = timestamp.sub(replace, content)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(updated, encoding="utf-8")
+    temporary.replace(path)
+
+
+def fit_voice_tracks_to_short_duration(
+    tracks: list[Path],
+    scenes: list[dict[str, Any]],
+    max_video_seconds: float = 72.0,
+    max_speed_factor: float = 1.25,
+) -> float:
+    """Keep the final timeline within target and preserve exact audio/subtitle synchronisation."""
+    if len(tracks) != len(scenes):
+        raise RuntimeError(
+            f"Narration track/scene count mismatch: {len(tracks)} tracks for {len(scenes)} scenes."
+        )
+    durations = [media_duration(path) for path in tracks]
+    # Enforce subtitle integrity even when no speed adjustment is required. This
+    # keeps missing, incomplete, or narration-mismatched captions from escaping
+    # the narration preparation stage and failing only after the MP4 is rendered.
+    for scene_no, scene in enumerate(scenes, 1):
+        subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+        if not subtitle_path.is_file():
+            raise RuntimeError(
+                f"Cannot finish narration preparation: subtitle file is missing for scene {scene_no}: "
+                f"{subtitle_path}"
+            )
+        subtitle_error = validate_subtitle_content(
+            subtitle_path.read_text(encoding="utf-8"), str(scene.get("narration", ""))
+        )
+        if subtitle_error:
+            raise RuntimeError(
+                f"Narration subtitle validation failed for scene {scene_no}: {subtitle_error}"
+            )
+
+    factor = calculate_voice_tempo_factor(
+        durations, max_video_seconds=max_video_seconds, max_speed_factor=max_speed_factor
+    )
+    if factor <= 1.00001:
+        print(
+            f"NARRATION DURATION BUDGET: {sum(durations):.1f}s; no tempo adjustment needed.",
+            flush=True,
+        )
+        return 1.0
+
+    print(
+        f"NARRATION DURATION BUDGET: {sum(durations):.1f}s exceeds "
+        f"{max_video_seconds:.0f}s; applying pitch-preserving {factor:.3f}x tempo "
+        "and matching subtitle timestamp scaling.",
+        flush=True,
+    )
+    for scene_no, (track, scene) in enumerate(zip(tracks, scenes), 1):
+        subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+        subtitle_text = subtitle_path.read_text(encoding="utf-8") if subtitle_path.is_file() else ""
+        subtitle_error = validate_subtitle_content(
+            subtitle_text, str(scene.get("narration", ""))
+        )
+        if subtitle_error:
+            raise RuntimeError(
+                f"Cannot safely retime scene {scene_no}: subtitle validation failed: {subtitle_error}"
+            )
+
+        temporary_audio = track.with_name(track.stem + ".tempo.mp3")
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(track), "-filter:a", f"atempo={factor:.6f}",
+            "-ar", "48000", "-c:a", "libmp3lame", "-b:a", "192k",
+            str(temporary_audio),
+        ])
+        if not temporary_audio.is_file() or temporary_audio.stat().st_size < 1000:
+            temporary_audio.unlink(missing_ok=True)
+            raise RuntimeError(f"Pitch-preserving narration retiming failed for scene {scene_no}.")
+        new_duration = media_duration(temporary_audio)
+        expected_duration = durations[scene_no - 1] / factor
+        if abs(new_duration - expected_duration) > max(0.8, expected_duration * 0.04):
+            temporary_audio.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"Retimed narration duration mismatch for scene {scene_no}: "
+                f"expected about {expected_duration:.2f}s, got {new_duration:.2f}s."
+            )
+        temporary_audio.replace(track)
+        _scale_srt_timeline(subtitle_path, factor)
+        retimed_subtitles = subtitle_path.read_text(encoding="utf-8")
+        subtitle_error = validate_subtitle_content(
+            retimed_subtitles, str(scene.get("narration", ""))
+        )
+        if subtitle_error:
+            raise RuntimeError(
+                f"Retimed subtitles failed validation for scene {scene_no}: {subtitle_error}"
+            )
+
+    final_total = sum(media_duration(path) for path in tracks)
+    if final_total > max_video_seconds + 1.0:
+        raise RuntimeError(
+            f"Retimed narration still totals {final_total:.1f}s; "
+            f"the target is {max_video_seconds:.0f}s."
+        )
+    print(
+        f"NARRATION DURATION BUDGET PASS: {final_total:.1f}s; "
+        "audio and subtitle timings remain aligned.",
+        flush=True,
+    )
+    return factor
+
+
 async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
     """Generate all narration first and enforce one provider across the complete Short."""
     tracks: list[Path] = []
@@ -3539,6 +3713,7 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
         f"VOICE PROVIDER LOCKED: {locked_provider} for all {len(tracks)} scenes.",
         flush=True,
     )
+    fit_voice_tracks_to_short_duration(tracks, scenes)
     return tracks
 
 
