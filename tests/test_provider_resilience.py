@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import requests
 
 import render_video
-from main import is_gemini_quota_or_rate_limit_error
+from main import is_gemini_quota_or_rate_limit_error, is_gemini_timeout_error
 
 
 def make_response(status: int, body: str = "", headers: dict | None = None) -> requests.Response:
@@ -279,6 +279,11 @@ class GeminiQuotaClassificationTests(unittest.TestCase):
 
     def test_unrelated_validation_error_is_not_misclassified_as_quota(self):
         self.assertFalse(is_gemini_quota_or_rate_limit_error(ValueError("invalid storyboard JSON")))
+
+    def test_gemini_deadlines_are_recognized_without_misclassifying_validation_errors(self):
+        self.assertTrue(is_gemini_timeout_error(TimeoutError("read operation timed out")))
+        self.assertTrue(is_gemini_timeout_error(RuntimeError("deadline exceeded")))
+        self.assertFalse(is_gemini_timeout_error(ValueError("invalid storyboard JSON")))
 
 
 if __name__ == "__main__":
