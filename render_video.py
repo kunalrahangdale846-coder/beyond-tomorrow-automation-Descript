@@ -2183,8 +2183,9 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                     term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
                 )
                 malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
-                if attempt < 2 and not exhausted_quota and (transient or malformed):
-                    delay = 2 ** attempt
+                timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
+                if attempt == 0 and not exhausted_quota and not timed_out and (transient or malformed):
+                    delay = 1
                     print(
                         f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
                         f"{str(attempt_error)[:220]}",
@@ -2901,6 +2902,10 @@ def cloudflare_provider_disabled_reason(model: str) -> str:
     return _CLOUDFLARE_MODEL_DISABLED_REASONS.get(model, "")
 
 
+def disable_cloudflare_model(model: str, reason: str) -> None:
+    _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = str(reason)[:420]
+
+
 def cloudflare_post_with_retry(
     model: str,
     payload: dict[str, Any],
@@ -3018,7 +3023,11 @@ def _write_cloudflare_whisper_subtitles(
         (15, 150),
         f"Whisper subtitle alignment for scene {scene_no}",
     )
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        disable_cloudflare_model(CLOUDFLARE_WHISPER_MODEL, "invalid JSON transcription response")
+        raise RuntimeError("Whisper returned invalid JSON; using proportional subtitle timing.") from exc
     result = _extract_cloudflare_result(payload)
     info = result.get("transcription_info") or {}
     segments = result.get("segments") or info.get("segments") or payload.get("segments") or []
@@ -3144,16 +3153,23 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     content_type = response.headers.get("content-type", "").lower()
     audio_bytes = response.content
     if "application/json" in content_type:
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "invalid JSON audio response")
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned invalid JSON instead of audio.") from exc
         result = _extract_cloudflare_result(payload)
         encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
         if not isinstance(encoded, str) or not encoded:
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "JSON response contained no audio payload")
             raise AIProviderUnavailable("Cloudflare Aura-2 returned JSON without an audio payload.")
         try:
             audio_bytes = base64.b64decode(encoded, validate=True)
         except (ValueError, base64.binascii.Error) as exc:
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "malformed base64 audio response")
             raise AIProviderUnavailable("Cloudflare Aura-2 returned malformed base64 audio.") from exc
     if len(audio_bytes) < 1000:
+        disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "empty/undersized audio response")
         raise AIProviderUnavailable(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
     path.write_bytes(audio_bytes)
     try:
