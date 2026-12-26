@@ -3574,6 +3574,24 @@ def fit_voice_tracks_to_short_duration(
             f"Narration track/scene count mismatch: {len(tracks)} tracks for {len(scenes)} scenes."
         )
     durations = [media_duration(path) for path in tracks]
+    # Enforce subtitle integrity even when no speed adjustment is required. This
+    # keeps missing, incomplete, or narration-mismatched captions from escaping
+    # the narration preparation stage and failing only after the MP4 is rendered.
+    for scene_no, scene in enumerate(scenes, 1):
+        subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
+        if not subtitle_path.is_file():
+            raise RuntimeError(
+                f"Cannot finish narration preparation: subtitle file is missing for scene {scene_no}: "
+                f"{subtitle_path}"
+            )
+        subtitle_error = validate_subtitle_content(
+            subtitle_path.read_text(encoding="utf-8"), str(scene.get("narration", ""))
+        )
+        if subtitle_error:
+            raise RuntimeError(
+                f"Narration subtitle validation failed for scene {scene_no}: {subtitle_error}"
+            )
+
     factor = calculate_voice_tempo_factor(
         durations, max_video_seconds=max_video_seconds, max_speed_factor=max_speed_factor
     )
