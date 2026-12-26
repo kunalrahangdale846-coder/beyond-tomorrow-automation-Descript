@@ -113,7 +113,7 @@ jobs:
           python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
           python -m unittest discover -s tests -v
           python - <<'PY'
-          from main import build_fallback_script
+          from main import MAX_WORDS, MIN_WORDS, build_fallback_script
 
           sample = build_fallback_script(
               "NASA's Roman Space Telescope",
@@ -128,7 +128,7 @@ jobs:
           )
           assert len(sample["scenes"]) == 7
           assert all(len(scene["shots"]) == 2 for scene in sample["scenes"])
-          assert 125 <= sample["narration_word_count"] <= 155
+          assert MIN_WORDS <= sample["narration_word_count"] <= MAX_WORDS
           assert sample["generation_model"] == "NASA-source-specific editorial fallback"
           assert "Roman" in sample["title"]
           roman_queries = [shot["search_query"] for scene in sample["scenes"] for shot in scene["shots"]]
@@ -141,7 +141,7 @@ jobs:
           assert hubble["generation_model"] == "researched-topic-fallback"
           assert len(hubble["scenes"]) == 7
           assert all(len(scene["shots"]) == 2 for scene in hubble["scenes"])
-          assert 125 <= hubble["narration_word_count"] <= 155
+          assert MIN_WORDS <= hubble["narration_word_count"] <= MAX_WORDS
           assert "2023ONO" in " ".join(scene["narration"] for scene in hubble["scenes"])
           assert "standard candle" in " ".join(scene["narration"] for scene in hubble["scenes"]).lower()
           assert all("wide documentary view" not in shot["search_query"]
@@ -152,7 +152,7 @@ jobs:
           assert lrd["generation_model"] == "NASA-source-specific Little Red Dot editorial fallback"
           assert len(lrd["scenes"]) == 7
           assert all(len(scene["shots"]) == 2 for scene in lrd["scenes"])
-          assert 125 <= lrd["narration_word_count"] <= 155
+          assert MIN_WORDS <= lrd["narration_word_count"] <= MAX_WORDS
           assert len(lrd["research_sources"]) >= 3
           lrd_queries = [shot["search_query"] for scene in lrd["scenes"] for shot in scene["shots"]]
           assert len(set(lrd_queries)) == 14
