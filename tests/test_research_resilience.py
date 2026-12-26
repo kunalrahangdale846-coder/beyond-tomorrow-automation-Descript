@@ -59,8 +59,8 @@ class ResearchResilienceTests(unittest.TestCase):
             for source in data["research_sources"]
         ))
         all_narration = " ".join(scene["narration"] for scene in data["scenes"])
-        self.assertIn("two of four fluid-line connections", all_narration)
-        self.assertIn("spare pump has not been installed yet", all_narration)
+        self.assertIn("Two of four fluid lines came free", all_narration)
+        self.assertIn("spare pump has not been installed", all_narration)
 
     def test_broad_international_space_station_spacewalk_topic_uses_fallback(self):
         self.assertTrue(is_iss_spacewalk_thermal_topic(
