@@ -595,5 +595,40 @@ class VisualSearchTests(unittest.TestCase):
                 self.assertIn(page_url, " ".join(command))
                 self.assertEqual(add_credit.call_count, 1)
 
+
+    def test_nasa_plus_motion_budget_skips_used_scenes_and_stops_at_five(self):
+        with (
+            patch("render_video._NASA_PLUS_VIDEO_COUNT", 5),
+            patch("render_video._NASA_PLUS_VIDEO_SCENES_USED", set()),
+            patch("render_video.nasa_plus_spacewalk_page") as page_lookup,
+        ):
+            result = nasa_plus_spacewalk_video("ISS spacewalk pump repair", 6, 1)
+        self.assertIsNone(result)
+        page_lookup.assert_not_called()
+
+        with (
+            patch("render_video._NASA_PLUS_VIDEO_COUNT", 2),
+            patch("render_video._NASA_PLUS_VIDEO_SCENES_USED", {3}),
+            patch("render_video.nasa_plus_spacewalk_page") as page_lookup,
+        ):
+            result = nasa_plus_spacewalk_video("ISS spacewalk pump repair", 3, 2)
+        self.assertIsNone(result)
+        page_lookup.assert_not_called()
+
+    def test_accepted_nasa_plus_motion_clip_marks_its_scene(self):
+        clip = Path("nasa_plus_spacewalk_scene_03_shot_01.mp4")
+        with (
+            patch("render_video._CURRENT_TOPIC", "Christmas Eve ISS spacewalk connector repair"),
+            patch("render_video._NASA_PLUS_VIDEO_COUNT", 1),
+            patch("render_video._NASA_PLUS_VIDEO_SCENES_USED", set()),
+            patch("render_video.iss_spacewalk_visual_queries", return_value=[]),
+            patch("render_video.nasa_plus_spacewalk_video", return_value=clip),
+            patch("render_video.visual_matches_narration", return_value=True),
+        ):
+            selected, kind = get_visual({"search_query": "ISS pump module"}, 3, 1)
+            self.assertIn(3, render_video._NASA_PLUS_VIDEO_SCENES_USED)
+
+        self.assertEqual((selected, kind), (clip, "video"))
+
 if __name__ == "__main__":
     unittest.main()
