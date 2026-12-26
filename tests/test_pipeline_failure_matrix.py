@@ -171,20 +171,21 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             target.write_bytes(b"valid-placeholder-video")
             return target
 
-        with tempfile.TemporaryDirectory() as directory, (
-            patch.object(render_video, "ASSETS", Path(directory)),
-            patch.object(render_video, "_NASA_DISABLED_REASON", ""),
-            patch.object(
-                render_video._SESSION,
-                "get",
-                side_effect=[search_response, first_listing, second_listing],
-            ) as get,
-            patch("render_video.relevant_nasa_item", return_value=True),
-            patch("render_video.safe_download", side_effect=download) as safe_download,
-            patch("render_video.media_duration", return_value=8.0),
-            patch("render_video.add_credit") as add_credit,
-        ):
-            result = render_video.nasa_video("ISS astronaut pump connector repair", 1, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(render_video, "ASSETS", Path(directory)),
+                patch.object(render_video, "_NASA_DISABLED_REASON", ""),
+                patch.object(
+                    render_video._SESSION,
+                    "get",
+                    side_effect=[search_response, first_listing, second_listing],
+                ) as get,
+                patch("render_video.relevant_nasa_item", return_value=True),
+                patch("render_video.safe_download", side_effect=download) as safe_download,
+                patch("render_video.media_duration", return_value=8.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = render_video.nasa_video("ISS astronaut pump connector repair", 1, 1)
 
         self.assertEqual(result.name, "nasa_scene_01_shot_01.mp4")
         self.assertTrue(result.is_file())
@@ -202,17 +203,18 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             target.write_bytes(b"valid-placeholder-video")
             return target
 
-        with tempfile.TemporaryDirectory() as directory, (
-            patch.object(render_video, "ASSETS", Path(directory)),
-            patch.object(render_video, "PIXABAY_API_KEY", "test-key"),
-            patch.object(render_video, "_PIXABAY_DISABLED_REASON", ""),
-            patch.object(render_video._SESSION, "get", return_value=search_response) as get,
-            patch("render_video.safe_download", side_effect=download) as safe_download,
-            patch("render_video.media_duration", return_value=18.0),
-            patch("render_video.add_credit") as add_credit,
-        ):
-            first = render_video.pixabay_video("ISS astronaut pump connector", 1, 1)
-            second = render_video.pixabay_video("ISS astronaut pump connector", 1, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(render_video, "ASSETS", Path(directory)),
+                patch.object(render_video, "PIXABAY_API_KEY", "test-key"),
+                patch.object(render_video, "_PIXABAY_DISABLED_REASON", ""),
+                patch.object(render_video._SESSION, "get", return_value=search_response) as get,
+                patch("render_video.safe_download", side_effect=download) as safe_download,
+                patch("render_video.media_duration", return_value=18.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                first = render_video.pixabay_video("ISS astronaut pump connector", 1, 1)
+                second = render_video.pixabay_video("ISS astronaut pump connector", 1, 2)
 
         self.assertIsNotNone(first)
         self.assertTrue(first.is_file())
