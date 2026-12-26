@@ -56,6 +56,16 @@ def is_gemini_timeout_error(error: Exception) -> bool:
     ))
 
 
+def is_gemini_authentication_error(error: Exception) -> bool:
+    """Recognize invalid credentials/permissions that model switching cannot repair."""
+    code = getattr(error, "code", None)
+    detail = str(error).lower().replace("_", " ").replace("-", " ")
+    return code in (401, 403) or any(term in detail for term in (
+        "api key not valid", "invalid api key", "unauthorized",
+        "permission denied", "authentication failed", "forbidden",
+    ))
+
+
 MIN_WORDS, MAX_WORDS = 125, 155
 
 
@@ -133,8 +143,16 @@ def discover_trending_topic(
                     f"{type(exc).__name__}: {str(exc)[:240]}",
                     flush=True,
                 )
-                if is_gemini_quota_or_rate_limit_error(exc) or is_gemini_timeout_error(exc):
-                    reason = "quota/rate limit" if is_gemini_quota_or_rate_limit_error(exc) else "request timeout"
+                quota_error = is_gemini_quota_or_rate_limit_error(exc)
+                timeout_error = is_gemini_timeout_error(exc)
+                authentication_error = is_gemini_authentication_error(exc)
+                if quota_error or timeout_error or authentication_error:
+                    if quota_error:
+                        reason = "quota/rate limit"
+                    elif timeout_error:
+                        reason = "request timeout"
+                    else:
+                        reason = "authentication/permission failure"
                     print(
                         f"Gemini {reason} detected; stopping further Gemini topic calls and "
                         "continuing with deterministic multi-publisher topic selection.",
@@ -1106,7 +1124,10 @@ Return ONLY valid JSON with this exact shape:
 
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
     if not API_KEY:
-        raise SystemExit("GEMINI_API_KEY is missing.")
+        raise RuntimeError(
+            "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
+            "the deterministic editorial fallback where sufficient evidence exists."
+        )
 
     client = make_genai_client()
     base_prompt = make_prompt(topic, sources)
@@ -1220,6 +1241,13 @@ VALIDATION PROBLEM:
                             "use the linked-research storyboard fallback for this run."
                         ) from exc
 
+                    if is_gemini_authentication_error(exc):
+                        raise RuntimeError(
+                            "Gemini authentication/permission failed; stopped further model "
+                            "attempts because switching models cannot repair project credentials. "
+                            "Use the linked-research storyboard fallback for this run."
+                        ) from exc
+
                     if code not in (500, 502, 503):
                         break
 
@@ -1250,10 +1278,16 @@ VALIDATION PROBLEM:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    if not API_KEY:
-        raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
-
-    client = make_genai_client()
+    # Gemini is an enhancement, not a hard dependency. Without a key (or when
+    # the project quota is exhausted), discovery can still use deterministic RSS
+    # ranking and research/script generation can continue only from linked sources.
+    client = make_genai_client() if API_KEY else None
+    if client is None:
+        print(
+            "GEMINI_API_KEY is unavailable; using deterministic topic selection "
+            "and evidence-backed editorial fallbacks.",
+            flush=True,
+        )
     try:
         trend_headlines: list[dict[str, Any]] = []
         if REQUESTED_TOPIC:
@@ -1288,7 +1322,8 @@ def main() -> None:
             )
             topic, trend_headlines, topic_selection = discover_trending_topic(client)
     finally:
-        client.close()
+        if client is not None:
+            client.close()
 
     if "little red dot" in topic.lower() or "qso1" in topic.lower():
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
@@ -1314,6 +1349,12 @@ def main() -> None:
                 "Switching to source-linked Google Search research.",
                 flush=True,
             )
+            if not API_KEY:
+                raise RuntimeError(
+                    "OpenAlex research was unavailable and Gemini Google Search grounding "
+                    "cannot run because GEMINI_API_KEY is not configured. No unsourced script "
+                    "was generated; retry when scholarly research or Gemini access is available."
+                ) from openalex_exc
             research_client = make_genai_client()
             try:
                 grounded = research_with_google_search(research_client, topic)
@@ -1349,6 +1390,10 @@ def main() -> None:
             )
         if grounded is None:
             try:
+                if not API_KEY:
+                    raise RuntimeError(
+                        "Gemini Google Search grounding skipped because GEMINI_API_KEY is unavailable."
+                    )
                 research_client = make_genai_client()
                 try:
                     grounded = research_with_google_search(research_client, topic)
