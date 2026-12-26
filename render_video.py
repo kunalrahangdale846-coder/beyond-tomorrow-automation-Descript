@@ -42,6 +42,8 @@ _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
+_PIXABAY_VIDEO_IDS_USED: set[str] = set()
+_NASA_VIDEO_IDS_USED: set[str] = set()
 _PIXABAY_DISABLED_REASON = ""
 _OPENVERSE_DISABLED_REASON = ""
 _NASA_DISABLED_REASON = ""
@@ -205,7 +207,7 @@ def _http_status_code(exc: Exception) -> int | None:
 
 
 def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Search Pixabay's official video API; no scraping or browser automation."""
+    """Search Pixabay's official video API for item-level licensed, directly tagged footage."""
     global _PIXABAY_DISABLED_REASON
     if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
@@ -223,7 +225,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         payload = response.json()
-        if "hits" not in payload:
+        if not isinstance(payload, dict) or "hits" not in payload:
             raise RuntimeError("Pixabay API response did not contain video results")
         query_terms = {
             token for token in re.findall(r"[a-z0-9]+", query.lower())
@@ -235,50 +237,95 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         if len(query_terms) < 2:
             print(f"Skipping weak visual search query: {query!r}", flush=True)
             return None
+
         ranked = []
         for item in payload.get("hits", []):
+            if not isinstance(item, dict):
+                continue
+            video_id = str(item.get("id") or "").strip()
+            if not video_id or video_id in _PIXABAY_VIDEO_IDS_USED:
+                continue
+            tags = str(item.get("tags") or "").strip()
+            tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
+            score = len(query_terms & tag_tokens)
+            # A high-resolution but unrelated stock clip is worse than a missing clip.
+            if score < 2:
+                continue
+
             videos = item.get("videos") or {}
             candidates = []
             for quality in ("large", "medium", "small", "tiny"):
                 video = videos.get(quality) or {}
                 url = video.get("url")
-                width, height = int(video.get("width") or 0), int(video.get("height") or 0)
-                if url and width >= 480 and height >= 360:
+                width = int(video.get("width") or 0)
+                height = int(video.get("height") or 0)
+                ratio = width / height if height else 0
+                if url and width >= 480 and height >= 360 and 0.40 <= ratio <= 2.40:
                     candidates.append((width * height, video))
             if not candidates:
                 continue
             _, chosen = max(candidates, key=lambda row: row[0])
-            tags = str(item.get("tags", "")).lower()
-            tag_tokens = set(re.findall(r"[a-z0-9]+", tags))
-            score = sum(1 for token in query_terms if token in tag_tokens)
-            # A high-resolution but unrelated stock clip is worse than a missing clip.
-            if score < 2:
-                continue
-            ranked.append((score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0), chosen, item))
+            ranked.append((
+                score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0),
+                chosen, item, video_id, tags,
+            ))
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        for _, _, chosen, item in ranked[:5]:
+
+        for _, _, chosen, item, video_id, tags in ranked[:5]:
             target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             try:
-                safe_download(chosen["url"], target, max_bytes=45_000_000,
-                              max_seconds=24, timeout=(6, 14))
-                if media_duration(target) < 2:
-                    raise ValueError("Pixabay clip is shorter than 2 seconds")
-                creator = str(item.get("user", "Pixabay contributor"))
-                page_url = "https://pixabay.com/videos/id-" + str(item.get("id", "")) + "/"
-                add_credit(
-                    "Pixabay stock video", target.name, "Pixabay", creator,
-                    "Pixabay Content License; verify current license and item page before publication",
-                    page_url, "Stock footage; search query: " + query,
+                creator = str(item.get("user") or "").strip()
+                if not creator:
+                    raise ValueError("Pixabay video has no creator metadata; rejecting untraceable asset.")
+                page_url = f"https://pixabay.com/videos/id-{video_id}/"
+                credit = {
+                    "type": "Pixabay stock video",
+                    "filename": target.name,
+                    "source": "Pixabay",
+                    "creator": creator,
+                    "license": "Pixabay Content License; verify current license and item page before publication",
+                    "source_url": page_url,
+                    "notes": (
+                        f"Pixabay API tags: {tags}. "
+                        f"Video dimensions: {chosen.get('width')}x{chosen.get('height')}; "
+                        f"duration: {item.get('duration', 'unknown')} seconds."
+                    ),
+                }
+                if not is_verified_pixabay_credit(credit):
+                    raise ValueError("Pixabay API result lacks a verified item page, creator or licence.")
+                safe_download(
+                    chosen["url"], target, max_bytes=45_000_000,
+                    max_seconds=24, timeout=(6, 14),
                 )
-                print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
+                duration = media_duration(target)
+                if duration < 2:
+                    raise ValueError("Pixabay clip is shorter than 2 seconds")
+                if duration > 90:
+                    raise ValueError("Pixabay clip exceeds the 90-second candidate limit")
+                add_credit(**{
+                    "kind": credit["type"],
+                    "filename": credit["filename"],
+                    "source": credit["source"],
+                    "creator": credit["creator"],
+                    "license": credit["license"],
+                    "source_url": credit["source_url"],
+                    "notes": credit["notes"],
+                })
+                _PIXABAY_VIDEO_IDS_USED.add(video_id)
+                print(
+                    f"PIXABAY VIDEO READY: {target} | creator={creator} | "
+                    f"duration={duration:.1f}s | tag matches={score}",
+                    flush=True,
+                )
                 return target
             except Exception as exc:
+                target.unlink(missing_ok=True)
                 if _http_status_code(exc) == 429 or "429" in str(exc):
-                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
                 print(f"Pixabay candidate skipped: {exc}", flush=True)
     except Exception as exc:
         if _http_status_code(exc) == 429 or "429" in str(exc):
-            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
         print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -367,13 +414,26 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     raise ValueError("Converted Pixabay image is unexpectedly small.")
                 image_id = str(item.get("id", ""))
                 _PIXABAY_IMAGE_IDS_USED.add(image_id)
-                creator = str(item.get("user", "Pixabay contributor"))
-                page_url = str(item.get("pageURL") or f"https://pixabay.com/images/search/{quote(query)}/")
+                creator = str(item.get("user") or "").strip()
+                page_url = str(item.get("pageURL") or "").strip()
+                credit = {
+                    "type": "Pixabay stock image",
+                    "filename": target.name,
+                    "source": "Pixabay",
+                    "creator": creator,
+                    "license": "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
+                    "source_url": page_url,
+                    "notes": (
+                        f"Pixabay API tags: {tags}. "
+                        f"Image dimensions: {item.get('imageWidth') or item.get('webformatWidth')}x"
+                        f"{item.get('imageHeight') or item.get('webformatHeight')}."
+                    ),
+                }
+                if not is_verified_pixabay_credit(credit):
+                    raise ValueError("Pixabay image lacks a verified item page, creator or licence.")
                 add_credit(
-                    "Pixabay stock image", target.name, "Pixabay", creator,
-                    "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
-                    page_url,
-                    f"Relevance-ranked image search; {relevance} direct tag matches for: {query}.",
+                    credit["type"], credit["filename"], credit["source"],
+                    credit["creator"], credit["license"], credit["source_url"], credit["notes"],
                 )
                 print(
                     f"PIXABAY IMAGE READY: {target} | creator={creator} | "
@@ -408,6 +468,9 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         items = response.json().get("collection", {}).get("items", [])
         for item in items[:3]:
             metadata = (item.get("data") or [{}])[0]
+            nasa_id = str(metadata.get("nasa_id") or "").strip()
+            if not nasa_id or nasa_id in _NASA_VIDEO_IDS_USED:
+                continue
             title = str(metadata.get("title", "")).lower()
             if any(term in title for term in ("new year", "public service", "promotional", "announcement")):
                 continue
@@ -441,6 +504,7 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     f"{str(metadata.get('description', ''))[:500]} "
                     f"Matched query terms for: {query}. Verify context and third-party rights before release.",
                 )
+                _NASA_VIDEO_IDS_USED.add(nasa_id)
                 print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
                 return path
             except Exception as exc:
@@ -2021,6 +2085,36 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
     return result[:3]
 
 
+def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
+    """Require a real Pixabay item page, creator and licence before local QA can trust the asset."""
+    kind = str(credit.get("type", "")).strip().lower()
+    source = str(credit.get("source", "")).strip().lower()
+    creator = str(credit.get("creator", "")).strip()
+    license_text = str(credit.get("license", "")).strip().lower()
+    source_url = str(credit.get("source_url", "")).strip()
+    parsed = urlparse(source_url)
+    if (
+        source != "pixabay"
+        or kind not in {"pixabay stock video", "pixabay stock image"}
+        or not creator
+        or creator.lower() in {
+            "unknown", "unknown contributor", "pixabay contributor",
+            "creator not identified", "anonymous",
+        }
+        or "pixabay content license" not in license_text
+        or parsed.scheme != "https"
+        or parsed.netloc.lower() not in {"pixabay.com", "www.pixabay.com"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return False
+
+    path = parsed.path.lower()
+    if kind == "pixabay stock video":
+        return re.fullmatch(r"/videos/id-\d+/?", path) is not None
+    return re.fullmatch(r"/photos/[a-z0-9][a-z0-9-]*-\d+/?", path) is not None
+
+
 def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
     """Measure query overlap against captured source metadata (not against the query itself)."""
     query_tokens = {
@@ -2083,7 +2177,11 @@ def local_source_visual_gate(
         print(f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: no attribution metadata.", flush=True)
         return False
     kind = str(credit.get("type", "")).lower()
-    if not any(token in kind for token in ("nasa", "openverse", "wikimedia commons")):
+    trusted_existing_source = any(
+        token in kind for token in ("nasa", "openverse", "wikimedia commons")
+    )
+    verified_pixabay = is_verified_pixabay_credit(credit)
+    if not trusted_existing_source and not verified_pixabay:
         print(
             f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
             f"source type is not independently licensed/attributed ({kind}).",
@@ -2563,7 +2661,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
-    for provider in (pixabay_video, nasa_video):
+    for provider in (nasa_video, pixabay_video):
         for query in queries:
             path = provider(query, scene_no, shot_no)
             if path:
