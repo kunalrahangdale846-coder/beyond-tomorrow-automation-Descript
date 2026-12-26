@@ -10,7 +10,8 @@ from render_video import (
     create_fallback_visual,
     get_visual,
     curiosity_curated_video,
-    extract_nasa_plus_hls_url,
+    extract_nasa_plus_spacewalk_archive_items,
+    resolve_nasa_plus_stream_url,
     nasa_plus_spacewalk_video,
     select_nasa_plus_spacewalk_page,
     curiosity_photo_source_order,
@@ -529,21 +530,34 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(selected[0], "U.S. Spacewalk 102")
         self.assertIn("u-s-spacewalk-102", selected[1])
 
-    def test_nasa_plus_hls_extractor_reads_only_the_main_video_hls_source(self):
-        page_url = "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/"
+    def test_nasa_plus_archive_extractor_finds_official_spacewalk_links(self):
+        archive_url = "https://plus.nasa.gov/scheduled-video/"
         page_html = (
-            '<video id="main-video"><source src="/media/spacewalk/master.m3u8" '
-            'type="application/x-mpegURL"></video>'
-            '<video id="promo"><source src="/media/promo.mp4" type="video/mp4"></video>'
+            '<a href="/scheduled-video/u-s-spacewalk-103/">U.S. Spacewalk 103</a>'
+            '<a href="/scheduled-video/u-s-spacewalk-102/">U.S. Spacewalk 102</a>'
+            '<a href="https://example.org/scheduled-video/fake-spacewalk/">Fake Spacewalk</a>'
         )
-        self.assertEqual(
-            extract_nasa_plus_hls_url(page_html, page_url),
-            "https://plus.nasa.gov/media/spacewalk/master.m3u8",
+        items = extract_nasa_plus_spacewalk_archive_items(page_html, archive_url)
+        selected = select_nasa_plus_spacewalk_page(
+            items, "Christmas Eve spacewalk disrupted by a finicky connector on the ISS"
         )
-        self.assertIsNone(extract_nasa_plus_hls_url(
-            '<video id="main-video"><source src="/media/clip.mp4" type="video/mp4"></video>',
-            page_url,
-        ))
+        self.assertEqual(len(items), 2)
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected[0], "U.S. Spacewalk 102")
+        self.assertIn("u-s-spacewalk-102", selected[1])
+
+    def test_streamlink_resolves_the_best_nasa_plus_variant(self):
+        stream = Mock()
+        stream.url = "https://cdn.plus.nasa.gov/spacewalk/1080p.m3u8"
+        session = Mock()
+        session.streams.return_value = {"1080p": stream, "best": stream}
+        with patch("streamlink.Streamlink", return_value=session):
+            resolved = resolve_nasa_plus_stream_url(
+                "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/"
+            )
+        self.assertEqual(resolved, stream.url)
+        session.set_option.assert_any_call("http-timeout", 15)
+        session.set_option.assert_any_call("stream-timeout", 20)
 
     def test_nasa_plus_video_cuts_a_bounded_clip_and_adds_official_credit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -554,10 +568,6 @@ class VisualSearchTests(unittest.TestCase):
                 '<video id="main-video"><source src="https://cdn.plus.nasa.gov/spacewalk/master.m3u8" '
                 'type="application/x-mpegURL"></video>'
             )
-            page_response = Mock()
-            page_response.text = page_html
-            page_response.raise_for_status.return_value = None
-
             def fake_ffmpeg(command):
                 Path(command[-1]).write_bytes(b"NASA official spacewalk clip" * 1000)
 
@@ -569,7 +579,7 @@ class VisualSearchTests(unittest.TestCase):
                     "U.S. Spacewalk 102", page_url,
                     "Anil Menon and Joshua Kutryk disconnect ISS ammonia pump fluid lines.",
                 )),
-                patch("render_video._SESSION.get", return_value=page_response),
+                patch("render_video.resolve_nasa_plus_stream_url", return_value="https://cdn.plus.nasa.gov/spacewalk/master.m3u8"),
                 patch("render_video.run", side_effect=fake_ffmpeg) as ffmpeg,
                 patch("render_video.media_duration", return_value=6.0),
                 patch("render_video.add_credit") as add_credit,
