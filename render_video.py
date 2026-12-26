@@ -39,6 +39,8 @@ PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
 _PIXABAY_DISABLED_REASON = ""
 _OPENVERSE_DISABLED_REASON = ""
+_NASA_DISABLED_REASON = ""
+_COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -56,12 +58,16 @@ SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
 _CREDITED: set[tuple[str, str]] = set()
 _SESSION = requests.Session()
+# Never automatically sleep/retry on HTTP 429. Media APIs often return very long
+# Retry-After values when quotas are exhausted; honoring them here can stall a
+# whole render for tens of minutes. Each provider handles 429 once and disables
+# itself for the remainder of the run.
 _RETRY = Retry(
-    total=3, connect=2, read=2, status=3, redirect=2,
-    backoff_factor=0.8,
-    status_forcelist=(429, 500, 502, 503, 504),
+    total=2, connect=1, read=1, status=1, redirect=2,
+    backoff_factor=0.4,
+    status_forcelist=(500, 502, 503, 504),
     allowed_methods=frozenset({"GET"}),
-    respect_retry_after_header=True,
+    respect_retry_after_header=False,
     raise_on_status=False,
 )
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
@@ -382,6 +388,9 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
+    global _NASA_DISABLED_REASON
+    if _NASA_DISABLED_REASON:
+        return None
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
@@ -430,12 +439,17 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             except Exception as exc:
                 print(f"NASA candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _NASA_DISABLED_REASON = "NASA Media API returned HTTP 429; skip further NASA searches this run."
         print(f"NASA video search unavailable for '{query}': {exc}", flush=True)
     return None
 
 
 def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Find a relevant NASA still image when AI generation or NASA video is unavailable."""
+    global _NASA_DISABLED_REASON
+    if _NASA_DISABLED_REASON:
+        return None
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
@@ -494,12 +508,17 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             except Exception as exc:
                 print(f"NASA image candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _NASA_DISABLED_REASON = "NASA Media API returned HTTP 429; skip further NASA searches this run."
         print(f"NASA image search unavailable for '{query}': {exc}", flush=True)
     return None
 
 
 def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     """One bounded Commons search for reusable images with attribution metadata."""
+    global _COMMONS_DISABLED_REASON
+    if _COMMONS_DISABLED_REASON:
+        return None
     try:
         response = _SESSION.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -551,6 +570,8 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             except Exception as exc:
                 print(f"Commons candidate skipped: {exc}", flush=True)
     except Exception as exc:
+        if _http_status_code(exc) == 429 or "429" in str(exc):
+            _COMMONS_DISABLED_REASON = "Wikimedia Commons returned HTTP 429; skip further Commons searches this run."
         print(f"Wikimedia search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -1999,7 +2020,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=45_000),
+                http_options=types.HttpOptions(timeout=30_000),
             )
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
@@ -2018,7 +2039,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
         )
         verdict: dict[str, Any] | None = None
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 response = _VISION_CLIENT.models.generate_content(
                     model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
@@ -2034,7 +2055,8 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 detail = str(attempt_error).lower()
                 exhausted_quota = any(term in detail for term in (
                     "daily quota", "daily limit", "check your plan and billing",
-                    "used up your daily free allocation",
+                    "used up your daily free allocation", "resource_exhausted",
+                    "quota exceeded", "requests per day",
                 ))
                 transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
                     term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
