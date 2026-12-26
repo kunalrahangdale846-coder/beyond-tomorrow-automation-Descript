@@ -29,8 +29,8 @@ def reconstruction_credit(filename: str) -> dict:
         "notes": (
             "ISS extravehicular-activity reconstruction showing the station truss, solar arrays, "
             "an EVA astronaut and the external fluid-line service point. The image itself is visibly "
-            "labelled 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL FOOTAGE'. This is not archival "
-            "footage or a NASA photograph; it is original explanatory artwork used only after source "
+            "labelled 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL FOOTAGE'. It is not archival footage "
+            "and it is not a NASA photograph; it is original explanatory artwork used only after source "
             "and AI image providers fail."
         ),
     }
