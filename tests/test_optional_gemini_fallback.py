@@ -3,7 +3,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import main
 
@@ -67,6 +68,59 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertEqual(saved_script["generation_model"], "linked-source editorial fallback")
         self.assertEqual(len(saved_script["research_sources"]), 3)
         self.assertTrue(saved_metadata["description"].count("https://example.org/") >= 3)
+
+    def test_gemini_authentication_failure_is_classified_as_terminal(self):
+        self.assertTrue(main.is_gemini_authentication_error(RuntimeError("403 PERMISSION_DENIED")))
+        self.assertTrue(main.is_gemini_authentication_error(RuntimeError("API key not valid")))
+        self.assertFalse(main.is_gemini_authentication_error(RuntimeError("temporary server error")))
+
+    def test_topic_editor_stops_after_quota_timeout_or_auth_failure(self):
+        headlines = [
+            {
+                "id": index,
+                "title": f"Science development headline {index}",
+                "publisher": f"Publisher {index}",
+                "published": "2026-12-26T10:00:00Z",
+                "feed": "science",
+                "url": f"https://example.org/news-{index}",
+            }
+            for index in range(1, 4)
+        ]
+        topic = "A specific, sourced astronomy discovery"
+        ranked = [{
+            "topic": topic,
+            "score": 0.91,
+            "publisher_count": 3,
+            "headline_count": 3,
+        }]
+        decision = {
+            "topic": topic,
+            "trend_score": 0.91,
+            "publisher_count": 3,
+            "headline_count": 3,
+            "mean_headline_age_hours": 4.0,
+            "reason": "Three independent publishers covered the same discovery.",
+        }
+        failures = (
+            RuntimeError("429 RESOURCE_EXHAUSTED"),
+            TimeoutError("Gemini request deadline exceeded"),
+            RuntimeError("403 PERMISSION_DENIED"),
+        )
+
+        for failure in failures:
+            with self.subTest(failure=str(failure)):
+                generate = Mock(side_effect=failure)
+                client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+                with (
+                    patch.object(main, "fetch_recent_headlines", return_value=headlines),
+                    patch.object(main, "load_topic_history", return_value=[]),
+                    patch.object(main, "score_topic_candidates", return_value=ranked),
+                    patch.object(main, "build_selection_decision", return_value=dict(decision)),
+                ):
+                    selected, _, _ = main.discover_trending_topic(client)
+
+                self.assertEqual(selected, topic)
+                self.assertEqual(generate.call_count, 1)
 
     def test_no_key_and_insufficient_linked_sources_refuses_unsourced_script(self):
         topic = "A speculative claim without enough scientific sources"
