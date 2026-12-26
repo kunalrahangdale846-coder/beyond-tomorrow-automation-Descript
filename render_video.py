@@ -1179,11 +1179,18 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                   font=font(18, True), fill=(150, 190, 220, 255))
 
     image.convert("RGB").save(path, quality=94)
-    add_credit(
-        "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
-        "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-        "Original, visibly labelled topic-specific explanatory reconstruction; not archival footage or a NASA photograph. Used only after source and AI image providers fail.",
-    )
+    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        add_credit(
+            "Original ISS explanatory reconstruction", path.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original generated graphic", "Not applicable",
+            "ISS extravehicular-activity reconstruction showing the station truss, solar arrays, an EVA astronaut and the external fluid-line service point. The image itself is visibly labelled 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL FOOTAGE'. It is not archival footage and it is not a NASA photograph; it is original explanatory artwork used only after source and AI image providers fail.",
+        )
+    else:
+        add_credit(
+            "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
+            "Beyond Tomorrow", "Original generated graphic", "Not applicable",
+            "Original, visibly labelled topic-specific explanatory graphic; not archival footage or a NASA photograph. Used only after source and AI image providers fail.",
+        )
     print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
 
@@ -1851,6 +1858,108 @@ def is_iss_spacewalk_topic(topic: str) -> bool:
         "thermal", "pump", "cooling", "repair", "repairs", "maintenance"
     ))
     return bool(is_spacewalk and (is_station or is_repair_context))
+
+
+def is_approved_iss_reconstruction(
+    filename: str, topic: str, credits: list[dict[str, Any]]
+) -> bool:
+    """Allow only our disclosed, mission-specific ISS illustration—not generic fallback slides."""
+    name = Path(filename).name
+    if not re.fullmatch(r"original_scene_\d{2}_shot_\d{2}\.jpg", name):
+        return False
+    if not is_iss_spacewalk_topic(topic):
+        return False
+    matches = [item for item in credits if item.get("filename") == name]
+    if len(matches) != 1:
+        return False
+    credit = matches[0]
+    notes = str(credit.get("notes", "")).lower()
+    return (
+        credit.get("type") == "Original ISS explanatory reconstruction"
+        and credit.get("source") == "Beyond Tomorrow renderer"
+        and credit.get("creator") == "Beyond Tomorrow"
+        and credit.get("license") == "Original generated graphic"
+        and credit.get("source_url") == "Not applicable"
+        and "iss extravehicular-activity reconstruction" in notes
+        and "station truss" in notes
+        and "solar arrays" in notes
+        and "external fluid-line service point" in notes
+        and "illustrative reconstruction" in notes
+        and "not archival footage" in notes
+        and "not a nasa photograph" in notes
+    )
+
+
+def validate_visual_asset_policy(
+    asset_names: list[str], topic: str, credits: list[dict[str, Any]]
+) -> str | None:
+    """Validate final timeline assets and constrain the emergency ISS-only reconstruction mix."""
+    names = [Path(value).name for value in asset_names]
+    fallback_names = [name for name in names if name.startswith("original_scene_")]
+    if not fallback_names:
+        return None
+
+    if not is_iss_spacewalk_topic(topic):
+        return (
+            "Original programmatic visuals are not allowed for this topic; "
+            "only a topic-specific, approved ISS reconstruction may use this fallback."
+        )
+
+    invalid = [
+        name for name in fallback_names
+        if not is_approved_iss_reconstruction(name, topic, credits)
+    ]
+    if invalid:
+        return "Unapproved or undisclosed original visual fallback(s): " + ", ".join(invalid)
+
+    if len(fallback_names) > 5:
+        return (
+            f"ISS reconstruction limit exceeded: {len(fallback_names)} used; at most 5 of 14 "
+            "visual beats may be original reconstructions."
+        )
+
+    selected = set(names)
+    source_linked_names: set[str] = set()
+    for item in credits:
+        filename = str(item.get("filename", ""))
+        if filename not in selected:
+            continue
+        kind = str(item.get("type", "")).lower()
+        source = str(item.get("source", "")).lower()
+        source_url = str(item.get("source_url", ""))
+        license_text = str(item.get("license", "")).strip()
+        if (
+            kind in {"nasa image", "nasa video"}
+            and source == "nasa image and video library"
+            and source_url.startswith("https://images.nasa.gov/details/")
+            and license_text
+        ):
+            source_linked_names.add(filename)
+        elif (
+            "wikimedia commons" in kind
+            and source == "wikimedia commons"
+            and source_url.startswith("https://commons.wikimedia.org/")
+            and license_text
+        ):
+            source_linked_names.add(filename)
+        elif (
+            "openverse" in kind
+            and source_url.startswith("https://")
+            and license_text
+        ):
+            source_linked_names.add(filename)
+
+    if len(source_linked_names) < 9:
+        return (
+            "ISS reconstruction fallback requires at least 9 independently attributed NASA/"
+            "Wikimedia/Openverse visuals; found "
+            f"{len(source_linked_names)}. Refusing a mostly synthetic slideshow."
+        )
+
+    return (
+        f"ISS visual fallback policy PASS: {len(fallback_names)} disclosed reconstruction(s), "
+        f"{len(source_linked_names)} attributed source visual(s)."
+    )
 
 
 def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
