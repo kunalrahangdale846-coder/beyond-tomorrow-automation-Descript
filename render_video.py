@@ -24,6 +24,11 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+
+class AIProviderUnavailable(RuntimeError):
+    """A remote AI provider is unavailable for the remainder of this run or feature."""
+
+
 W, H, FPS = 1080, 1920, 30
 OUT = Path("output")
 ASSETS = OUT / "assets"
@@ -50,6 +55,8 @@ CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura
 CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
 CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
 _CLOUDFLARE_TTS_DISABLED_REASON = ""
+_CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
+_CLOUDFLARE_MODEL_DISABLED_REASONS: dict[str, str] = {}
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
 _CF_IMAGE_DISABLED_REASON = ""
@@ -739,7 +746,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
                     "type": "image", "aspect_ratio": "9:16", "image_size": "2K",
                 },
             },
-            timeout=(15, 180),
+            timeout=(10, 45),
         )
         response.raise_for_status()
         interaction = response.json()
@@ -784,8 +791,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
     global _CF_IMAGE_DISABLED_REASON
-    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON:
-        return None
+    if (not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON\n            or cloudflare_provider_disabled_reason(CLOUDFLARE_IMAGE_MODEL)):\n        return None
 
     path = ASSETS / f"cloudflare_flux_scene_{scene_no:02}_shot_{shot_no:02}.png"
     if path.is_file() and path.stat().st_size > 10_000:
@@ -2129,7 +2135,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=30_000),
+                http_options=types.HttpOptions(timeout=15_000),
             )
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
@@ -2883,63 +2889,104 @@ def cloudflare_headers() -> dict[str, str]:
     }
 
 
+def cloudflare_provider_disabled_reason(model: str) -> str:
+    if _CLOUDFLARE_ACCOUNT_DISABLED_REASON:
+        return _CLOUDFLARE_ACCOUNT_DISABLED_REASON
+    return _CLOUDFLARE_MODEL_DISABLED_REASONS.get(model, "")
+
+
 def cloudflare_post_with_retry(
     model: str,
     payload: dict[str, Any],
     timeout: tuple[int, int],
     purpose: str,
 ) -> requests.Response:
-    """Retry transient Workers AI burst limits, but fail fast on exhausted account quota."""
-    url = cloudflare_api_url(model)
-    last_response: requests.Response | None = None
-    for attempt in range(5):
-        response = _SESSION.post(
-            url,
-            headers=cloudflare_headers(),
-            json=payload,
-            timeout=timeout,
+    """Use at most two bounded attempts, then open a per-model/account circuit breaker."""
+    global _CLOUDFLARE_ACCOUNT_DISABLED_REASON
+    disabled_reason = cloudflare_provider_disabled_reason(model)
+    if disabled_reason:
+        raise AIProviderUnavailable(
+            f"Cloudflare Workers AI {purpose} skipped because provider is disabled: {disabled_reason}"
         )
-        last_response = response
+
+    url = cloudflare_api_url(model)
+    connect_timeout = min(10, max(3, int(timeout[0])))
+    read_timeout = min(60, max(10, int(timeout[1])))
+    bounded_timeout = (connect_timeout, read_timeout)
+    last_detail = ""
+    for attempt in range(2):
+        try:
+            response = _SESSION.post(
+                url,
+                headers=cloudflare_headers(),
+                json=payload,
+                timeout=bounded_timeout,
+            )
+        except requests.RequestException as exc:
+            last_detail = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if attempt == 0:
+                print(
+                    f"Cloudflare Workers AI {purpose} transport failure; "
+                    "one bounded retry in 1s.",
+                    flush=True,
+                )
+                time.sleep(1)
+                continue
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} unavailable after one transport retry: {last_detail}"
+            ) from exc
+
         if response.ok:
             return response
 
         body = response.text[:700]
-        if response.status_code == 429:
-            detail = body.lower()
-            quota_terms = (
-                "daily limit", "daily quota", "daily free allocation", "daily allocation",
-                "used up your daily free allocation", "neuron", "quota exceeded",
-                "insufficient neurons", "account quota", "account limit", "billing limit",
+        detail = body.lower()
+        status = response.status_code
+        account_quota = status == 429 and any(term in detail for term in (
+            "daily limit", "daily quota", "daily free allocation", "daily allocation",
+            "used up your daily free allocation", "neuron", "quota exceeded",
+            "insufficient neurons", "account quota", "account limit", "billing limit",
+            "resource_exhausted",
+        ))
+        if account_quota:
+            reason = f"account quota exhausted (HTTP 429): {body}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} stopped by account quota: {body}"
             )
-            if any(term in detail for term in quota_terms):
-                raise RuntimeError(
-                    f"Cloudflare Workers AI {purpose} stopped by account quota (HTTP 429): {body}"
-                )
-            if attempt < 4:
-                retry_header = response.headers.get("Retry-After", "").strip()
-                try:
-                    retry_seconds = float(retry_header)
-                except (TypeError, ValueError):
-                    retry_seconds = 0.0
-                wait_seconds = min(30.0, max(retry_seconds, 5.0 * (2 ** attempt)))
-                print(
-                    f"Cloudflare Workers AI rate limited {purpose}; "
-                    f"retry {attempt + 1}/4 in {wait_seconds:.0f}s.",
-                    flush=True,
-                )
-                time.sleep(wait_seconds)
-                continue
 
-        raise RuntimeError(
-            f"Cloudflare Workers AI {purpose} failed with HTTP {response.status_code}: {body}"
+        if status in (401, 403):
+            reason = f"account authentication/permission failure (HTTP {status}): {body}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} cannot authenticate: {body}"
+            )
+
+        retryable_status = status == 429 or status in (500, 502, 503, 504)
+        if retryable_status and attempt == 0:
+            last_detail = f"HTTP {status}: {body}"
+            print(
+                f"Cloudflare Workers AI {purpose} returned HTTP {status}; "
+                "one bounded retry in 1s (Retry-After is capped/ignored).",
+                flush=True,
+            )
+            time.sleep(1)
+            continue
+
+        last_detail = f"HTTP {status}: {body}"
+        _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail[:420]
+        raise AIProviderUnavailable(
+            f"Cloudflare Workers AI {purpose} failed after bounded retry policy: {last_detail}"
         )
 
-    if last_response is None:
-        raise RuntimeError(f"Cloudflare Workers AI {purpose} made no request.")
-    raise RuntimeError(
-        f"Cloudflare Workers AI {purpose} exhausted retry attempts "
-        f"(HTTP {last_response.status_code}): {last_response.text[:700]}"
+    _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail[:420] or "unknown provider failure"
+    raise AIProviderUnavailable(
+        f"Cloudflare Workers AI {purpose} exhausted bounded attempts: {last_detail}"
     )
+
 
 
 def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
