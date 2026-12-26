@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import edge_tts
 import requests
@@ -47,6 +47,8 @@ _NASA_VIDEO_IDS_USED: set[str] = set()
 _PIXABAY_DISABLED_REASON = ""
 _OPENVERSE_DISABLED_REASON = ""
 _NASA_DISABLED_REASON = ""
+_NASA_PLUS_DISABLED_REASON = ""
+_NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -121,6 +123,176 @@ def add_credit(kind: str, filename: str, source: str, creator: str, license_text
 
 def clean_html(value: str) -> str:
     return re.sub(r"<[^>]+>", "", html.unescape(value or "")).strip()
+
+
+
+
+
+def select_nasa_plus_spacewalk_page(items: list[dict], topic_text: str) -> tuple[str, str, str] | None:
+    """Choose the NASA+ archive that best matches the current ISS spacewalk story."""
+    topic = str(topic_text or "").lower()
+    prefer_christmas_eve = any(term in topic for term in ("christmas eve", "finicky", "stuck connector"))
+    ranked: list[tuple[int, str, str, str, str]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        title_value = item.get("title") or ""
+        title = clean_html(title_value.get("rendered", "") if isinstance(title_value, dict) else str(title_value))
+        link = str(item.get("link") or "").strip()
+        date_value = str(item.get("date") or "")
+        content_value = item.get("content") or ""
+        description = clean_html(
+            content_value.get("rendered", "") if isinstance(content_value, dict) else str(content_value)
+        )
+        if "spacewalk" not in title.lower() or not link:
+            continue
+        host = urlparse(link).netloc.lower()
+        if not (host == "plus.nasa.gov" or host.endswith(".plus.nasa.gov")):
+            continue
+        combined = f"{title} {description} {date_value}".lower()
+        score = 0
+        for term in (
+            "anil menon", "joshua kutryk", "pump module", "ammonia",
+            "cooling loop", "fluid line", "quick disconnect", "electrical cable",
+        ):
+            if term in topic and term in combined:
+                score += 2
+        if prefer_christmas_eve:
+            if "102" in title.lower() or date_value.startswith("2026-12-24"):
+                score += 100
+            if "103" in title.lower():
+                score -= 50
+        if "spacewalk 102" in topic and "102" in title.lower():
+            score += 100
+        if "spacewalk 103" in topic and "103" in title.lower():
+            score += 100
+        ranked.append((score, date_value, title, link, description))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    _, _, title, link, description = ranked[0]
+    return title, link, description
+
+
+def nasa_plus_spacewalk_page(query: str) -> tuple[str, str, str] | None:
+    """Find the official NASA+ spacewalk archive, caching the page metadata for this run."""
+    global _NASA_PLUS_DISABLED_REASON, _NASA_PLUS_SPACEWALK_PAGE_CACHE
+    if _NASA_PLUS_SPACEWALK_PAGE_CACHE:
+        return _NASA_PLUS_SPACEWALK_PAGE_CACHE
+    topic_text = f"{_CURRENT_TOPIC} {query}".lower()
+    try:
+        response = _SESSION.get(
+            "https://plus.nasa.gov/wp-json/wp/v2/scheduled_video",
+            params={
+                "search": "spacewalk",
+                "per_page": 30,
+                "orderby": "date",
+                "order": "desc",
+                "_fields": "id,title,link,date,content",
+            },
+            timeout=(6, 12),
+        )
+        response.raise_for_status()
+        selected = select_nasa_plus_spacewalk_page(response.json(), topic_text)
+        if selected:
+            _NASA_PLUS_SPACEWALK_PAGE_CACHE = selected
+            return selected
+        print("NASA+ scheduled-video search returned no matching spacewalk archive.", flush=True)
+    except Exception as exc:
+        print(f"NASA+ spacewalk archive search unavailable: {str(exc)[:220]}", flush=True)
+
+    # A resilient, source-verified fallback for the current Christmas Eve pump
+    # repair story. Future ISS events are selected from the NASA+ archive API.
+    if any(term in topic_text for term in ("christmas eve", "finicky", "stuck connector")):
+        _NASA_PLUS_SPACEWALK_PAGE_CACHE = (
+            "U.S. Spacewalk 102",
+            "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/",
+            "NASA's Dec. 24, 2026 U.S. Spacewalk 102 archive. NASA astronaut Anil Menon and CSA astronaut Joshua Kutryk worked outside the International Space Station to prepare a failed ammonia cooling pump for replacement, disconnecting fluid lines and electrical cables and troubleshooting a stuck quick-disconnect connector.",
+        )
+        return _NASA_PLUS_SPACEWALK_PAGE_CACHE
+
+    _NASA_PLUS_DISABLED_REASON = "NASA+ did not expose a matching public spacewalk archive for this topic."
+    return None
+
+
+def extract_nasa_plus_hls_url(page_html: str, page_url: str) -> str | None:
+    """Extract only the public HLS source attached to NASA+'s main video element."""
+    video = re.search(
+        r"<video\\b(?=[^>]*\\bid\\s*=\\s*['\\\"]main-video['\\\"])[^>]*>(.*?)</video>",
+        page_html or "",
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not video:
+        return None
+    for source_tag in re.findall(r"<source\\b[^>]*>", video.group(1), re.IGNORECASE):
+        source_type = re.search(r"\\btype\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", source_tag, re.IGNORECASE)
+        source_url = re.search(r"\\bsrc\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]", source_tag, re.IGNORECASE)
+        if not source_type or not source_url:
+            continue
+        if source_type.group(1).strip().lower() not in {
+            "application/x-mpegurl", "application/vnd.apple.mpegurl",
+        }:
+            continue
+        return urljoin(page_url, html.unescape(source_url.group(1)))
+    return None
+
+
+def nasa_plus_spacewalk_video(query: str, scene_no: int, shot_no: int) -> Path | None:
+    """Cut a bounded excerpt from NASA+'s official ISS spacewalk archive when available."""
+    global _NASA_PLUS_DISABLED_REASON
+    if _NASA_PLUS_DISABLED_REASON:
+        return None
+    page = nasa_plus_spacewalk_page(query)
+    if not page:
+        return None
+    title, page_url, description = page
+    target = ASSETS / f"nasa_plus_spacewalk_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    try:
+        page_response = _SESSION.get(page_url, timeout=(6, 12))
+        page_response.raise_for_status()
+        stream_url = extract_nasa_plus_hls_url(page_response.text or "", page_url)
+        if not stream_url:
+            _NASA_PLUS_DISABLED_REASON = "NASA+ archive page did not expose its public HLS video source."
+            print(_NASA_PLUS_DISABLED_REASON, flush=True)
+            return None
+
+        # NASA's coverage began before the EVA. These offsets sample the active
+        # work period and vary across scenes rather than repeating one frame.
+        start_seconds = 90 * 60 + (max(1, scene_no) - 1) * 300 + (max(1, shot_no) - 1) * 90
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start_seconds:.3f}",
+            "-rw_timeout", "20000000",
+            "-headers", f"Referer: {page_url}\\r\\nUser-Agent: BeyondTomorrowScienceVideo/3.0\\r\\n",
+            "-i", stream_url,
+            "-t", "6.000",
+            "-an",
+            "-vf", "fps=30,scale=1920:1080:force_original_aspect_ratio=decrease,"
+            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
+        ])
+        if not target.exists() or target.stat().st_size < 10_000:
+            raise RuntimeError("NASA+ spacewalk excerpt is missing or unexpectedly small.")
+        duration = media_duration(target)
+        if not 5.0 <= duration <= 6.5:
+            raise RuntimeError(f"NASA+ spacewalk excerpt must be about six seconds; found {duration:.2f}s.")
+        add_credit(
+            "NASA+ official ISS spacewalk video",
+            target.name,
+            "NASA+ official video archive",
+            "NASA",
+            "NASA media; check the linked NASA+ event page for any third-party restrictions before publication.",
+            page_url,
+            f"{title}. {description[:700]} Six-second excerpt from the official NASA+ archive; selected from the active spacewalk coverage and checked against the narrated scene.",
+        )
+        print(f"NASA+ SPACEWALK VIDEO READY: {target} | {title} | offset={start_seconds}s", flush=True)
+        return target
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        _NASA_PLUS_DISABLED_REASON = f"NASA+ spacewalk stream unavailable for this run: {str(exc)[:180]}"
+        print(_NASA_PLUS_DISABLED_REASON, flush=True)
+        return None
 
 
 def safe_download(
@@ -2869,6 +3041,22 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             + " | ".join(nasa_queries),
             flush=True,
         )
+        # Prefer NASA+'s official event archive for the actual mission before
+        # broad library/stock searches can return unrelated studio or launch footage.
+        nasa_plus_path = nasa_plus_spacewalk_video(
+            " ".join([
+                str(shot.get("search_query", "")),
+                str(shot.get("visual_prompt", "")),
+                str(shot.get("narration", "")),
+            ]),
+            scene_no, shot_no,
+        )
+        if nasa_plus_path:
+            if visual_matches_narration(nasa_plus_path, shot, scene_no, shot_no):
+                return nasa_plus_path, "video"
+            print(f"Rejected NASA+ spacewalk video after frame QA: {nasa_plus_path.name}", flush=True)
+            discard_visual(nasa_plus_path)
+
         # Motion footage is attempted before any still frame so an available clip
         # is not bypassed merely because a matching NASA photograph was found.
         for query in nasa_queries[:2]:
