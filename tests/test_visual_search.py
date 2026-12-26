@@ -21,6 +21,7 @@ from render_video import (
     openverse_tag_match_score,
     pixabay_tag_match_score,
     visual_query_variants,
+    validate_cinematic_motion_coverage,
 )
 
 
@@ -323,6 +324,109 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(kind, "video")
         nasa_video.assert_called_once()
         pixabay_video.assert_not_called()
+
+    def test_qso1_curated_still_searches_relevant_stock_video_before_returning_image(self):
+        events = []
+        curated = Path("nasa_curated_scene_01_shot_01.jpg")
+        clip = Path("pixabay_scene_01_shot_01.mp4")
+        with patch("render_video._CURRENT_TOPIC", "nasa webb little red dots and qso1"), patch(
+            "render_video.curated_lrd_visual", return_value=(curated, "image")
+        ), patch("render_video.ENABLE_AI_VIDEO", False), patch(
+            "render_video.visual_query_variants",
+            return_value=["QSO1 Webb deep field black hole", "NASA black hole accretion disk"],
+        ), patch(
+            "render_video.nasa_video",
+            side_effect=lambda query, *args: events.append(("nasa", query)) or None,
+        ), patch(
+            "render_video.pixabay_video",
+            side_effect=lambda query, *args: events.append(("pixabay", query))
+            or (clip if query == "NASA black hole accretion disk" else None),
+        ), patch(
+            "render_video.visual_matches_narration", return_value=True
+        ), patch("render_video.discard_visual") as discard:
+            selected, kind = get_visual(
+                {
+                    "search_query": "QSO1 Webb deep field black hole",
+                    "visual_prompt": "A red compact galaxy and black hole in a Webb deep field",
+                },
+                1,
+                1,
+            )
+
+        self.assertEqual(selected, clip)
+        self.assertEqual(kind, "video")
+        self.assertEqual(
+            [provider for provider, _ in events],
+            ["nasa", "nasa", "pixabay", "pixabay"],
+        )
+        discard.assert_called_once_with(curated)
+
+    def test_qso1_retains_curated_still_only_after_motion_candidates_fail_qa(self):
+        curated = Path("nasa_curated_scene_01_shot_01.jpg")
+        rejected = Path("nasa_scene_01_shot_01.mp4")
+        with patch("render_video._CURRENT_TOPIC", "nasa webb little red dots and qso1"), patch(
+            "render_video.curated_lrd_visual", return_value=(curated, "image")
+        ), patch("render_video.ENABLE_AI_VIDEO", False), patch(
+            "render_video.visual_query_variants", return_value=["QSO1 Webb deep field black hole"]
+        ), patch("render_video.nasa_video", return_value=rejected), patch(
+            "render_video.pixabay_video", return_value=None
+        ), patch("render_video.visual_matches_narration", return_value=False), patch(
+            "render_video.discard_visual"
+        ) as discard:
+            selected, kind = get_visual(
+                {"search_query": "QSO1 Webb deep field black hole"}, 1, 1
+            )
+
+        self.assertEqual(selected, curated)
+        self.assertEqual(kind, "image")
+        discard.assert_called_once_with(rejected)
+
+    @staticmethod
+    def _motion_scenes(video_scene_numbers):
+        scenes = []
+        for scene_no in range(1, 8):
+            shots = []
+            for shot_no in range(1, 3):
+                is_video = scene_no in video_scene_numbers and shot_no == 1
+                shots.append({
+                    "asset": (
+                        f"assets/scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+                        if is_video else f"assets/scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+                    ),
+                    "kind": "video" if is_video else "image",
+                })
+            scenes.append({"scene_no": scene_no, "shots": shots})
+        return scenes
+
+    def test_cinematic_motion_policy_accepts_four_moving_beats_across_four_scenes(self):
+        report = validate_cinematic_motion_coverage(self._motion_scenes({1, 3, 5, 7}))
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["motion_beats"], 4)
+        self.assertEqual(report["motion_scenes"], 4)
+
+    def test_cinematic_motion_policy_rejects_zero_video_slideshow(self):
+        report = validate_cinematic_motion_coverage(self._motion_scenes(set()))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["motion_beats"], 0)
+        self.assertIn("requires at least 4 moving beats", report["message"])
+
+    def test_cinematic_motion_policy_rejects_motion_concentrated_in_too_few_scenes(self):
+        scenes = self._motion_scenes(set())
+        for scene_index in (0, 1):
+            for shot in scenes[scene_index]["shots"]:
+                shot["kind"] = "video"
+                shot["asset"] = f"assets/scene_{scene_index + 1:02}_{shot['asset'].split('_shot_')[1].split('.')[0]}.mp4"
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["motion_beats"], 4)
+        self.assertEqual(report["motion_scenes"], 2)
+
+    def test_cinematic_motion_policy_rejects_video_file_mislabeled_as_still(self):
+        scenes = self._motion_scenes({1, 3, 5, 7})
+        scenes[0]["shots"][1]["asset"] = "assets/hidden_video.mp4"
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertFalse(report["passed"])
+        self.assertIn("labelled image", report["message"])
 
 if __name__ == "__main__":
     unittest.main()
