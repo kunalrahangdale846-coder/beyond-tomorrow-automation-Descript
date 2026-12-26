@@ -476,7 +476,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 width = int(video.get("width") or 0)
                 height = int(video.get("height") or 0)
                 ratio = width / height if height else 0
-                if url and width >= 480 and height >= 360 and 0.40 <= ratio <= 2.40:
+                if url and min(width, height) >= 480 and 0.40 <= ratio <= 2.40:
                     candidates.append((width * height, video))
             if not candidates:
                 continue
@@ -493,7 +493,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 creator = str(item.get("user") or "").strip()
                 if not creator:
                     raise ValueError("Pixabay video has no creator metadata; rejecting untraceable asset.")
-                page_url = f"https://pixabay.com/videos/id-{video_id}/"
+                page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
                 credit = {
                     "type": "Pixabay stock video",
                     "filename": target.name,
@@ -2526,14 +2526,17 @@ def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
 
     path = parsed.path.lower()
     if kind == "pixabay stock video":
-        return re.fullmatch(r"/videos/id-\d+/?", path) is not None
+        return re.fullmatch(r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\d+/?", path) is not None
     return re.fullmatch(r"/photos/[a-z0-9][a-z0-9-]*-\d+/?", path) is not None
 
 
 def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
     """Measure query overlap against captured source metadata (not against the query itself)."""
+    query_text = " ".join(
+        str(shot.get(field, "")) for field in ("search_query", "visual_prompt", "narration")
+    )
     query_tokens = {
-        token for token in re.findall(r"[a-z0-9]+", str(shot.get("search_query", "")).lower())
+        token for token in re.findall(r"[a-z0-9]+", query_text.lower())
         if len(token) > 2 and token not in {
             "the", "and", "with", "from", "for", "outside", "inside", "view",
             "wide", "close", "shot", "portrait", "cinematic", "documentary",
@@ -2628,7 +2631,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 result = subprocess.run(
                     ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
                      f"{timestamp:.2f}", "-i", str(path), "-frames:v", "1",
-                     "-vf", "scale=640:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+                     "-vf", "scale=854:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
                     capture_output=True, timeout=25, check=True,
                 )
                 frames.append(Image.open(io.BytesIO(result.stdout)).convert("RGB"))
