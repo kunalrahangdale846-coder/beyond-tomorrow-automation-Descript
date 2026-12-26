@@ -66,7 +66,13 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
 
         build_fallback.assert_called_once()
         self.assertEqual(saved_script["generation_model"], "linked-source editorial fallback")
-        self.assertEqual(len(saved_script["research_sources"]), 3)
+        # Three direct scholarly records plus the explicit provenance record
+        # describing the OpenAlex-only research synthesis.
+        self.assertEqual(len(saved_script["research_sources"]), 4)
+        self.assertIn(
+            "OpenAlex scholarly research fallback",
+            saved_script["research_sources"][-1]["title"],
+        )
         self.assertTrue(saved_metadata["description"].count("https://example.org/") >= 3)
 
     def test_gemini_authentication_failure_is_classified_as_terminal(self):
