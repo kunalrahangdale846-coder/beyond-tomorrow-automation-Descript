@@ -2933,6 +2933,24 @@ def cloudflare_post_with_retry(
                 json=payload,
                 timeout=bounded_timeout,
             )
+        except requests.ConnectionError as exc:
+            last_detail = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if attempt == 0:
+                print(
+                    f"Cloudflare Workers AI {purpose} connection failure; "
+                    "one bounded retry in 1s.",
+                    flush=True,
+                )
+                time.sleep(1)
+                continue
+            reason = f"account/network connection unavailable: {last_detail}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} connection failed after one retry; "
+                "disabling all Cloudflare models for this run."
+            ) from exc
+
         except requests.RequestException as exc:
             last_detail = f"{type(exc).__name__}: {str(exc)[:300]}"
             if attempt == 0:
