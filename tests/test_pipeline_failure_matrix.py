@@ -186,9 +186,10 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                 patch("render_video.add_credit") as add_credit,
             ):
                 result = render_video.nasa_video("ISS astronaut pump connector repair", 1, 1)
+                result_exists = result.is_file()
 
         self.assertEqual(result.name, "nasa_scene_01_shot_01.mp4")
-        self.assertTrue(result.is_file())
+        self.assertTrue(result_exists)
         self.assertEqual(get.call_count, 3)
         self.assertEqual(safe_download.call_count, 2)
         self.assertEqual(add_credit.call_count, 1)
@@ -214,10 +215,11 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                 patch("render_video.add_credit") as add_credit,
             ):
                 first = render_video.pixabay_video("ISS astronaut pump connector", 1, 1)
+                first_exists = first.is_file() if first else False
                 second = render_video.pixabay_video("ISS astronaut pump connector", 1, 2)
 
         self.assertIsNotNone(first)
-        self.assertTrue(first.is_file())
+        self.assertTrue(first_exists)
         self.assertIsNone(second)
         self.assertEqual(get.call_count, 2)
         self.assertEqual(safe_download.call_count, 1)
