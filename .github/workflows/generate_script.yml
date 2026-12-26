@@ -621,6 +621,8 @@ jobs:
             output/thumbnail.jpg
             output/visual_contact_sheet.jpg
             output/remotion_timeline.json
+            output/assets/subtitles_*.srt
+            output/remotion_timeline.json
             output/assets/**
           if-no-files-found: error
           compression-level: 0
