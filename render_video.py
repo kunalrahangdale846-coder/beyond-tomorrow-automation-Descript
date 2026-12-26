@@ -302,15 +302,11 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     raise ValueError("Pixabay clip is shorter than 2 seconds")
                 if duration > 90:
                     raise ValueError("Pixabay clip exceeds the 90-second candidate limit")
-                add_credit(**{
-                    "kind": credit["type"],
-                    "filename": credit["filename"],
-                    "source": credit["source"],
-                    "creator": credit["creator"],
-                    "license": credit["license"],
-                    "source_url": credit["source_url"],
-                    "notes": credit["notes"],
-                })
+                add_credit(
+                    credit["type"], credit["filename"], credit["source"],
+                    credit["creator"], credit["license"],
+                    credit["source_url"], credit["notes"],
+                )
                 _PIXABAY_VIDEO_IDS_USED.add(video_id)
                 print(
                     f"PIXABAY VIDEO READY: {target} | creator={creator} | "
@@ -412,8 +408,7 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     image.save(target, "JPEG", quality=94, optimize=True)
                 if target.stat().st_size < 10_000:
                     raise ValueError("Converted Pixabay image is unexpectedly small.")
-                image_id = str(item.get("id", ""))
-                _PIXABAY_IMAGE_IDS_USED.add(image_id)
+                image_id = str(item.get("id", "")).strip()
                 creator = str(item.get("user") or "").strip()
                 page_url = str(item.get("pageURL") or "").strip()
                 credit = {
@@ -435,6 +430,7 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     credit["type"], credit["filename"], credit["source"],
                     credit["creator"], credit["license"], credit["source_url"], credit["notes"],
                 )
+                _PIXABAY_IMAGE_IDS_USED.add(image_id)
                 print(
                     f"PIXABAY IMAGE READY: {target} | creator={creator} | "
                     f"direct tag matches={relevance} | {item.get('imageWidth')}x{item.get('imageHeight')}",
