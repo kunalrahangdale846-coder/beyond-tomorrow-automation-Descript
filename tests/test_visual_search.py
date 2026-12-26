@@ -469,5 +469,38 @@ class VisualSearchTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("labelled image", report["message"])
 
+
+    def test_curiosity_motion_video_is_limited_to_one_accepted_beat_per_scene(self):
+        clip = Path("nasa_curiosity_svs_scene_01_shot_01.mp4")
+        still = Path("nasa_curiosity_curated_scene_01_shot_01.jpg")
+        with (
+            patch("render_video._CURRENT_TOPIC", "Curiosity Mars rover operations"),
+            patch("render_video._CURIOSITY_VIDEO_COUNT", 1),
+            patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
+            patch("render_video.curiosity_curated_visuals", return_value=[(clip, "video"), (still, "image")]),
+            patch("render_video.visual_matches_narration", side_effect=[False, True]),
+            patch("render_video.discard_visual") as discard,
+        ):
+            selected, kind = get_visual({"search_query": "Curiosity Mars rover landscape"}, 1, 1)
+            self.assertEqual(render_video._CURIOSITY_VIDEO_COUNT, 0)
+            self.assertNotIn(1, render_video._CURIOSITY_VIDEO_SCENES_USED)
+
+        self.assertEqual((selected, kind), (still, "image"))
+        discard.assert_called_once_with(clip)
+
+    def test_curiosity_motion_scene_is_locked_only_after_visual_qa_passes(self):
+        clip = Path("nasa_curiosity_svs_scene_02_shot_01.mp4")
+        with (
+            patch("render_video._CURRENT_TOPIC", "Curiosity Mars rover operations"),
+            patch("render_video._CURIOSITY_VIDEO_COUNT", 1),
+            patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
+            patch("render_video.curiosity_curated_visuals", return_value=[(clip, "video")]),
+            patch("render_video.visual_matches_narration", return_value=True),
+        ):
+            selected, kind = get_visual({"search_query": "Curiosity Mars rover landscape"}, 2, 1)
+            self.assertIn(2, render_video._CURIOSITY_VIDEO_SCENES_USED)
+
+        self.assertEqual((selected, kind), (clip, "video"))
+
 if __name__ == "__main__":
     unittest.main()
