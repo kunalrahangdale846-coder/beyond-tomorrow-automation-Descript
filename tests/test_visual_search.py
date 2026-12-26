@@ -2,7 +2,7 @@ import tempfile
 import unittest
 import render_video
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -10,6 +10,9 @@ from render_video import (
     create_fallback_visual,
     get_visual,
     curiosity_curated_video,
+    extract_nasa_plus_hls_url,
+    nasa_plus_spacewalk_video,
+    select_nasa_plus_spacewalk_page,
     curiosity_photo_source_order,
     is_curiosity_topic,
     is_iss_spacewalk_topic,
@@ -502,6 +505,85 @@ class VisualSearchTests(unittest.TestCase):
             self.assertIn(2, render_video._CURIOSITY_VIDEO_SCENES_USED)
 
         self.assertEqual((selected, kind), (clip, "video"))
+
+
+    def test_nasa_plus_page_selection_prefers_spacewalk_102_for_christmas_eve_connector_story(self):
+        items = [
+            {
+                "title": {"rendered": "U.S. Spacewalk 103"},
+                "link": "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-103/",
+                "date": "2026-12-26T06:00:00",
+                "content": {"rendered": "International Space Station pump module replacement coverage."},
+            },
+            {
+                "title": {"rendered": "U.S. Spacewalk 102"},
+                "link": "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/",
+                "date": "2026-12-24T06:00:00",
+                "content": {"rendered": "Anil Menon and Joshua Kutryk worked on ISS ammonia cooling pump fluid lines."},
+            },
+        ]
+        selected = select_nasa_plus_spacewalk_page(
+            items, "Christmas Eve spacewalk disrupted by a finicky connector on the ISS"
+        )
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected[0], "U.S. Spacewalk 102")
+        self.assertIn("u-s-spacewalk-102", selected[1])
+
+    def test_nasa_plus_hls_extractor_reads_only_the_main_video_hls_source(self):
+        page_url = "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/"
+        page_html = (
+            '<video id="main-video"><source src="/media/spacewalk/master.m3u8" '
+            'type="application/x-mpegURL"></video>'
+            '<video id="promo"><source src="/media/promo.mp4" type="video/mp4"></video>'
+        )
+        self.assertEqual(
+            extract_nasa_plus_hls_url(page_html, page_url),
+            "https://plus.nasa.gov/media/spacewalk/master.m3u8",
+        )
+        self.assertIsNone(extract_nasa_plus_hls_url(
+            '<video id="main-video"><source src="/media/clip.mp4" type="video/mp4"></video>',
+            page_url,
+        ))
+
+    def test_nasa_plus_video_cuts_a_bounded_clip_and_adds_official_credit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            assets.mkdir()
+            page_url = "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/"
+            page_html = (
+                '<video id="main-video"><source src="https://cdn.plus.nasa.gov/spacewalk/master.m3u8" '
+                'type="application/x-mpegURL"></video>'
+            )
+            page_response = Mock()
+            page_response.text = page_html
+            page_response.raise_for_status.return_value = None
+
+            def fake_ffmpeg(command):
+                Path(command[-1]).write_bytes(b"NASA official spacewalk clip" * 1000)
+
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video._CURRENT_TOPIC", "Christmas Eve ISS spacewalk connector repair"),
+                patch("render_video._NASA_PLUS_DISABLED_REASON", ""),
+                patch("render_video.nasa_plus_spacewalk_page", return_value=(
+                    "U.S. Spacewalk 102", page_url,
+                    "Anil Menon and Joshua Kutryk disconnect ISS ammonia pump fluid lines.",
+                )),
+                patch("render_video._SESSION.get", return_value=page_response),
+                patch("render_video.run", side_effect=fake_ffmpeg) as ffmpeg,
+                patch("render_video.media_duration", return_value=6.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = nasa_plus_spacewalk_video("ISS pump connector", 1, 1)
+                self.assertIsNotNone(result)
+                self.assertTrue(result.is_file())
+                command = ffmpeg.call_args.args[0]
+                self.assertIn("-ss", command)
+                self.assertIn("-rw_timeout", command)
+                self.assertIn("-t", command)
+                self.assertIn("https://cdn.plus.nasa.gov/spacewalk/master.m3u8", command)
+                self.assertIn(page_url, " ".join(command))
+                self.assertEqual(add_credit.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()
