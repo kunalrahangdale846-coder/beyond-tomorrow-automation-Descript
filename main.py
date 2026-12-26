@@ -1106,7 +1106,10 @@ Return ONLY valid JSON with this exact shape:
 
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
     if not API_KEY:
-        raise SystemExit("GEMINI_API_KEY is missing.")
+        raise RuntimeError(
+            "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
+            "the deterministic editorial fallback where sufficient evidence exists."
+        )
 
     client = make_genai_client()
     base_prompt = make_prompt(topic, sources)
@@ -1250,10 +1253,16 @@ VALIDATION PROBLEM:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    if not API_KEY:
-        raise SystemExit("GEMINI_API_KEY is missing. Add it under Settings > Secrets and variables > Actions.")
-
-    client = make_genai_client()
+    # Gemini is an enhancement, not a hard dependency. Without a key (or when
+    # the project quota is exhausted), discovery can still use deterministic RSS
+    # ranking and research/script generation can continue only from linked sources.
+    client = make_genai_client() if API_KEY else None
+    if client is None:
+        print(
+            "GEMINI_API_KEY is unavailable; using deterministic topic selection "
+            "and evidence-backed editorial fallbacks.",
+            flush=True,
+        )
     try:
         trend_headlines: list[dict[str, Any]] = []
         if REQUESTED_TOPIC:
@@ -1288,7 +1297,8 @@ def main() -> None:
             )
             topic, trend_headlines, topic_selection = discover_trending_topic(client)
     finally:
-        client.close()
+        if client is not None:
+            client.close()
 
     if "little red dot" in topic.lower() or "qso1" in topic.lower():
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
@@ -1314,6 +1324,12 @@ def main() -> None:
                 "Switching to source-linked Google Search research.",
                 flush=True,
             )
+            if not API_KEY:
+                raise RuntimeError(
+                    "OpenAlex research was unavailable and Gemini Google Search grounding "
+                    "cannot run because GEMINI_API_KEY is not configured. No unsourced script "
+                    "was generated; retry when scholarly research or Gemini access is available."
+                ) from openalex_exc
             research_client = make_genai_client()
             try:
                 grounded = research_with_google_search(research_client, topic)
@@ -1349,6 +1365,10 @@ def main() -> None:
             )
         if grounded is None:
             try:
+                if not API_KEY:
+                    raise RuntimeError(
+                        "Gemini Google Search grounding skipped because GEMINI_API_KEY is unavailable."
+                    )
                 research_client = make_genai_client()
                 try:
                     grounded = research_with_google_search(research_client, topic)
