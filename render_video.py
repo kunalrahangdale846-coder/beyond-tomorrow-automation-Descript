@@ -49,6 +49,8 @@ _OPENVERSE_DISABLED_REASON = ""
 _NASA_DISABLED_REASON = ""
 _NASA_PLUS_DISABLED_REASON = ""
 _NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
+_NASA_PLUS_VIDEO_COUNT = 0
+_NASA_PLUS_VIDEO_SCENES_USED: set[int] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -277,8 +279,8 @@ def resolve_nasa_plus_stream_url(page_url: str) -> str | None:
 
 def nasa_plus_spacewalk_video(query: str, scene_no: int, shot_no: int) -> Path | None:
     """Cut a bounded excerpt from NASA+'s official ISS spacewalk archive when available."""
-    global _NASA_PLUS_DISABLED_REASON
-    if _NASA_PLUS_DISABLED_REASON:
+    global _NASA_PLUS_DISABLED_REASON, _NASA_PLUS_VIDEO_COUNT
+    if _NASA_PLUS_DISABLED_REASON or _NASA_PLUS_VIDEO_COUNT >= 5 or scene_no in _NASA_PLUS_VIDEO_SCENES_USED:
         return None
     page = nasa_plus_spacewalk_page(query)
     if not page:
@@ -328,6 +330,7 @@ def nasa_plus_spacewalk_video(query: str, scene_no: int, shot_no: int) -> Path |
             page_url,
             f"{title}. {description[:700]}{story_context} Six-second excerpt from the official NASA+ archive; selected from the active spacewalk coverage and checked against the narrated scene.",
         )
+        _NASA_PLUS_VIDEO_COUNT += 1
         print(f"NASA+ SPACEWALK VIDEO READY: {target} | {title} | offset={start_seconds}s", flush=True)
         return target
     except Exception as exc:
@@ -2417,6 +2420,13 @@ def validate_visual_asset_policy(
         ):
             source_linked_names.add(filename)
         elif (
+            kind == "nasa+ official iss spacewalk video"
+            and source == "nasa+ official video archive"
+            and source_url.startswith("https://plus.nasa.gov/scheduled-video/")
+            and license_text
+        ):
+            source_linked_names.add(filename)
+        elif (
             "wikimedia commons" in kind
             and source == "wikimedia commons"
             and source_url.startswith("https://commons.wikimedia.org/")
@@ -3093,8 +3103,11 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             scene_no, shot_no,
         )
         if nasa_plus_path:
+            global _NASA_PLUS_VIDEO_COUNT
             if visual_matches_narration(nasa_plus_path, shot, scene_no, shot_no):
+                _NASA_PLUS_VIDEO_SCENES_USED.add(scene_no)
                 return nasa_plus_path, "video"
+            _NASA_PLUS_VIDEO_COUNT = max(0, _NASA_PLUS_VIDEO_COUNT - 1)
             print(f"Rejected NASA+ spacewalk video after frame QA: {nasa_plus_path.name}", flush=True)
             discard_visual(nasa_plus_path)
 
