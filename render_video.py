@@ -3306,6 +3306,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 if candidate:
                     if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
                         _ISS_MOTION_SCENES_USED.add(scene_no)
+                        shot["visual_role"] = "contextual_archive"
                         print(
                             f"ISS CONTEXTUAL NASA MOTION PASS scene {scene_no} shot {shot_no}: "
                             f"{candidate.name}",
@@ -3322,6 +3323,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 if candidate:
                     if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
                         _ISS_MOTION_SCENES_USED.add(scene_no)
+                        shot["visual_role"] = "contextual_archive"
                         print(
                             f"ISS CONTEXTUAL PIXABAY MOTION PASS scene {scene_no} shot {shot_no}: "
                             f"{candidate.name}",
@@ -4418,7 +4420,7 @@ async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | Non
             "kind": kind,
             "search_query": str(shot.get("search_query", "")),
             "visual_prompt": str(shot.get("visual_prompt", "")),
-            "visual_role": str(shot.get("visual_role", "primary")),
+            "visual_role": str(shot_context.get("visual_role", shot.get("visual_role", "primary"))),
             "source_label": str(credit.get("source", "Original explanatory visual")),
             "creator": str(credit.get("creator", "")),
         })
