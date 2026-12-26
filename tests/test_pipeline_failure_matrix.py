@@ -179,7 +179,6 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             with (
                 patch.object(render_video, "ASSETS", Path(directory)),
                 patch.object(render_video, "_NASA_DISABLED_REASON", ""),
-                patch.object(render_video, "_NASA_VIDEO_IDS_USED", set()),
                 patch.object(
                     render_video._SESSION,
                     "get",
