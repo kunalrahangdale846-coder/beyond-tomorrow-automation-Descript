@@ -67,7 +67,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
             subtitle_path = Path(directory) / "subtitles_01.srt"
             blocks = [
                 block.strip()
-                for block in subtitle_path.read_text(encoding="utf-8").split("\\n\\n")
+                for block in subtitle_path.read_text(encoding="utf-8").split("\n\n")
                 if block.strip()
             ]
             self.assertGreaterEqual(len(blocks), 3)
