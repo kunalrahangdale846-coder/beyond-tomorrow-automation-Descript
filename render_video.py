@@ -3525,8 +3525,8 @@ def _scale_srt_timeline(path: Path, speed_factor: float) -> None:
         raise ValueError("Subtitle speed factor must be finite and at least 1.0.")
 
     timestamp = re.compile(
-        r"(?m)^(\\d{2}:\\d{2}:\\d{2},\\d{3})\\s+-->\\s+"
-        r"(\\d{2}:\\d{2}:\\d{2},\\d{3})$"
+        r"(?m)^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+"
+        r"(\d{2}:\d{2}:\d{2},\d{3})$"
     )
 
     def to_ms(value: str) -> int:
