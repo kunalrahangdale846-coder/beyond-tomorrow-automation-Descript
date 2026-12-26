@@ -114,23 +114,65 @@ def media_duration(path: Path) -> float:
     return value
 
 
+VIDEO_FETCH_USER_AGENT = (
+    "BeyondTomorrowScienceVideo/3.1 "
+    "(+https://github.com/kunalrahangdale846-coder/beyond-tomorrow-automation-Descript)"
+)
+WIKIMEDIA_REFERER = "https://commons.wikimedia.org/"
+
+
+def normalize_trusted_remote_video_url(url: str) -> tuple[str, str]:
+    """Validate a NASA/Commons media URL and canonicalise trusted HTTP URLs to HTTPS.
+
+    NASA's collection API can occasionally return an HTTP asset URL even though the
+    same asset is available over HTTPS. Hostname validation is deliberately separate
+    from scheme validation so an approved host is not accidentally rejected because
+    the API supplied its non-canonical scheme.
+    """
+    parsed = urlparse(str(url or "").strip())
+    try:
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Malformed remote video URL: {exc}") from exc
+
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Remote video URLs must not contain embedded credentials.")
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"Remote video URL must use HTTP(S): {parsed.scheme!r}")
+    if port not in (None, 80, 443):
+        raise ValueError(f"Remote video URL uses a non-standard port: {port}")
+    trusted = host == "upload.wikimedia.org" or host.endswith(".nasa.gov")
+    if not host or not trusted:
+        raise ValueError(
+            f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}"
+        )
+
+    # Always use TLS for known NASA/Commons hosts, removing default ports and fragments.
+    normalized = parsed._replace(
+        scheme="https",
+        netloc=host,
+        fragment="",
+    ).geturl()
+    return normalized, host
+
+
 def remote_video_duration(url: str) -> float:
-    """Probe a trusted NASA/Wikimedia source directly without downloading its full media file."""
-    parsed = urlparse(str(url).strip())
-    host = parsed.netloc.lower()
-    trusted = (
-        host == "upload.wikimedia.org"
-        or host == "images-assets.nasa.gov"
-        or host.endswith(".nasa.gov")
-    )
-    if parsed.scheme != "https" or not trusted:
-        raise ValueError(f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}")
+    """Probe an allowlisted NASA/Wikimedia source with the provider's expected headers."""
+    normalized_url, host = normalize_trusted_remote_video_url(url)
+    command = [
+        "ffprobe", "-v", "error", "-rw_timeout", "12000000",
+        "-user_agent", VIDEO_FETCH_USER_AGENT,
+    ]
+    if host == "upload.wikimedia.org":
+        command.extend(["-referer", WIKIMEDIA_REFERER])
+    command.extend([
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        normalized_url,
+    ])
     result = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-rw_timeout", "12000000",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", url,
-        ],
+        command,
         check=True, capture_output=True, text=True, timeout=18,
     )
     duration = float(result.stdout.strip())
@@ -145,24 +187,16 @@ def render_remote_video_excerpt(
     start_seconds: float,
     source_duration: float | None = None,
 ) -> Path:
-    """Stream only a six-second clip; preserve motion and compose it for a portrait Short."""
-    parsed = urlparse(str(url).strip())
-    host = parsed.netloc.lower()
-    trusted = (
-        host == "upload.wikimedia.org"
-        or host == "images-assets.nasa.gov"
-        or host.endswith(".nasa.gov")
-    )
-    if parsed.scheme != "https" or not trusted:
-        raise ValueError(f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}")
-    duration = source_duration if source_duration is not None else remote_video_duration(url)
+    """Render a six-second portrait clip; recover Commons HTTP 4xx with a bounded fetch."""
+    normalized_url, host = normalize_trusted_remote_video_url(url)
+    duration = source_duration if source_duration is not None else remote_video_duration(normalized_url)
     if not math.isfinite(duration) or duration < 2:
         raise ValueError(f"Remote video is too short to excerpt: {duration!r}")
     start = max(0.0, min(float(start_seconds), max(0.0, duration - 6.05)))
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # The moving source fills the entire 9:16 frame as a softened background;
-    # a larger sharp crop of the same source remains prominent in the centre.
+    # Keep the subject visible in a tall central crop while extending the actual moving
+    # source into a softened edge-to-edge 9:16 background.
     vertical_filter = (
         "[0:v]split=2[background][foreground];"
         "[background]scale=1080:1920:force_original_aspect_ratio=increase,"
@@ -171,13 +205,18 @@ def render_remote_video_excerpt(
         "crop=1080:1320[front];"
         "[back][front]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[out]"
     )
-    try:
-        run([
+
+    def render_from(input_source: str | Path, *, remote: bool) -> None:
+        command = [
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
             "-ss", f"{start:.3f}",
             "-rw_timeout", "20000000",
-            "-user_agent", "BeyondTomorrowScienceVideo/3.0",
-            "-i", url,
+            "-user_agent", VIDEO_FETCH_USER_AGENT,
+        ]
+        if remote and host == "upload.wikimedia.org":
+            command.extend(["-referer", WIKIMEDIA_REFERER])
+        command.extend([
+            "-i", str(input_source),
             "-t", "6.000",
             "-map", "0:v:0", "-an",
             "-filter_complex", vertical_filter,
@@ -186,16 +225,58 @@ def render_remote_video_excerpt(
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             str(target),
         ])
+        run(command)
         if not target.is_file() or target.stat().st_size < 18_000:
             raise RuntimeError("Remote video excerpt is missing or unexpectedly small.")
         actual = media_duration(target)
         if not 5.0 <= actual <= 6.5:
             raise RuntimeError(f"Remote video excerpt must be about six seconds; found {actual:.2f}s.")
+
+    try:
+        try:
+            # Prefer byte-range seeking: this avoids downloading NASA master files.
+            render_from(normalized_url, remote=True)
+        except Exception as direct_error:
+            if host != "upload.wikimedia.org":
+                raise
+
+            # Some Commons edges deny FFmpeg's ranged request but serve a normal GET.
+            # Only use this recovery for Commons and cap both bytes and wall-clock time.
+            suffix = Path(urlparse(normalized_url).path).suffix.lower()
+            if suffix not in {".mp4", ".mov", ".webm"}:
+                suffix = ".webm"
+            downloaded_source = target.with_name(f".{target.stem}.source{suffix}")
+            try:
+                safe_download(
+                    normalized_url,
+                    downloaded_source,
+                    max_bytes=80_000_000,
+                    max_seconds=45,
+                    timeout=(8, 20),
+                    headers={
+                        "User-Agent": VIDEO_FETCH_USER_AGENT,
+                        "Referer": WIKIMEDIA_REFERER,
+                        "Accept": "video/webm,video/mp4,video/*;q=0.9,*/*;q=0.5",
+                    },
+                )
+                render_from(downloaded_source, remote=False)
+                print(
+                    f"WIKIMEDIA BOUNDED DOWNLOAD FALLBACK PASS: {downloaded_source.name}",
+                    flush=True,
+                )
+            except Exception as fallback_error:
+                raise RuntimeError(
+                    "Wikimedia direct range streaming failed "
+                    f"({type(direct_error).__name__}: {str(direct_error)[:160]}); "
+                    "the bounded local-download fallback also failed "
+                    f"({type(fallback_error).__name__}: {str(fallback_error)[:160]})."
+                ) from fallback_error
+            finally:
+                downloaded_source.unlink(missing_ok=True)
         return target
     except Exception:
         target.unlink(missing_ok=True)
         raise
-
 
 def add_credit(kind: str, filename: str, source: str, creator: str, license_text: str, url: str, notes: str = "") -> None:
     key = (kind, filename)
@@ -431,12 +512,28 @@ def safe_download(
     max_bytes: int = 40_000_000,
     max_seconds: int = 25,
     timeout: tuple[int, int] = (8, 15),
+    headers: dict[str, str] | None = None,
 ) -> Path:
-    """Download a bounded asset; enforce a wall-clock limit as well as socket timeouts."""
+    """Download a bounded asset with size, wall-clock and socket-time limits."""
     started = time.monotonic()
-    response = _SESSION.get(url, stream=True, timeout=timeout)
+    request_options: dict[str, Any] = {"stream": True, "timeout": timeout}
+    if headers:
+        request_options["headers"] = headers
+    response = _SESSION.get(url, **request_options)
     try:
         response.raise_for_status()
+        declared_length = (getattr(response, "headers", {}) or {}).get("Content-Length")
+        if declared_length:
+            try:
+                declared_bytes = int(declared_length)
+            except (TypeError, ValueError):
+                declared_bytes = 0
+            if declared_bytes > max_bytes:
+                raise ValueError(
+                    f"Asset declares {declared_bytes:,} bytes, above the "
+                    f"{max_bytes:,} byte download limit"
+                )
+
         written = 0
         with target.open("wb") as stream:
             for chunk in response.iter_content(128 * 1024):
@@ -456,7 +553,6 @@ def safe_download(
         raise
     finally:
         response.close()
-
 
 def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [

@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -30,6 +31,57 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cloudflare.call_count, 1)
         self.assertEqual(edge.await_count, 2)
         self.assertIn("daily free allocation", render_video._CLOUDFLARE_TTS_DISABLED_REASON)
+
+
+    async def test_edge_tts_single_sentence_creates_multiple_timed_caption_cues(self):
+        narration = (
+            "Imagine astronauts repairing a stubborn cooling system outside the station "
+            "while mission controllers guide every careful movement."
+        )
+
+        class FakeCommunicate:
+            def __init__(self, text, **kwargs):
+                self.text = text
+
+            async def save(self, path):
+                Path(path).write_bytes(b"fake Edge TTS phrase audio" * 40)
+
+        def fake_ffmpeg(command):
+            Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(command[-1]).write_bytes(b"fake concatenated audio" * 80)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(render_video, "ASSETS", Path(directory)),
+                patch("render_video.edge_tts.Communicate", FakeCommunicate),
+                patch("render_video.media_duration", return_value=1.0),
+                patch("render_video.run", side_effect=fake_ffmpeg),
+                patch("render_video.add_credit"),
+            ):
+                audio = await render_video._create_edge_tts_voice(
+                    {"narration": narration, "delivery": "wonder"},
+                    1,
+                )
+
+            self.assertTrue(audio.is_file())
+            subtitle_path = Path(directory) / "subtitles_01.srt"
+            blocks = [
+                block.strip()
+                for block in subtitle_path.read_text(encoding="utf-8").split("\n\n")
+                if block.strip()
+            ]
+            self.assertGreaterEqual(len(blocks), 3)
+            cue_text = [block.splitlines()[2] for block in blocks]
+            self.assertEqual(" ".join(cue_text), narration)
+            end_timestamp = blocks[-1].splitlines()[1].split(" --> ")[1]
+            hours, minutes, tail = end_timestamp.split(":")
+            seconds, millis = tail.split(",")
+            last_end = (
+                int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+                + int(millis) / 1000
+            )
+            expected_audio_window = len(blocks) + 0.20 * (len(blocks) - 1)
+            self.assertLessEqual(last_end, expected_audio_window + 0.01)
 
     async def test_non_quota_cloudflare_errors_are_not_silently_hidden(self):
         with (

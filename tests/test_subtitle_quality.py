@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import render_video
 
@@ -70,6 +73,33 @@ class SubtitleQualityTests(unittest.TestCase):
             f"{index}\n00:00:{start:02d},000 --> 00:00:{end:02d},000\n{text}"
             for index, (start, end, text) in enumerate(cues, 1)
         ) + "\n"
+
+
+    def test_whisper_timeout_proportional_fallback_keeps_all_words_inside_audio_duration(self):
+        narration = (
+            "A single Whisper segment is not enough to control the captions, "
+            "so the local fallback divides the spoken sentence into readable beats."
+        )
+        duration = 5.25
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(render_video, "ASSETS", Path(directory)),
+                patch("render_video.add_credit"),
+            ):
+                render_video._write_proportional_subtitles(narration, duration, 3)
+            subtitle_path = Path(directory) / "subtitles_03.srt"
+            content = subtitle_path.read_text(encoding="utf-8")
+            self.assertIsNone(render_video.validate_subtitle_content(content, narration))
+            blocks = [block.strip() for block in content.split("\n\n") if block.strip()]
+            self.assertGreaterEqual(len(blocks), 3)
+            end_timestamp = blocks[-1].splitlines()[1].split(" --> ")[1]
+            hours, minutes, tail = end_timestamp.split(":")
+            seconds, millis = tail.split(",")
+            last_end = (
+                int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+                + int(millis) / 1000
+            )
+            self.assertLessEqual(last_end, duration + 0.001)
 
     def test_validator_rejects_single_long_cue_for_long_scene(self):
         narration = "Astronauts repair the cooling pump outside the station while controllers guide them."
