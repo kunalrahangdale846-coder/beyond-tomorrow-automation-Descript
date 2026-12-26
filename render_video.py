@@ -2637,15 +2637,27 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             + " | ".join(nasa_queries),
             flush=True,
         )
-        # NASA originals take priority for this NASA-reported mission; test both
-        # available motion footage and still images before generic stock or AI art.
-        for query in nasa_queries[:1]:
+        # Motion footage is attempted before any still frame so an available clip
+        # is not bypassed merely because a matching NASA photograph was found.
+        for query in nasa_queries[:2]:
             path = nasa_video(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
                     return path, "video"
                 print(f"Rejected NASA spacewalk video after QA: {path.name}", flush=True)
                 discard_visual(path)
+
+        # If the NASA video library has no usable clip, try a small number of
+        # item-attributed, directly tag-matched Pixabay clips before NASA stills.
+        stock_video_queries = visual_query_variants(shot)
+        for query in stock_video_queries[:2]:
+            path = pixabay_video(query, scene_no, shot_no)
+            if path:
+                if visual_matches_narration(path, shot, scene_no, shot_no):
+                    return path, "video"
+                print(f"Rejected Pixabay spacewalk video after QA: {path.name}", flush=True)
+                discard_visual(path)
+
         for query in nasa_queries[:2]:
             path = nasa_image(query, scene_no, shot_no)
             if path:
