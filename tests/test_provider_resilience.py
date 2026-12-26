@@ -260,7 +260,7 @@ class NarrationProviderLockTests(unittest.IsolatedAsyncioTestCase):
             render_video, "ASSETS", Path(directory)
         ), patch("render_video.create_voice", side_effect=initial_voice) as create, patch(
             "render_video._create_edge_tts_voice", new_callable=AsyncMock, side_effect=edge_voice
-        ) as edge:
+        ) as edge, patch("render_video.fit_voice_tracks_to_short_duration") as fit_duration:
             tracks = await render_video.prepare_voice_tracks(scenes)
 
         self.assertEqual(len(tracks), 3)
@@ -280,7 +280,7 @@ class NarrationProviderLockTests(unittest.IsolatedAsyncioTestCase):
         scenes = [{"narration": f"Scene {index} narration."} for index in range(1, 4)]
         with patch("render_video.create_voice", side_effect=cloudflare_voice) as create, patch(
             "render_video._create_edge_tts_voice", new_callable=AsyncMock
-        ) as edge:
+        ) as edge, patch("render_video.fit_voice_tracks_to_short_duration") as fit_duration:
             tracks = await render_video.prepare_voice_tracks(scenes)
 
         self.assertEqual(create.await_count, 3)
