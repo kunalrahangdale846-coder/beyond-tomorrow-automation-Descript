@@ -46,12 +46,22 @@ def is_gemini_quota_or_rate_limit_error(error: Exception) -> bool:
         "requests per day", "rate limit", "too many requests",
         "used up your daily free allocation", "check your plan and billing",
     ))
+def is_gemini_timeout_error(error: Exception) -> bool:
+    """Recognize request deadlines so later models are not tried after a stalled call."""
+    code = getattr(error, "code", None)
+    detail = str(error).lower()
+    return code == 504 or any(term in detail for term in (
+        "timed out", "timeout", "deadline exceeded", "deadline has expired",
+        "request deadline", "read operation timed out", "connection timed out",
+    ))
+
+
 MIN_WORDS, MAX_WORDS = 125, 155
 
 
 def make_genai_client() -> genai.Client:
     """Use a hard HTTP deadline so a stalled Gemini request cannot stall Actions."""
-    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=60_000))
+    return genai.Client(api_key=API_KEY, http_options=types.HttpOptions(timeout=35_000))
 
 
 TOPIC_HISTORY_FILE = Path(
@@ -123,9 +133,10 @@ def discover_trending_topic(
                     f"{type(exc).__name__}: {str(exc)[:240]}",
                     flush=True,
                 )
-                if is_gemini_quota_or_rate_limit_error(exc):
+                if is_gemini_quota_or_rate_limit_error(exc) or is_gemini_timeout_error(exc):
+                    reason = "quota/rate limit" if is_gemini_quota_or_rate_limit_error(exc) else "request timeout"
                     print(
-                        "Gemini quota/rate limit detected; stopping Gemini topic calls and "
+                        f"Gemini {reason} detected; stopping further Gemini topic calls and "
                         "continuing with deterministic multi-publisher topic selection.",
                         flush=True,
                     )
@@ -1203,7 +1214,13 @@ VALIDATION PROBLEM:
                             "storyboard fallback for this run."
                         ) from exc
 
-                    if code not in (500, 502, 503, 504):
+                    if is_gemini_timeout_error(exc):
+                        raise RuntimeError(
+                            "Gemini request timed out; stopped further model attempts and will "
+                            "use the linked-research storyboard fallback for this run."
+                        ) from exc
+
+                    if code not in (500, 502, 503):
                         break
 
                     if attempt < 2:
