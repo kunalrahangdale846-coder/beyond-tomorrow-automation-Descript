@@ -74,7 +74,7 @@ class SubtitleQualityTests(unittest.TestCase):
     def test_validator_rejects_single_long_cue_for_long_scene(self):
         narration = "Astronauts repair the cooling pump outside the station while controllers guide them."
         error = render_video.validate_subtitle_content(
-            self._srt([(0, 8, narration)]), narration
+            self._srt([(0, 8, "Astronauts repair the cooling pump")]), narration
         )
         self.assertIn("requires at least 3", error)
 
