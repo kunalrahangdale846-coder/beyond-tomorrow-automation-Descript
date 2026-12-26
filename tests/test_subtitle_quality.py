@@ -90,7 +90,7 @@ class SubtitleQualityTests(unittest.TestCase):
             subtitle_path = Path(directory) / "subtitles_03.srt"
             content = subtitle_path.read_text(encoding="utf-8")
             self.assertIsNone(render_video.validate_subtitle_content(content, narration))
-            blocks = [block.strip() for block in content.split("\\n\\n") if block.strip()]
+            blocks = [block.strip() for block in content.split("\n\n") if block.strip()]
             self.assertGreaterEqual(len(blocks), 3)
             end_timestamp = blocks[-1].splitlines()[1].split(" --> ")[1]
             hours, minutes, tail = end_timestamp.split(":")
