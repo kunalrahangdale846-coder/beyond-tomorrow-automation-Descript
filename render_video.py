@@ -791,7 +791,13 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
     global _CF_IMAGE_DISABLED_REASON
-    if (not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON\n            or cloudflare_provider_disabled_reason(CLOUDFLARE_IMAGE_MODEL)):\n        return None
+    if (
+        not CLOUDFLARE_ACCOUNT_ID
+        or not CLOUDFLARE_API_TOKEN
+        or _CF_IMAGE_DISABLED_REASON
+        or cloudflare_provider_disabled_reason(CLOUDFLARE_IMAGE_MODEL)
+    ):
+        return None
 
     path = ASSETS / f"cloudflare_flux_scene_{scene_no:02}_shot_{shot_no:02}.png"
     if path.is_file() and path.stat().st_size > 10_000:
@@ -2870,7 +2876,7 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
 
 def cloudflare_api_url(model: str) -> str:
     if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
-        raise RuntimeError(
+        raise AIProviderUnavailable(
             "Cloudflare Workers AI credentials are missing. Add CLOUDFLARE_ACCOUNT_ID "
             "and CLOUDFLARE_API_TOKEN as GitHub Actions repository secrets."
         )
@@ -3142,14 +3148,22 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         result = _extract_cloudflare_result(payload)
         encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
         if not isinstance(encoded, str) or not encoded:
-            raise RuntimeError("Cloudflare Aura-2 returned JSON without an audio payload.")
-        audio_bytes = base64.b64decode(encoded)
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned JSON without an audio payload.")
+        try:
+            audio_bytes = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned malformed base64 audio.") from exc
     if len(audio_bytes) < 1000:
-        raise RuntimeError(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
     path.write_bytes(audio_bytes)
-    duration = media_duration(path)
+    try:
+        duration = media_duration(path)
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 audio could not be decoded for scene {scene_no}: {exc}") from exc
     if duration < 1.0:
-        raise RuntimeError(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
     add_credit(
         "AI-generated human-style narration",
         path.name,
@@ -3204,15 +3218,21 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use Deepgram Aura-2 via Cloudflare; switch once to Edge TTS if quota is unavailable."""
+    """Use Cloudflare Aura-2 until a run-scoped provider breaker opens, then use Edge TTS."""
     global _CLOUDFLARE_TTS_DISABLED_REASON
-    if _CLOUDFLARE_TTS_DISABLED_REASON:
+    disabled_reason = (
+        _CLOUDFLARE_TTS_DISABLED_REASON
+        or cloudflare_provider_disabled_reason(CLOUDFLARE_TTS_MODEL)
+    )
+    if disabled_reason:
+        _CLOUDFLARE_TTS_DISABLED_REASON = disabled_reason
         print(
             f"VOICE PROVIDER: using Microsoft Edge TTS for scene {scene_no}; "
-            f"Cloudflare TTS is disabled for this render: {_CLOUDFLARE_TTS_DISABLED_REASON}",
+            f"Cloudflare is disabled for this render: {disabled_reason[:220]}",
             flush=True,
         )
         return await _create_edge_tts_voice(scene, scene_no)
+
     try:
         print(
             f"VOICE PROVIDER: Deepgram Aura-2 via Cloudflare; scene={scene_no}; "
@@ -3220,22 +3240,15 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
             flush=True,
         )
         return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
-    except Exception as exc:
-        message = str(exc).lower()
-        quota_or_rate_limit = any(term in message for term in (
-            "account quota", "daily free allocation", "daily allocation",
-            "daily limit", "daily quota", "neuron", "quota exceeded",
-            "billing limit", "http 429", "rate limit",
-        ))
-        if not quota_or_rate_limit:
-            raise
-        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:220]}"
+    except AIProviderUnavailable as exc:
+        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:260]}"
         print(
-            "CLOUDFLARE TTS UNAVAILABLE: switching narration to Microsoft Edge TTS "
-            "for this and all remaining scenes; no further Cloudflare TTS requests will be made.",
+            f"CLOUDFLARE TTS UNAVAILABLE: {_CLOUDFLARE_TTS_DISABLED_REASON}. "
+            "Switching to Microsoft Edge TTS for this and all remaining scenes.",
             flush=True,
         )
         return await _create_edge_tts_voice(scene, scene_no)
+
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
