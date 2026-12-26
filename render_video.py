@@ -2526,7 +2526,7 @@ def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
 
     path = parsed.path.lower()
     if kind == "pixabay stock video":
-        return re.fullmatch(r"/videos/id-\d+/?", path) is not None
+        return re.fullmatch(r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\d+/?", path) is not None
     return re.fullmatch(r"/photos/[a-z0-9][a-z0-9-]*-\d+/?", path) is not None
 
 
