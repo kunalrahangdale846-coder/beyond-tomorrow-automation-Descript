@@ -55,7 +55,7 @@ class SubtitleQualityTests(unittest.TestCase):
         self.assertEqual(split[-1][1], 8.0)
 
     def test_whisper_rows_with_invalid_or_insufficient_timings_request_fallback(self):
-        narration = "Astronauts carefully inspect the external cooling pump connector."
+        narration = "Astronauts carefully inspect the external cooling pump connector before restarting the station cooling system."
         self.assertEqual(
             render_video.split_timed_subtitle_rows([(1.0, 1.0, narration)], narration),
             [],
@@ -110,7 +110,7 @@ class SubtitleQualityTests(unittest.TestCase):
 
     def test_validator_rejects_unreadable_overlong_caption(self):
         narration = "Astronauts carefully inspect the cooling pump connector."
-        long_caption = "Astronauts carefully inspect the entire external cooling pump connector."
+        long_caption = "Astronauts carefully inspect the entire external cooling pump and its damaged connector before restarting the station."
         error = render_video.validate_subtitle_content(
             self._srt([(0, 4, long_caption)]), narration
         )
