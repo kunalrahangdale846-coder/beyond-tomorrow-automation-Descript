@@ -174,7 +174,6 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, (
             patch.object(render_video, "ASSETS", Path(directory)),
             patch.object(render_video, "_NASA_DISABLED_REASON", ""),
-            patch.object(render_video, "_NASA_VIDEO_IDS_USED", set()),
             patch.object(
                 render_video._SESSION,
                 "get",
@@ -207,7 +206,6 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             patch.object(render_video, "ASSETS", Path(directory)),
             patch.object(render_video, "PIXABAY_API_KEY", "test-key"),
             patch.object(render_video, "_PIXABAY_DISABLED_REASON", ""),
-            patch.object(render_video, "_PIXABAY_VIDEO_IDS_USED", set()),
             patch.object(render_video._SESSION, "get", return_value=search_response) as get,
             patch("render_video.safe_download", side_effect=download) as safe_download,
             patch("render_video.media_duration", return_value=18.0),
