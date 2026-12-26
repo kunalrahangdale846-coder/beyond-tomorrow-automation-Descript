@@ -2,7 +2,7 @@ import tempfile
 import unittest
 import render_video
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -554,7 +554,7 @@ class VisualSearchTests(unittest.TestCase):
                 '<video id="main-video"><source src="https://cdn.plus.nasa.gov/spacewalk/master.m3u8" '
                 'type="application/x-mpegURL"></video>'
             )
-            page_response = unittest.mock.Mock()
+            page_response = Mock()
             page_response.text = page_html
             page_response.raise_for_status.return_value = None
 
