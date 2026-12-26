@@ -51,6 +51,7 @@ _NASA_PLUS_DISABLED_REASON = ""
 _NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
 _NASA_PLUS_VIDEO_COUNT = 0
 _NASA_PLUS_VIDEO_SCENES_USED: set[int] = set()
+_ISS_MOTION_SCENES_USED: set[int] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
