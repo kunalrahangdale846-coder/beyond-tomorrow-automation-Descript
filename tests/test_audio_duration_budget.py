@@ -68,9 +68,9 @@ class AudioDurationBudgetTests(unittest.TestCase):
             "Astronauts repair the cooling pump outside the station while controllers guide them."
         )
         subtitles = (
-            "1\\n00:00:00,000 --> 00:00:03,000\\nAstronauts repair the cooling\\n\\n"
-            "2\\n00:00:03,000 --> 00:00:06,000\\npump outside the station\\n\\n"
-            "3\\n00:00:06,000 --> 00:00:09,000\\nwhile controllers guide them.\\n"
+            "1\n00:00:00,000 --> 00:00:03,000\nAstronauts repair the cooling\n\n"
+            "2\n00:00:03,000 --> 00:00:06,000\npump outside the station\n\n"
+            "3\n00:00:06,000 --> 00:00:09,000\nwhile controllers guide them.\n"
         )
 
         with tempfile.TemporaryDirectory() as directory:
