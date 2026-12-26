@@ -3349,6 +3349,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             path = provider(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
+                    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+                        _ISS_MOTION_SCENES_USED.add(scene_no)
                     return path, "video"
                 print(f"Rejected externally sourced video after frame inspection: {path.name}", flush=True)
                 discard_visual(path)
@@ -3357,6 +3359,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     generated_video = gemini_video(prompt, scene_no, shot_no)
     if generated_video:
         if visual_matches_narration(generated_video, shot, scene_no, shot_no):
+            if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+                _ISS_MOTION_SCENES_USED.add(scene_no)
             return generated_video, "video"
         print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
         discard_visual(generated_video)
