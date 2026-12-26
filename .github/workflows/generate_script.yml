@@ -51,7 +51,6 @@ jobs:
           ffprobe -version | head -n 2
 
       - name: Set up Node.js for Remotion editorial rendering
-        if: github.event_name != 'pull_request'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -59,8 +58,18 @@ jobs:
           cache-dependency-path: package.json
 
       - name: Install Remotion editorial engine
-        if: github.event_name != 'pull_request'
+        timeout-minutes: 8
         run: npm install --no-audit --no-fund
+
+      - name: Verify Remotion project bundle and composition (pull requests)
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          compositions="$(npx remotion compositions remotion/index.jsx --log=error)"
+          echo "$compositions"
+          grep -Fxq "BeyondTomorrow" <<< "$compositions"
+          echo "Remotion JSX bundle and BeyondTomorrow composition registration: PASS"
 
       - name: Verify media tools
         if: github.event_name != 'pull_request'
