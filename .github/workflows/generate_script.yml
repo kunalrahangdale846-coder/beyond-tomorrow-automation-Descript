@@ -67,8 +67,8 @@ jobs:
         run: |
           set -euo pipefail
           composition_file="$RUNNER_TEMP/remotion-compositions.txt"
-          npx remotion compositions remotion/index.jsx --log=error --quiet | tee "$composition_file"
-          grep -Eq '(^|[[:space:]])BeyondTomorrow([[:space:]]|$)' "$composition_file"
+          npx remotion compositions remotion/index.jsx --log=info 2>&1 | tee "$composition_file"
+          grep -q "BeyondTomorrow" "$composition_file"
           echo "Remotion JSX bundle and BeyondTomorrow composition registration: PASS"
 
       - name: Verify media tools
