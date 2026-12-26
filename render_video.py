@@ -51,6 +51,7 @@ _NASA_PLUS_DISABLED_REASON = ""
 _NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
 _NASA_PLUS_VIDEO_COUNT = 0
 _NASA_PLUS_VIDEO_SCENES_USED: set[int] = set()
+_ISS_MOTION_SCENES_USED: set[int] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -422,11 +423,14 @@ def _http_status_code(exc: Exception) -> int | None:
         return None
 
 
-def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Search Pixabay's official video API for item-level licensed, directly tagged footage."""
+def pixabay_video(
+    query: str, scene_no: int, shot_no: int, context_only: bool = False
+) -> Path | None:
+    """Search licensed Pixabay clips and fall back across available HD renditions."""
     global _PIXABAY_DISABLED_REASON
     if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
+    max_download_bytes = 45_000_000
     try:
         response = _SESSION.get(
             "https://pixabay.com/api/videos/",
@@ -435,7 +439,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 "q": query[:100],
                 "video_type": "film",
                 "safesearch": "true",
-                "per_page": 20,
+                "per_page": 30,
             },
             timeout=(6, 14),
         )
@@ -454,7 +458,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             print(f"Skipping weak visual search query: {query!r}", flush=True)
             return None
 
-        ranked = []
+        ranked: list[tuple[int, int, dict, str, str, list[tuple[int, str, dict]]]] = []
         for item in payload.get("hits", []):
             if not isinstance(item, dict):
                 continue
@@ -464,83 +468,118 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
             tags = str(item.get("tags") or "").strip()
             tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
             score = len(query_terms & tag_tokens)
-            # A high-resolution but unrelated stock clip is worse than a missing clip.
             if score < 2:
                 continue
 
+            duration_hint = item.get("duration")
+            try:
+                if duration_hint is not None and not 2 <= float(duration_hint) <= 90:
+                    continue
+            except (TypeError, ValueError):
+                pass
+
             videos = item.get("videos") or {}
-            candidates = []
+            variants: list[tuple[int, str, dict]] = []
             for quality in ("large", "medium", "small", "tiny"):
                 video = videos.get(quality) or {}
-                url = video.get("url")
+                url = str(video.get("url") or "").strip()
                 width = int(video.get("width") or 0)
                 height = int(video.get("height") or 0)
                 ratio = width / height if height else 0
-                if url and min(width, height) >= 480 and 0.40 <= ratio <= 2.40:
-                    candidates.append((width * height, video))
-            if not candidates:
+                try:
+                    declared_size = int(video.get("size") or 0)
+                except (TypeError, ValueError):
+                    declared_size = 0
+                if (
+                    not url
+                    or min(width, height) < 480
+                    or not 0.40 <= ratio <= 2.40
+                    or declared_size > max_download_bytes
+                ):
+                    continue
+                variants.append((width * height, quality, video))
+            if not variants:
                 continue
-            _, chosen = max(candidates, key=lambda row: row[0])
+            variants.sort(key=lambda row: row[0], reverse=True)
             ranked.append((
-                score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0),
-                chosen, item, video_id, tags,
+                score, variants[0][0], item, video_id, tags, variants[:4]
             ))
-        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
 
-        for _, _, chosen, item, video_id, tags in ranked[:5]:
+        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        for score, _, item, video_id, tags, variants in ranked[:6]:
             target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
-            try:
-                creator = str(item.get("user") or "").strip()
-                if not creator:
-                    raise ValueError("Pixabay video has no creator metadata; rejecting untraceable asset.")
-                page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
-                credit = {
-                    "type": "Pixabay stock video",
-                    "filename": target.name,
-                    "source": "Pixabay",
-                    "creator": creator,
-                    "license": "Pixabay Content License; verify current license and item page before publication",
-                    "source_url": page_url,
-                    "notes": (
-                        f"Pixabay API tags: {tags}. "
-                        f"Video dimensions: {chosen.get('width')}x{chosen.get('height')}; "
-                        f"duration: {item.get('duration', 'unknown')} seconds."
-                    ),
-                }
-                if not is_verified_pixabay_credit(credit):
-                    raise ValueError("Pixabay API result lacks a verified item page, creator or licence.")
-                safe_download(
-                    chosen["url"], target, max_bytes=45_000_000,
-                    max_seconds=24, timeout=(6, 14),
-                )
-                duration = media_duration(target)
-                if duration < 2:
-                    raise ValueError("Pixabay clip is shorter than 2 seconds")
-                if duration > 90:
-                    raise ValueError("Pixabay clip exceeds the 90-second candidate limit")
-                add_credit(
-                    credit["type"], credit["filename"], credit["source"],
-                    credit["creator"], credit["license"],
-                    credit["source_url"], credit["notes"],
-                )
-                _PIXABAY_VIDEO_IDS_USED.add(video_id)
-                print(
-                    f"PIXABAY VIDEO READY: {target} | creator={creator} | "
-                    f"duration={duration:.1f}s | tag matches={score}",
-                    flush=True,
-                )
-                return target
-            except Exception as exc:
-                target.unlink(missing_ok=True)
-                if _http_status_code(exc) == 429 or "429" in str(exc):
-                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
-                print(f"Pixabay candidate skipped: {exc}", flush=True)
+            creator = str(item.get("user") or "").strip()
+            if not creator:
+                print("Pixabay candidate skipped: missing named creator metadata.", flush=True)
+                continue
+            page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
+            if not is_verified_pixabay_credit({
+                "type": "Pixabay stock video",
+                "source": "Pixabay",
+                "creator": creator,
+                "license": "Pixabay Content License",
+                "source_url": page_url,
+            }):
+                print("Pixabay candidate skipped: item page, creator or licence could not be verified.", flush=True)
+                continue
+
+            for pixels, quality, chosen in variants:
+                try:
+                    safe_download(
+                        str(chosen["url"]), target,
+                        max_bytes=max_download_bytes,
+                        max_seconds=22,
+                        timeout=(6, 14),
+                    )
+                    duration = media_duration(target)
+                    if not 2 <= duration <= 90:
+                        raise ValueError(
+                            f"Pixabay clip duration {duration:.2f}s is outside the 2-90 second range"
+                        )
+                    context_note = (
+                        " Illustrative archive/context B-roll only; not evidence of the named astronaut, "
+                        "the December 2026 event, or the exact repair unless verified on this item page."
+                        if context_only else ""
+                    )
+                    notes = (
+                        f"Pixabay API tags: {tags}. Selected rendition: {quality}; "
+                        f"dimensions: {chosen.get('width')}x{chosen.get('height')}; "
+                        f"duration: {duration:.1f} seconds. "
+                        f"Search query: {query}.{context_note}"
+                    )
+                    add_credit(
+                        "Pixabay stock video", target.name, "Pixabay",
+                        creator,
+                        "Pixabay Content License; verify current license and item page before publication",
+                        page_url, notes,
+                    )
+                    _PIXABAY_VIDEO_IDS_USED.add(video_id)
+                    print(
+                        f"PIXABAY VIDEO READY: {target} | creator={creator} | "
+                        f"duration={duration:.1f}s | rendition={quality} "
+                        f"({chosen.get('width')}x{chosen.get('height')}) | tag matches={score}"
+                        + (" | contextual archive" if context_only else ""),
+                        flush=True,
+                    )
+                    return target
+                except Exception as exc:
+                    target.unlink(missing_ok=True)
+                    if _http_status_code(exc) == 429 or "429" in str(exc):
+                        _PIXABAY_DISABLED_REASON = (
+                            "Pixabay returned HTTP 429; skip further Pixabay requests this run."
+                        )
+                        print(f"Pixabay candidate skipped: {exc}", flush=True)
+                        return None
+                    print(
+                        f"Pixabay {quality} rendition skipped for item {video_id}: {exc}",
+                        flush=True,
+                    )
+                    continue
     except Exception as exc:
         if _http_status_code(exc) == 429 or "429" in str(exc):
             _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
         print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
-
 
 
 
@@ -665,20 +704,24 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
     return None
 
 
-def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Try a bounded, relevance-checked NASA clip; skip unrelated promo/archive footage."""
+def nasa_video(
+    query: str, scene_no: int, shot_no: int, context_only: bool = False
+) -> Path | None:
+    """Find relevant NASA video and try smaller encodes when the highest rendition is oversized."""
     global _NASA_DISABLED_REASON
     if _NASA_DISABLED_REASON:
         return None
+    max_download_bytes = 45_000_000
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
-            params={"q": query, "media_type": "video", "page_size": 4},
+            params={"q": query, "media_type": "video", "page_size": 12},
             timeout=(6, 12),
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
-        for item in items[:3]:
+        attempted_variants = 0
+        for item in items[:8]:
             metadata = (item.get("data") or [{}])[0]
             nasa_id = str(metadata.get("nasa_id") or "").strip()
             if not nasa_id or nasa_id in _NASA_VIDEO_IDS_USED:
@@ -693,39 +736,86 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             listing = _SESSION.get(listing_url, timeout=(6, 10))
             listing.raise_for_status()
-            urls = listing.json()
-            candidate = next((
-                url for url in urls if isinstance(url, str)
-                and url.lower().split("?")[0].endswith((".mp4", ".mov"))
-                and "~orig" not in url.lower()
-            ), None)
-            if not candidate:
+            raw_urls = listing.json()
+            variants: list[tuple[int, str]] = []
+            seen_urls: set[str] = set()
+            for url in raw_urls if isinstance(raw_urls, list) else []:
+                if not isinstance(url, str):
+                    continue
+                clean_url = url.split("?", 1)[0].lower()
+                if not clean_url.endswith((".mp4", ".mov")):
+                    continue
+                if "~orig" in clean_url or "_orig." in clean_url or url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                name = clean_url.rsplit("/", 1)[-1]
+                resolution_match = re.search(r"(?<!\d)(\d{3,4})p(?:\d+)?", name)
+                resolution = int(resolution_match.group(1)) if resolution_match else 0
+                if resolution and resolution < 480:
+                    continue
+                variants.append((resolution, url))
+            variants.sort(key=lambda row: row[0], reverse=True)
+            if not variants:
                 continue
+
             path = ASSETS / f"nasa_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
-            try:
-                safe_download(candidate, path, max_bytes=35_000_000,
-                              max_seconds=22, timeout=(6, 12))
-                media_duration(path)
-                nasa_id = metadata.get("nasa_id", "unknown")
-                add_credit(
-                    "NASA video", path.name, "NASA Image and Video Library",
-                    metadata.get("center", "NASA"),
-                    "NASA media; check the item page for any third-party restrictions",
-                    f"https://images.nasa.gov/details/{nasa_id}",
-                    f"NASA library title: {metadata.get('title', '')}. "
-                    f"{str(metadata.get('description', ''))[:500]} "
-                    f"Matched query terms for: {query}. Verify context and third-party rights before release.",
-                )
-                _NASA_VIDEO_IDS_USED.add(nasa_id)
-                print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
-                return path
-            except Exception as exc:
-                print(f"NASA candidate skipped: {exc}", flush=True)
+            for resolution, candidate in variants[:4]:
+                if attempted_variants >= 8:
+                    return None
+                attempted_variants += 1
+                try:
+                    safe_download(
+                        candidate, path,
+                        max_bytes=max_download_bytes,
+                        max_seconds=18,
+                        timeout=(6, 12),
+                    )
+                    duration = media_duration(path)
+                    if not 2 <= duration <= 90:
+                        raise ValueError(
+                            f"NASA clip duration {duration:.2f}s is outside the 2-90 second range"
+                        )
+                    context_note = (
+                        " Illustrative archive/context B-roll only; not evidence of the named astronaut, "
+                        "the December 2026 event, or the exact repair unless verified on the NASA item page."
+                        if context_only else ""
+                    )
+                    add_credit(
+                        "NASA video", path.name, "NASA Image and Video Library",
+                        metadata.get("center", "NASA"),
+                        "NASA media; check the item page for any third-party restrictions",
+                        f"https://images.nasa.gov/details/{nasa_id}",
+                        f"NASA library title: {metadata.get('title', '')}. "
+                        f"{str(metadata.get('description', ''))[:500]} "
+                        f"Matched query terms for: {query}. Selected NASA video rendition: "
+                        f"{resolution or 'unspecified'}p.{context_note}",
+                    )
+                    _NASA_VIDEO_IDS_USED.add(nasa_id)
+                    print(
+                        f"NASA VIDEO READY: {path} | {metadata.get('title', '')} | "
+                        f"rendition={resolution or 'unspecified'}p"
+                        + (" | contextual archive" if context_only else ""),
+                        flush=True,
+                    )
+                    return path
+                except Exception as exc:
+                    path.unlink(missing_ok=True)
+                    print(
+                        f"NASA video rendition {resolution or 'unspecified'}p skipped: {exc}",
+                        flush=True,
+                    )
+                    if _http_status_code(exc) == 429 or "429" in str(exc):
+                        _NASA_DISABLED_REASON = (
+                            "NASA Media API returned HTTP 429; skip further NASA searches this run."
+                        )
+                        return None
+                    continue
     except Exception as exc:
         if _http_status_code(exc) == 429 or "429" in str(exc):
             _NASA_DISABLED_REASON = "NASA Media API returned HTTP 429; skip further NASA searches this run."
         print(f"NASA video search unavailable for '{query}': {exc}", flush=True)
     return None
+
 
 
 def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
@@ -2454,7 +2544,7 @@ def validate_visual_asset_policy(
 
 
 def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
-    """Map each narrated maintenance beat to a tightly relevant NASA media-library search."""
+    """Search for exact mission/maintenance imagery before broader contextual archive footage."""
     raw = str(shot.get("search_query", "")).lower()
     narration = str(shot.get("narration", "")).lower()
     combined = raw + " " + narration
@@ -2498,6 +2588,59 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
         if compact.lower() not in {value.lower() for value in result}:
             result.append(compact)
     return result[:3]
+
+
+def iss_spacewalk_context_visual_queries(shot: dict) -> list[str]:
+    """Return broad but visually concrete searches for clearly labelled contextual archive B-roll."""
+    combined = " ".join([
+        str(shot.get("search_query", "")),
+        str(shot.get("visual_prompt", "")),
+        str(shot.get("narration", "")),
+    ]).lower()
+    if any(term in combined for term in ("mission control", "flight controller", "ground team", "engineer")):
+        return [
+            "NASA mission control flight controllers console",
+            "spaceflight operations control room NASA",
+        ]
+    if any(term in combined for term in ("airlock", "spacesuit", "prepare", "crew")):
+        return [
+            "astronaut preparing for spacewalk inside ISS airlock",
+            "NASA astronaut spacesuit spacewalk preparation",
+        ]
+    if any(term in combined for term in ("radiator", "cooling loop", "ammonia", "thermal control", "pump")):
+        return [
+            "ISS astronaut spacewalk external station maintenance",
+            "International Space Station external truss astronaut EVA Earth",
+        ]
+    return [
+        "NASA astronaut performing spacewalk outside International Space Station",
+        "International Space Station EVA astronaut Earth background",
+    ]
+
+
+def iss_spacewalk_context_visual_brief(shot: dict) -> str:
+    """Describe what a contextual clip may truthfully illustrate without claiming a person's identity."""
+    combined = " ".join([
+        str(shot.get("search_query", "")),
+        str(shot.get("visual_prompt", "")),
+        str(shot.get("narration", "")),
+    ]).lower()
+    if any(term in combined for term in ("mission control", "flight controller", "ground team", "engineer")):
+        subject = "NASA mission control staff monitoring a spaceflight or ISS operation at control-room consoles"
+    elif any(term in combined for term in ("airlock", "spacesuit", "prepare", "crew")):
+        subject = "an astronaut preparing a spacesuit or working inside an ISS airlock before an EVA"
+    elif any(term in combined for term in ("radiator", "cooling loop", "ammonia", "thermal control", "pump", "connector", "fluid line")):
+        subject = "an astronaut outside the International Space Station during an EVA, near external station structure or maintenance equipment"
+    else:
+        subject = "an astronaut performing an EVA outside the International Space Station, with the station structure or Earth visible"
+    return (
+        "CONTEXTUAL ARCHIVE B-ROLL ONLY: illustrate " + subject + ". "
+        "The footage may show a different astronaut, mission, date, or piece of equipment. "
+        "Do not claim it depicts the named crew member, the December 2026 event, or the exact repair. "
+        "Accept only footage that visibly shows the described ISS/spaceflight activity; reject launches, "
+        "generic space backgrounds, unrelated spacecraft, studio presenters, and unrelated locations."
+    )
+
 
 
 def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
@@ -2662,7 +2805,11 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
             "documentary. Inspect the supplied actual frame(s). Compare what is visibly depicted with "
-            "the exact narration and shot query. Reject generic space backgrounds, generic technology "
+            "the shot-specific visual brief; treat the rest of the narration as context, not a checklist. "
+            "VISUAL ROLE: " + str(shot.get("visual_role", "primary")) + ". If the role is contextual_archive, "
+            "do not reject solely because the frame shows a different astronaut, date, mission or equipment; "
+            "accept only when the visible activity clearly illustrates the physical subject in the brief, "
+            "and never imply it is the exact named person or event. Reject generic space backgrounds, generic technology "
             "footage, unrelated objects, and loose thematic matches. Also score presentation quality: "
             "sharpness, resolution, composition, subject visibility, visual depth, interesting colour "
             "or lighting, and whether the frame would look compelling on a phone screen. A scientifically "
@@ -3109,6 +3256,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             global _NASA_PLUS_VIDEO_COUNT
             if visual_matches_narration(nasa_plus_path, shot, scene_no, shot_no):
                 _NASA_PLUS_VIDEO_SCENES_USED.add(scene_no)
+                _ISS_MOTION_SCENES_USED.add(scene_no)
                 return nasa_plus_path, "video"
             _NASA_PLUS_VIDEO_COUNT = max(0, _NASA_PLUS_VIDEO_COUNT - 1)
             print(f"Rejected NASA+ spacewalk video after frame QA: {nasa_plus_path.name}", flush=True)
@@ -3120,6 +3268,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             path = nasa_video(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
+                    _ISS_MOTION_SCENES_USED.add(scene_no)
                     return path, "video"
                 print(f"Rejected NASA spacewalk video after QA: {path.name}", flush=True)
                 discard_visual(path)
@@ -3131,9 +3280,61 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             path = pixabay_video(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
+                    _ISS_MOTION_SCENES_USED.add(scene_no)
                     return path, "video"
                 print(f"Rejected Pixabay spacewalk video after QA: {path.name}", flush=True)
                 discard_visual(path)
+
+        # The exact archive may not expose this operation or named astronaut in a
+        # downloadable clip. Try explicitly contextual B-roll before falling back to a still.
+        # This footage is judged and credited as context, never as proof of the named crew member.
+        if scene_no not in _ISS_MOTION_SCENES_USED and len(_ISS_MOTION_SCENES_USED) < 7:
+            context_queries = iss_spacewalk_context_visual_queries(shot)
+            context_brief = iss_spacewalk_context_visual_brief(shot)
+            context_shot = {
+                **shot,
+                "narration": context_brief,
+                "search_query": context_brief,
+                "visual_prompt": (
+                    "Contextual archival B-roll only; illustrate the described ISS/spaceflight activity "
+                    "without implying the exact crew member, date or repair. " + context_brief
+                ),
+                "visual_role": "contextual_archive",
+            }
+            for query in context_queries:
+                candidate = nasa_video(query, scene_no, shot_no, context_only=True)
+                if candidate:
+                    if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
+                        _ISS_MOTION_SCENES_USED.add(scene_no)
+                        shot["visual_role"] = "contextual_archive"
+                        print(
+                            f"ISS CONTEXTUAL NASA MOTION PASS scene {scene_no} shot {shot_no}: "
+                            f"{candidate.name}",
+                            flush=True,
+                        )
+                        return candidate, "video"
+                    print(
+                        f"Rejected contextual NASA clip after visual QA: {candidate.name}",
+                        flush=True,
+                    )
+                    discard_visual(candidate)
+            for query in context_queries:
+                candidate = pixabay_video(query, scene_no, shot_no, context_only=True)
+                if candidate:
+                    if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
+                        _ISS_MOTION_SCENES_USED.add(scene_no)
+                        shot["visual_role"] = "contextual_archive"
+                        print(
+                            f"ISS CONTEXTUAL PIXABAY MOTION PASS scene {scene_no} shot {shot_no}: "
+                            f"{candidate.name}",
+                            flush=True,
+                        )
+                        return candidate, "video"
+                    print(
+                        f"Rejected contextual Pixabay clip after visual QA: {candidate.name}",
+                        flush=True,
+                    )
+                    discard_visual(candidate)
 
         for query in nasa_queries[:2]:
             path = nasa_image(query, scene_no, shot_no)
@@ -3151,6 +3352,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             path = provider(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
+                    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+                        _ISS_MOTION_SCENES_USED.add(scene_no)
                     return path, "video"
                 print(f"Rejected externally sourced video after frame inspection: {path.name}", flush=True)
                 discard_visual(path)
@@ -3159,6 +3362,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     generated_video = gemini_video(prompt, scene_no, shot_no)
     if generated_video:
         if visual_matches_narration(generated_video, shot, scene_no, shot_no):
+            if is_iss_spacewalk_topic(_CURRENT_TOPIC):
+                _ISS_MOTION_SCENES_USED.add(scene_no)
             return generated_video, "video"
         print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
         discard_visual(generated_video)
@@ -4215,6 +4420,7 @@ async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | Non
             "kind": kind,
             "search_query": str(shot.get("search_query", "")),
             "visual_prompt": str(shot.get("visual_prompt", "")),
+            "visual_role": str(shot_context.get("visual_role", shot.get("visual_role", "primary"))),
             "source_label": str(credit.get("source", "Original explanatory visual")),
             "creator": str(credit.get("creator", "")),
         })

@@ -19,6 +19,8 @@ from render_video import (
     is_curiosity_topic,
     is_iss_spacewalk_topic,
     iss_spacewalk_visual_queries,
+    iss_spacewalk_context_visual_queries,
+    iss_spacewalk_context_visual_brief,
     is_verified_pixabay_credit,
     local_source_relevance_score,
     local_source_visual_gate,
@@ -350,6 +352,35 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(selected, clip)
         self.assertEqual(kind, "video")
         self.assertEqual(events, ["nasa-video", "nasa-video", "pixabay-video"])
+        nasa_image.assert_not_called()
+
+
+    def test_contextual_archive_motion_is_used_only_after_exact_shots_fail(self):
+        events = []
+        context_clip = Path("pixabay_scene_02_shot_01.mp4")
+        with (
+            patch("render_video._CURRENT_TOPIC", "ISS spacewalk ammonia pump repair"),
+            patch("render_video._ISS_MOTION_SCENES_USED", set()),
+            patch("render_video.is_iss_spacewalk_topic", return_value=True),
+            patch("render_video.iss_spacewalk_visual_queries", return_value=["NASA exact mission spacewalk"]),
+            patch("render_video.iss_spacewalk_context_visual_queries", return_value=["ISS astronaut spacewalk exterior"]),
+            patch("render_video.iss_spacewalk_context_visual_brief", return_value="CONTEXTUAL ARCHIVE B-ROLL ONLY: astronaut performing an EVA outside the ISS."),
+            patch("render_video.nasa_plus_spacewalk_video", return_value=None),
+            patch("render_video.nasa_video", side_effect=lambda *args, **kwargs: events.append(("nasa", kwargs.get("context_only", False))) or None),
+            patch("render_video.visual_query_variants", return_value=["ISS spacewalk"]),
+            patch("render_video.pixabay_video", side_effect=lambda *args, **kwargs: (
+                events.append(("pixabay", kwargs.get("context_only", False))) or
+                (context_clip if kwargs.get("context_only") else None)
+            )),
+            patch("render_video.visual_matches_narration", return_value=True) as visual_qa,
+            patch("render_video.nasa_image") as nasa_image,
+        ):
+            selected, kind = get_visual({"search_query": "ISS pump repair"}, 2, 1)
+
+        self.assertEqual((selected, kind), (context_clip, "video"))
+        self.assertEqual(events[-1], ("pixabay", True))
+        self.assertEqual(visual_qa.call_args.args[1]["visual_role"], "contextual_archive")
+        self.assertIn("contextual archive", visual_qa.call_args.args[1]["narration"].lower())
         nasa_image.assert_not_called()
 
     def test_general_topics_try_nasa_motion_before_pixabay_motion(self):
@@ -688,6 +719,181 @@ class VisualSearchTests(unittest.TestCase):
             result = pixabay_video("spacewalk astronaut ISS pump", 1, 1)
         self.assertIsNone(result)
         download.assert_not_called()
+
+
+    def test_contextual_spacewalk_brief_does_not_claim_named_person_or_exact_event(self):
+        shot = {
+            "search_query": "NASA Anil Menon spacewalk pump repair",
+            "visual_prompt": "An astronaut near the ISS external pump module",
+            "narration": "Anil Menon works on the ammonia connector during the December mission.",
+        }
+        brief = iss_spacewalk_context_visual_brief(shot).lower()
+        self.assertIn("contextual archive b-roll only", brief)
+        self.assertIn("different astronaut, mission, date", brief)
+        self.assertIn("do not claim it depicts the named crew member", brief)
+        queries = iss_spacewalk_context_visual_queries(shot)
+        self.assertTrue(any("iss astronaut spacewalk" in query.lower() for query in queries))
+
+    def test_pixabay_video_tries_medium_hd_when_large_download_is_oversized(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "hits": [{
+                "id": 7654321,
+                "user": "SpaceMediaCreator",
+                "pageURL": "https://pixabay.com/videos/spacewalk-astronaut-iss-7654321/",
+                "tags": "spacewalk, astronaut, ISS, pump, maintenance",
+                "duration": 18,
+                "videos": {
+                    "large": {
+                        "url": "https://cdn.pixabay.com/video/spacewalk-large.mp4",
+                        "width": 1920,
+                        "height": 1080,
+                    },
+                    "medium": {
+                        "url": "https://cdn.pixabay.com/video/spacewalk-medium.mp4",
+                        "width": 1280,
+                        "height": 720,
+                    },
+                },
+            }]
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            target_root = Path(directory) / "assets"
+            target_root.mkdir()
+            calls = []
+
+            def download(url, target, **kwargs):
+                calls.append(url)
+                if url.endswith("large.mp4"):
+                    raise ValueError("Asset exceeds 45,000,000 byte download limit")
+                target.write_bytes(b"valid HD video" * 2000)
+                return target
+
+            used_ids = set()
+            with (
+                patch("render_video.ASSETS", target_root),
+                patch("render_video.PIXABAY_API_KEY", "test-key"),
+                patch("render_video._PIXABAY_DISABLED_REASON", ""),
+                patch("render_video._PIXABAY_VIDEO_IDS_USED", used_ids),
+                patch("render_video._SESSION.get", return_value=response),
+                patch("render_video.safe_download", side_effect=download),
+                patch("render_video.media_duration", return_value=18.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = pixabay_video("spacewalk astronaut ISS pump", 2, 1)
+
+            self.assertIsNotNone(result)
+            self.assertTrue(result.is_file())
+            self.assertEqual(calls, [
+                "https://cdn.pixabay.com/video/spacewalk-large.mp4",
+                "https://cdn.pixabay.com/video/spacewalk-medium.mp4",
+            ])
+            self.assertIn("7654321", used_ids)
+            add_credit.assert_called_once()
+            self.assertIn("Selected rendition: medium", add_credit.call_args.args[-1])
+
+    def test_pixabay_video_skips_declared_oversized_large_file_and_uses_medium(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "hits": [{
+                "id": 7654322,
+                "user": "SpaceMediaCreator",
+                "pageURL": "https://pixabay.com/videos/spacewalk-astronaut-iss-7654322/",
+                "tags": "spacewalk, astronaut, ISS, pump",
+                "duration": 16,
+                "videos": {
+                    "large": {
+                        "url": "https://cdn.pixabay.com/video/too-large.mp4",
+                        "width": 1920,
+                        "height": 1080,
+                        "size": 80_000_000,
+                    },
+                    "medium": {
+                        "url": "https://cdn.pixabay.com/video/medium.mp4",
+                        "width": 1280,
+                        "height": 720,
+                        "size": 18_000_000,
+                    },
+                },
+            }]
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            assets.mkdir()
+            def download(url, target, **kwargs):
+                target.write_bytes(b"valid medium video" * 2000)
+                return target
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video.PIXABAY_API_KEY", "test-key"),
+                patch("render_video._PIXABAY_DISABLED_REASON", ""),
+                patch("render_video._PIXABAY_VIDEO_IDS_USED", set()),
+                patch("render_video._SESSION.get", return_value=response),
+                patch("render_video.safe_download", side_effect=download) as safe,
+                patch("render_video.media_duration", return_value=16.0),
+                patch("render_video.add_credit"),
+            ):
+                result = pixabay_video("spacewalk astronaut ISS pump", 2, 2)
+            self.assertIsNotNone(result)
+            self.assertEqual(safe.call_count, 1)
+            self.assertEqual(safe.call_args.args[0], "https://cdn.pixabay.com/video/medium.mp4")
+
+    def test_nasa_video_tries_smaller_rendition_after_large_file_is_rejected(self):
+        search_response = Mock()
+        search_response.raise_for_status.return_value = None
+        search_response.json.return_value = {
+            "collection": {
+                "items": [{
+                    "data": [{
+                        "nasa_id": "ISS-EVA-TEST",
+                        "title": "ISS spacewalk astronaut external pump maintenance",
+                        "description": "Astronaut performs maintenance outside the International Space Station.",
+                        "center": "NASA/JSC",
+                    }],
+                    "href": "https://images-assets.nasa.gov/video/ISS-EVA-TEST/collection.json",
+                }]
+            }
+        }
+        listing_response = Mock()
+        listing_response.raise_for_status.return_value = None
+        listing_response.json.return_value = [
+            "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_1080p30.mp4",
+            "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_720p30.mp4",
+            "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_360p30.mp4",
+            "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST~orig.mp4",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            assets.mkdir()
+            downloads = []
+            def download(url, target, **kwargs):
+                downloads.append(url)
+                if "1080p" in url:
+                    raise ValueError("Asset exceeds 45,000,000 byte download limit")
+                target.write_bytes(b"valid NASA HD video" * 2000)
+                return target
+
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video._NASA_DISABLED_REASON", ""),
+                patch("render_video._NASA_VIDEO_IDS_USED", set()),
+                patch("render_video._SESSION.get", side_effect=[search_response, listing_response]),
+                patch("render_video.safe_download", side_effect=download),
+                patch("render_video.media_duration", return_value=8.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = render_video.nasa_video("ISS spacewalk astronaut pump", 3, 1)
+
+            self.assertIsNotNone(result)
+            self.assertTrue(result.is_file())
+            self.assertEqual(downloads, [
+                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_1080p30.mp4",
+                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_720p30.mp4",
+            ])
+            add_credit.assert_called_once()
+            self.assertIn("720p", add_credit.call_args.args[-1])
 
     def test_video_frame_sampling_preserves_480p_short_edge_for_local_qa(self):
         noise = Image.effect_noise((854, 480), 100).convert("RGB")
