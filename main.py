@@ -35,6 +35,17 @@ SCRIPT_MODELS = [
     "gemini-3.5-flash",
 ]
 SCRIPT_MODELS = list(dict.fromkeys(model for model in SCRIPT_MODELS if model))
+
+
+def is_gemini_quota_or_rate_limit_error(error: Exception) -> bool:
+    """Detect project/model throttles that make more Gemini model attempts wasteful."""
+    code = getattr(error, "code", None)
+    detail = str(error).lower()
+    return code == 429 or any(term in detail for term in (
+        "resource_exhausted", "quota exceeded", "daily quota", "daily limit",
+        "requests per day", "rate limit", "too many requests",
+        "used up your daily free allocation", "check your plan and billing",
+    ))
 MIN_WORDS, MAX_WORDS = 125, 155
 
 
@@ -112,6 +123,13 @@ def discover_trending_topic(
                     f"{type(exc).__name__}: {str(exc)[:240]}",
                     flush=True,
                 )
+                if is_gemini_quota_or_rate_limit_error(exc):
+                    print(
+                        "Gemini quota/rate limit detected; stopping Gemini topic calls and "
+                        "continuing with deterministic multi-publisher topic selection.",
+                        flush=True,
+                    )
+                    break
 
     ranked = score_topic_candidates(candidates, headlines, history)
     if not ranked:
@@ -1178,14 +1196,20 @@ VALIDATION PROBLEM:
                     if code == 404:
                         break
 
-                    if code not in (429, 500, 502, 503, 504):
+                    if is_gemini_quota_or_rate_limit_error(exc):
+                        raise RuntimeError(
+                            "Gemini quota/rate limit reached; stopped further model attempts "
+                            "to avoid repeating a project-level failure. Use the linked-research "
+                            "storyboard fallback for this run."
+                        ) from exc
+
+                    if code not in (500, 502, 503, 504):
                         break
 
                     if attempt < 2:
-                        delay = [4, 8][attempt - 1]
-                        delay += random.uniform(1, 4)
+                        delay = 1.0
                         print(
-                            f"Temporary API failure. Waiting {delay:.1f}s.",
+                            f"Temporary Gemini server error. One short retry in {delay:.0f}s.",
                             flush=True
                         )
                         time.sleep(delay)
