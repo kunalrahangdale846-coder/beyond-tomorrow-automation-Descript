@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import render_video
 from pathlib import Path
 from unittest.mock import patch
 
@@ -110,21 +111,21 @@ class VisualSearchTests(unittest.TestCase):
                 patch("render_video.ASSETS", assets),
                 patch("render_video.OUT", output),
                 patch("render_video._CURIOSITY_VIDEO_COUNT", 0),
+                patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
                 patch("render_video._curiosity_cached_source", side_effect=AssertionError("full master must not be downloaded")),
                 patch("render_video.run", side_effect=fake_ffmpeg) as ffmpeg,
                 patch("render_video.media_duration", return_value=6.0),
                 patch("render_video.add_credit") as add_credit,
             ):
                 result = curiosity_curated_video("Curiosity Mars rover landscape", 1, 1)
-
-        self.assertIsNotNone(result)
-        self.assertTrue(result.is_file())
-        command = ffmpeg.call_args.args[0]
-        self.assertIn("-ss", command)
-        self.assertIn("-rw_timeout", command)
-        self.assertIn("-t", command)
-        self.assertIn("https://assets.science.nasa.gov/content/dam/science/cds/svs/a030000/a031300/a031343/mars_PIA26552_zoom_and_pan_1080p30.mp4", command)
-        self.assertEqual(add_credit.call_count, 1)
+                self.assertIsNotNone(result)
+                self.assertTrue(result.is_file())
+                command = ffmpeg.call_args.args[0]
+                self.assertIn("-ss", command)
+                self.assertIn("-rw_timeout", command)
+                self.assertIn("-t", command)
+                self.assertIn("https://assets.science.nasa.gov/content/dam/science/cds/svs/a030000/a031300/a031343/mars_PIA26552_zoom_and_pan_1080p30.mp4", command)
+                self.assertEqual(add_credit.call_count, 1)
 
     def test_curiosity_motion_stream_failure_is_skipped_and_does_not_leave_a_partial_file(self):
         with tempfile.TemporaryDirectory() as directory:
