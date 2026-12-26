@@ -36,6 +36,19 @@ def reconstruction_credit(filename: str) -> dict:
     }
 
 
+
+def nasa_plus_credit(filename: str) -> dict:
+    return {
+        "type": "NASA+ official ISS spacewalk video",
+        "filename": filename,
+        "source": "NASA+ official video archive",
+        "creator": "NASA",
+        "license": "NASA media; review event page for third-party restrictions",
+        "source_url": "https://plus.nasa.gov/scheduled-video/u-s-spacewalk-102/",
+        "notes": "Official U.S. Spacewalk 102 archive with ISS EVA coverage.",
+    }
+
+
 class VisualFallbackPolicyTests(unittest.TestCase):
     def setUp(self):
         self.source_names = [f"nasa_image_scene_{i:02}_shot_01.jpg" for i in range(1, 10)]
@@ -114,6 +127,34 @@ class VisualFallbackPolicyTests(unittest.TestCase):
         )
         self.assertIsNone(result)
 
+
+
+    def test_official_nasa_plus_video_counts_as_an_attributed_nasa_source(self):
+        nasa_images = self.source_names[:5]
+        nasa_plus_names = [f"nasa_plus_spacewalk_scene_{i:02}_shot_01.mp4" for i in range(1, 5)]
+        names = nasa_images + nasa_plus_names + self.fallback_names
+        credits = (
+            [nasa_credit(name) for name in nasa_images]
+            + [nasa_plus_credit(name) for name in nasa_plus_names]
+            + [reconstruction_credit(name) for name in self.fallback_names]
+        )
+        result = validate_visual_asset_policy(names, TOPIC, credits)
+        self.assertIsNotNone(result)
+        self.assertTrue(result.startswith("ISS visual fallback policy PASS:"))
+        self.assertIn("9 attributed source visual(s)", result)
+
+    def test_unofficial_nasa_plus_url_does_not_count_as_an_attributed_source(self):
+        nasa_images = self.source_names[:5]
+        nasa_plus_names = [f"nasa_plus_spacewalk_scene_{i:02}_shot_01.mp4" for i in range(1, 5)]
+        names = nasa_images + nasa_plus_names + self.fallback_names
+        credits = (
+            [nasa_credit(name) for name in nasa_images]
+            + [nasa_plus_credit(name) for name in nasa_plus_names]
+            + [reconstruction_credit(name) for name in self.fallback_names]
+        )
+        credits[5]["source_url"] = "https://example.org/scheduled-video/u-s-spacewalk-102/"
+        result = validate_visual_asset_policy(names, TOPIC, credits)
+        self.assertIn("at least 9 independently attributed", result)
 
 if __name__ == "__main__":
     unittest.main()
