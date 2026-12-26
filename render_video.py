@@ -2585,6 +2585,7 @@ _CURIOSITY_ARM_GIF = {
     "title": "Curiosity works its robotic arm during sunset",
 }
 _CURIOSITY_VIDEO_COUNT = 0
+_CURIOSITY_VIDEO_SCENES_USED: set[int] = set()
 
 
 def is_curiosity_topic(topic: str) -> bool:
@@ -2684,7 +2685,7 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
         source_path.parent.mkdir(parents=True, exist_ok=True)
     elif any(term in value for term in ("boxwork", "gale crater", "mount sharp", "valley", "channel",
                                          "landscape", "terrain", "panorama", "rover tracks", "martian", "mars")):
-        if _CURIOSITY_VIDEO_COUNT >= 5:
+        if _CURIOSITY_VIDEO_COUNT >= 5 or scene_no in _CURIOSITY_VIDEO_SCENES_USED:
             return None
         source_key = "PIA26551" if (scene_no + shot_no) % 2 else "PIA26552"
         metadata = _CURIOSITY_SVS_VIDEOS[source_key]
@@ -2733,7 +2734,6 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
             ])
             creator = "NASA Goddard Space Flight Center Scientific Visualization Studio"
             title = metadata["title"]
-            _CURIOSITY_VIDEO_COUNT += 1
 
         if not target.exists() or target.stat().st_size < 10_000:
             raise RuntimeError("NASA Curiosity motion clip is missing or unexpectedly small.")
@@ -2749,6 +2749,8 @@ def curiosity_curated_video(query: str, scene_no: int, shot_no: int) -> Path | N
             metadata["page"],
             f"{title}. Bounded six-second scene cut from NASA Curiosity media; source master streamed directly and not stored.",
         )
+        if suffix == ".mp4":
+            _CURIOSITY_VIDEO_COUNT += 1
         print(f"CURATED NASA CURIOSITY VIDEO READY: {target} | {source_key}", flush=True)
         return target
     except Exception as exc:
@@ -2837,9 +2839,12 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         return curated_path, curated_kind
 
     if is_curiosity_topic(_CURRENT_TOPIC):
+        global _CURIOSITY_VIDEO_COUNT
         curated_candidates = curiosity_curated_visuals(shot, scene_no, shot_no)
         for curated_path, curated_kind in curated_candidates:
             if visual_matches_narration(curated_path, shot, scene_no, shot_no):
+                if curated_kind == "video":
+                    _CURIOSITY_VIDEO_SCENES_USED.add(scene_no)
                 print(
                     f"CURATED NASA SOURCE + STRICT VISUAL QA PASS: "
                     f"scene {scene_no}, shot {shot_no} | {curated_path.name}",
@@ -2851,6 +2856,10 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 f"{curated_path.name}",
                 flush=True,
             )
+            if curated_kind == "video":
+                # A rejected motion candidate must not consume the five-scene
+                # motion allowance; the next shot or scene may still pass QA.
+                _CURIOSITY_VIDEO_COUNT = max(0, _CURIOSITY_VIDEO_COUNT - 1)
             discard_visual(curated_path)
 
     if is_iss_spacewalk_topic(_CURRENT_TOPIC):
