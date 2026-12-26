@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 import render_video
@@ -21,6 +22,12 @@ from render_video import (
     iss_spacewalk_visual_queries,
     iss_spacewalk_context_visual_queries,
     iss_spacewalk_context_visual_brief,
+    is_iss_archive_motion_eligible,
+    iss_archive_source_order,
+    iss_archive_segment_start,
+    iss_curated_archive_video,
+    remote_video_duration,
+    render_remote_video_excerpt,
     is_verified_pixabay_credit,
     local_source_relevance_score,
     local_source_visual_gate,
@@ -867,12 +874,13 @@ class VisualSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             assets = Path(directory) / "assets"
             assets.mkdir()
-            downloads = []
-            def download(url, target, **kwargs):
-                downloads.append(url)
+            attempted = []
+
+            def render_excerpt(url, target, start, duration):
+                attempted.append((url, start, duration))
                 if "1080p" in url:
-                    raise ValueError("Asset exceeds 45,000,000 byte download limit")
-                target.write_bytes(b"valid NASA HD video" * 2000)
+                    raise RuntimeError("NASA 1080p rendition returned HTTP 503")
+                target.write_bytes(b"valid NASA portrait HD excerpt" * 2000)
                 return target
 
             with (
@@ -880,20 +888,224 @@ class VisualSearchTests(unittest.TestCase):
                 patch("render_video._NASA_DISABLED_REASON", ""),
                 patch("render_video._NASA_VIDEO_IDS_USED", set()),
                 patch("render_video._SESSION.get", side_effect=[search_response, listing_response]),
-                patch("render_video.safe_download", side_effect=download),
-                patch("render_video.media_duration", return_value=8.0),
+                patch("render_video.remote_video_duration", return_value=433.67),
+                patch("render_video.render_remote_video_excerpt", side_effect=render_excerpt),
                 patch("render_video.add_credit") as add_credit,
             ):
                 result = render_video.nasa_video("ISS spacewalk astronaut pump", 3, 1)
 
             self.assertIsNotNone(result)
             self.assertTrue(result.is_file())
-            self.assertEqual(downloads, [
-                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_1080p30.mp4",
-                "https://images-assets.nasa.gov/video/ISS-EVA-TEST/ISS-EVA-TEST_720p30.mp4",
-            ])
+            self.assertEqual(len(attempted), 2)
+            self.assertIn("1080p", attempted[0][0])
+            self.assertIn("720p", attempted[1][0])
+            self.assertGreater(attempted[1][2], 90)
             add_credit.assert_called_once()
-            self.assertIn("720p", add_credit.call_args.args[-1])
+            self.assertIn("433.7s source", add_credit.call_args.args[-1])
+
+
+    def test_context_query_prioritizes_external_pump_work_over_generic_crew_terms(self):
+        shot = {
+            "search_query": "crew outside ISS disconnecting ammonia pump fluid lines",
+            "narration": "The astronauts work on the external cooling loop and quick-disconnect connector.",
+            "visual_prompt": "External pump module maintenance on the ISS truss.",
+        }
+        brief = iss_spacewalk_context_visual_brief(shot).lower()
+        self.assertIn("astronaut outside the international space station during an eva", brief)
+        self.assertTrue(is_iss_archive_motion_eligible(shot))
+        queries = render_video.iss_spacewalk_context_visual_queries(shot)
+        self.assertTrue(any("iss astronaut spacewalk" in query.lower() for query in queries))
+
+    def test_archive_motion_is_not_used_for_portraits_or_mission_control(self):
+        portrait = {
+            "search_query": "Anil Menon and Joshua Kutryk astronaut portraits",
+            "narration": "The crew prepares for the mission.",
+        }
+        control_room = {
+            "search_query": "NASA mission control flight controllers at consoles",
+            "narration": "Ground engineers monitor the spacewalk.",
+        }
+        self.assertFalse(is_iss_archive_motion_eligible(portrait))
+        self.assertFalse(is_iss_archive_motion_eligible(control_room))
+
+    def test_archive_source_order_matches_cable_work_and_solar_array_work(self):
+        cable = iss_archive_source_order({
+            "search_query": "ISS astronaut disconnects electrical cables and fluid lines",
+        })
+        solar = iss_archive_source_order({
+            "search_query": "ISS astronaut spacewalk roll-out solar array truss",
+        })
+        self.assertEqual(cable[0], "spacewalk41_action_cam")
+        self.assertIn("iss48_adapter", cable[:2])
+        self.assertEqual(solar[0], "spacewalk94_animation")
+        self.assertIn("spacewalk81_animation", solar[:2])
+
+    def test_archive_segment_offsets_are_deterministic_and_within_source_duration(self):
+        offset = iss_archive_segment_start("spacewalk41_action_cam", 3, 2)
+        self.assertGreaterEqual(offset, 0)
+        self.assertLessEqual(offset + 6.05, 621.0)
+        self.assertEqual(offset, iss_archive_segment_start("spacewalk41_action_cam", 3, 2))
+        short_offset = iss_archive_segment_start("iss48_adapter", 7, 2)
+        self.assertLessEqual(short_offset + 6.05, 42.0)
+
+    def test_remote_video_duration_rejects_untrusted_host_before_ffprobe(self):
+        with patch("render_video.subprocess.run") as ffprobe:
+            with self.assertRaises(ValueError):
+                remote_video_duration("https://example.com/untrusted.mp4")
+            ffprobe.assert_not_called()
+
+    def test_remote_video_duration_probes_allowlisted_commons_host(self):
+        with patch(
+            "render_video.subprocess.run",
+            return_value=Mock(stdout="358.3\n"),
+        ) as ffprobe:
+            self.assertAlmostEqual(
+                remote_video_duration(
+                    "https://upload.wikimedia.org/wikipedia/commons/example.webm"
+                ),
+                358.3,
+            )
+        ffprobe.assert_called_once()
+        self.assertIn("-rw_timeout", ffprobe.call_args.args[0])
+
+    def test_remote_video_excerpt_makes_portrait_six_second_h264_clip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "assets" / "portrait.mp4"
+            commands = []
+
+            def fake_run(command):
+                commands.append(command)
+                Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+                Path(command[-1]).write_bytes(b"valid H264 portrait excerpt" * 1200)
+
+            with (
+                patch("render_video.run", side_effect=fake_run),
+                patch("render_video.media_duration", return_value=6.0),
+            ):
+                result = render_remote_video_excerpt(
+                    "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                    target,
+                    42.5,
+                    358.3,
+                )
+            self.assertEqual(result, target)
+            self.assertTrue(target.is_file())
+            command = commands[0]
+            self.assertEqual(command[command.index("-ss") + 1], "42.500")
+            self.assertEqual(command[command.index("-t") + 1], "6.000")
+            self.assertIn("libx264", command)
+            self.assertIn("overlay=(W-w)/2:(H-h)/2", command[command.index("-filter_complex") + 1])
+
+    def test_remote_video_excerpt_clamps_seek_to_end_of_short_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "short.mp4"
+            commands = []
+
+            def fake_run(command):
+                commands.append(command)
+                Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+                Path(command[-1]).write_bytes(b"valid H264 excerpt" * 2000)
+
+            with (
+                patch("render_video.run", side_effect=fake_run),
+                patch("render_video.media_duration", return_value=6.0),
+            ):
+                render_remote_video_excerpt(
+                    "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                    target,
+                    9999.0,
+                    42.0,
+                )
+            self.assertEqual(commands[0][commands[0].index("-ss") + 1], "35.950")
+
+    def test_curated_archive_video_has_public_domain_item_credit_and_historical_disclosure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            assets.mkdir()
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video.render_remote_video_excerpt") as render_excerpt,
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = iss_curated_archive_video("spacewalk41_action_cam", 3, 2)
+            self.assertIsNotNone(result)
+            render_excerpt.assert_called_once()
+            args = add_credit.call_args.args
+            self.assertEqual(args[2], "Wikimedia Commons")
+            self.assertIn("Public domain", args[4])
+            self.assertIn("commons.wikimedia.org/wiki/File:", args[5])
+            self.assertIn("not the december 2026", args[6].lower())
+            self.assertIn("not anil menon", args[6].lower())
+
+    def test_get_visual_uses_curated_archive_only_after_exact_motion_search_fails(self):
+        shot = {
+            "search_query": "ISS external ammonia pump maintenance connector",
+            "visual_prompt": "Astronaut working outside on the station truss",
+            "narration": "The astronaut works on the external cooling loop and pump module.",
+        }
+        archive = Path("iss_archive_spacewalk41_action_cam_scene_03_shot_01.mp4")
+        order = []
+        with (
+            patch("render_video._CURRENT_TOPIC", "Christmas Eve ISS spacewalk repairs"),
+            patch("render_video._ISS_MOTION_SCENES_USED", set()),
+            patch("render_video._ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED", set()),
+            patch("render_video._ISS_ARCHIVE_SOURCE_IDS_USED", set()),
+            patch("render_video.is_iss_spacewalk_topic", return_value=True),
+            patch("render_video.iss_spacewalk_visual_queries", return_value=["NASA ISS pump module EVA"]),
+            patch("render_video.nasa_plus_spacewalk_video", return_value=None),
+            patch("render_video.nasa_video", side_effect=lambda *a, **k: order.append("nasa") or None),
+            patch("render_video.visual_query_variants", return_value=["ISS astronaut EVA"]),
+            patch("render_video.pixabay_video", side_effect=lambda *a, **k: order.append("pixabay") or None),
+            patch("render_video.is_iss_archive_motion_eligible", return_value=True),
+            patch("render_video.iss_archive_source_order", return_value=["spacewalk41_action_cam"]),
+            patch("render_video.iss_curated_archive_video", side_effect=lambda *a: order.append("archive") or archive),
+            patch("render_video.visual_matches_narration", return_value=True) as qa,
+            patch("render_video.nasa_image") as nasa_image,
+        ):
+            selected, kind = get_visual(shot, 3, 1)
+        self.assertEqual((selected, kind), (archive, "video"))
+        self.assertLess(order.index("nasa"), order.index("archive"))
+        self.assertLess(order.index("pixabay"), order.index("archive"))
+        self.assertEqual(shot["visual_role"], "contextual_archive")
+        self.assertEqual(qa.call_args.args[1]["visual_role"], "contextual_archive")
+        nasa_image.assert_not_called()
+
+    def test_visual_quota_failure_uses_local_source_gate_without_retries(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival video",
+            "filename": "visual.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA Johnson",
+            "license": "Public domain (NASA-created U.S. Government work)",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-48_EVA.webm",
+            "notes": "NASA astronaut performing an EVA outside the International Space Station.",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "visual.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+
+            class FakeModels:
+                def __init__(self):
+                    self.calls = 0
+
+                def generate_content(self, **kwargs):
+                    self.calls += 1
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+
+            client = Mock(models=FakeModels())
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", client),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video.CREDITS", [credit]),
+                patch("render_video.local_source_relevance_score", return_value=4),
+                patch("render_video.local_visual_quality_score", return_value=0.84),
+            ):
+                accepted = visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+        self.assertTrue(accepted)
+        self.assertEqual(client.models.calls, 1)
 
     def test_video_frame_sampling_preserves_480p_short_edge_for_local_qa(self):
         noise = Image.effect_noise((854, 480), 100).convert("RGB")

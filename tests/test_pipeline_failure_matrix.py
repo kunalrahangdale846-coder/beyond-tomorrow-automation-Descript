@@ -144,7 +144,7 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                             "description": "International Space Station extravehicular activity.",
                             "center": "NASA/JSC",
                         }],
-                        "href": "https://images.example.test/first.json",
+                        "href": "https://images-assets.nasa.gov/video/first/collection.json",
                     },
                     {
                         "data": [{
@@ -153,22 +153,26 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                             "description": "International Space Station extravehicular activity.",
                             "center": "NASA/JSC",
                         }],
-                        "href": "https://images.example.test/second.json",
+                        "href": "https://images-assets.nasa.gov/video/second/collection.json",
                     },
                 ]
             }
         }
         first_listing = Mock()
         first_listing.raise_for_status.return_value = None
-        first_listing.json.return_value = ["https://cdn.example.test/first.mp4"]
+        first_listing.json.return_value = [
+            "https://images-assets.nasa.gov/video/first/ISS-FIRST_1080p30.mp4"
+        ]
         second_listing = Mock()
         second_listing.raise_for_status.return_value = None
-        second_listing.json.return_value = ["https://cdn.example.test/second.mp4"]
+        second_listing.json.return_value = [
+            "https://images-assets.nasa.gov/video/second/ISS-SECOND_720p30.mp4"
+        ]
 
-        def download(url, target, **kwargs):
-            if "first.mp4" in url:
-                raise ValueError("Asset exceeds 35,000,000 byte download limit")
-            target.write_bytes(b"valid-placeholder-video")
+        def render_excerpt(url, target, start, duration):
+            if "first" in url:
+                raise RuntimeError("Remote source returned HTTP 503 while seeking")
+            target.write_bytes(b"valid-placeholder-portrait-excerpt" * 1000)
             return target
 
         with tempfile.TemporaryDirectory() as directory:
@@ -181,19 +185,21 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                     side_effect=[search_response, first_listing, second_listing],
                 ) as get,
                 patch("render_video.relevant_nasa_item", return_value=True),
-                patch("render_video.safe_download", side_effect=download) as safe_download,
-                patch("render_video.media_duration", return_value=8.0),
+                patch("render_video.remote_video_duration", return_value=203.9),
+                patch("render_video.render_remote_video_excerpt", side_effect=render_excerpt) as trim,
                 patch("render_video.add_credit") as add_credit,
             ):
                 result = render_video.nasa_video("ISS astronaut pump connector repair", 1, 1)
-                result_exists = result.is_file()
+                result_exists = result.is_file() if result else False
 
+        self.assertIsNotNone(result)
         self.assertEqual(result.name, "nasa_scene_01_shot_01.mp4")
         self.assertTrue(result_exists)
         self.assertEqual(get.call_count, 3)
-        self.assertEqual(safe_download.call_count, 2)
-        self.assertEqual(add_credit.call_count, 1)
+        self.assertEqual(trim.call_count, 2)
         self.assertIn("ISS-SECOND", render_video._NASA_VIDEO_IDS_USED)
+        self.assertEqual(add_credit.call_count, 1)
+        self.assertIn("203.9s source", add_credit.call_args.args[-1])
 
     def test_pixabay_video_duplicate_id_is_not_downloaded_twice(self):
         search_response = Mock()
