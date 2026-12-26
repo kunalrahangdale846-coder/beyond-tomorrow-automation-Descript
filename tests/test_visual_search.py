@@ -7,6 +7,7 @@ from PIL import Image
 
 from render_video import (
     create_fallback_visual,
+    get_visual,
     curiosity_curated_video,
     curiosity_photo_source_order,
     is_curiosity_topic,
@@ -273,6 +274,55 @@ class VisualSearchTests(unittest.TestCase):
             )
         self.assertFalse(accepted)
         quality.assert_not_called()
+
+
+    def test_iss_moving_footage_is_tried_before_any_nasa_still(self):
+        events = []
+        clip = Path("pixabay_scene_01_shot_01.mp4")
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk pump repairs"), patch(
+            "render_video.is_iss_spacewalk_topic", return_value=True
+        ), patch(
+            "render_video.iss_spacewalk_visual_queries",
+            return_value=["NASA ISS astronaut spacewalk pump connector", "NASA ISS fluid line repair"],
+        ), patch(
+            "render_video.visual_query_variants", return_value=["ISS astronaut pump connector"]
+        ), patch(
+            "render_video.nasa_video", side_effect=lambda *args: events.append("nasa-video") or None
+        ), patch(
+            "render_video.pixabay_video", side_effect=lambda *args: events.append("pixabay-video") or clip
+        ), patch(
+            "render_video.visual_matches_narration", return_value=True
+        ), patch("render_video.nasa_image") as nasa_image:
+            selected, kind = get_visual(
+                {"search_query": "ISS astronaut pump connector"}, 1, 1
+            )
+
+        self.assertEqual(selected, clip)
+        self.assertEqual(kind, "video")
+        self.assertEqual(events, ["nasa-video", "nasa-video", "pixabay-video"])
+        nasa_image.assert_not_called()
+
+    def test_general_topics_try_nasa_motion_before_pixabay_motion(self):
+        clip = Path("nasa_scene_01_shot_01.mp4")
+        with patch("render_video._CURRENT_TOPIC", "A new exoplanet atmosphere discovered"), patch(
+            "render_video.is_iss_spacewalk_topic", return_value=False
+        ), patch("render_video.is_curiosity_topic", return_value=False), patch(
+            "render_video.visual_query_variants", return_value=["exoplanet atmosphere telescope spectrum"]
+        ), patch(
+            "render_video.nasa_video", return_value=clip
+        ) as nasa_video, patch(
+            "render_video.pixabay_video"
+        ) as pixabay_video, patch(
+            "render_video.visual_matches_narration", return_value=True
+        ):
+            selected, kind = get_visual(
+                {"search_query": "exoplanet atmosphere telescope spectrum"}, 1, 1
+            )
+
+        self.assertEqual(selected, clip)
+        self.assertEqual(kind, "video")
+        nasa_video.assert_called_once()
+        pixabay_video.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
