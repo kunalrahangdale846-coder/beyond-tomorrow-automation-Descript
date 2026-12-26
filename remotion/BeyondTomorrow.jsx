@@ -10,6 +10,22 @@ const navy = "#050a16";
 const cyan = "#70d7ee";
 const white = "#f5f8fc";
 
+const ContextualArchiveLabel = () => (
+  <div style={{
+    position: "absolute", top: 146, right: 70, zIndex: 30,
+    padding: "9px 14px",
+    border: "1px solid rgba(112,215,238,.62)",
+    borderRadius: 999,
+    backgroundColor: "rgba(5,10,22,.78)",
+    color: "rgba(238,248,252,.96)",
+    fontFamily: "Arial, Helvetica, sans-serif",
+    fontSize: 14, fontWeight: 700, letterSpacing: 1.8,
+    boxShadow: "0 4px 18px rgba(0,0,0,.32)",
+  }}>
+    ILLUSTRATIVE ARCHIVE
+  </div>
+);
+
 const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirection = 1}) => {
   const frame = useCurrentFrame();
   const fadeFrames = Math.min(18, Math.max(1, Math.floor(duration / 4)));
@@ -53,6 +69,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirecti
             filter: "contrast(1.08) saturate(1.12) brightness(1.025) drop-shadow(0 18px 38px rgba(0,0,0,.55))",
           }}
         />
+        {shot.visual_role === "contextual_archive" && <ContextualArchiveLabel/>}
       </AbsoluteFill>
     );
   }
@@ -66,6 +83,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirecti
           filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
         }}
       />
+      {shot.visual_role === "contextual_archive" && <ContextualArchiveLabel/>}
     </AbsoluteFill>
   );
 };
