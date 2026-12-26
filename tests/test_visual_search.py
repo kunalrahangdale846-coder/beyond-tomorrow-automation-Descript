@@ -12,7 +12,9 @@ from render_video import (
     is_curiosity_topic,
     is_iss_spacewalk_topic,
     iss_spacewalk_visual_queries,
+    is_verified_pixabay_credit,
     local_source_relevance_score,
+    local_source_visual_gate,
     local_visual_quality_score,
     normalize_visual_qa_verdict,
     openverse_tag_match_score,
@@ -160,6 +162,117 @@ class VisualSearchTests(unittest.TestCase):
         }
         shot = {"search_query": "ISS ammonia pump module cooling loop"}
         self.assertLess(local_source_relevance_score(credit, shot), 2)
+
+
+    @staticmethod
+    def _pixabay_video_credit(**updates):
+        credit = {
+            "type": "Pixabay stock video",
+            "filename": "pixabay_scene_01_shot_01.mp4",
+            "source": "Pixabay",
+            "creator": "SpaceMediaCreator",
+            "license": "Pixabay Content License; verify current license and item page before publication",
+            "source_url": "https://pixabay.com/videos/id-1234567/",
+            "notes": (
+                "Pixabay API tags: ISS, astronaut, solar array, pump connector. "
+                "Video dimensions: 1920x1080; duration: 18 seconds."
+            ),
+        }
+        credit.update(updates)
+        return credit
+
+    def test_verified_pixabay_video_item_page_is_approved(self):
+        self.assertTrue(is_verified_pixabay_credit(self._pixabay_video_credit()))
+
+    def test_verified_pixabay_image_item_page_is_approved(self):
+        credit = {
+            "type": "Pixabay stock image",
+            "filename": "pixabay_image_scene_01_shot_01.jpg",
+            "source": "Pixabay",
+            "creator": "SpaceMediaCreator",
+            "license": "Pixabay Content License",
+            "source_url": "https://pixabay.com/photos/space-station-iss-1234567/",
+            "notes": "Pixabay API tags: ISS, astronaut, solar array.",
+        }
+        self.assertTrue(is_verified_pixabay_credit(credit))
+
+    def test_pixabay_search_pages_are_not_valid_item_attribution(self):
+        for url in (
+            "https://pixabay.com/videos/search/space/",
+            "https://pixabay.com/images/search/astronaut/",
+            "https://evil.example/videos/id-1234567/",
+            "http://pixabay.com/videos/id-1234567/",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(
+                    is_verified_pixabay_credit(self._pixabay_video_credit(source_url=url))
+                )
+
+    def test_pixabay_credit_requires_named_creator_and_content_license(self):
+        cases = (
+            {"creator": ""},
+            {"creator": "Pixabay contributor"},
+            {"creator": "Unknown"},
+            {"license": "Pixabay media"},
+            {"source": "Unknown stock site"},
+            {"type": "Unverified video"},
+        )
+        for changes in cases:
+            with self.subTest(changes=changes):
+                self.assertFalse(
+                    is_verified_pixabay_credit(self._pixabay_video_credit(**changes))
+                )
+
+    def test_pixabay_api_tags_support_real_metadata_relevance_without_query_echo(self):
+        credit = self._pixabay_video_credit()
+        score = local_source_relevance_score(
+            credit, {"search_query": "ISS astronaut solar array"}
+        )
+        self.assertGreaterEqual(score, 3)
+        unrelated = self._pixabay_video_credit(
+            notes="Pixabay API tags: forest, mountain, river, sunset."
+        )
+        self.assertLess(
+            local_source_relevance_score(
+                unrelated, {"search_query": "ISS astronaut solar array"}
+            ),
+            2,
+        )
+
+    def test_local_source_gate_accepts_verified_pixabay_video_when_gemini_is_offline(self):
+        credit = self._pixabay_video_credit()
+        with patch("render_video.CREDITS", [credit]), patch(
+            "render_video._VISION_DISABLED_REASON", "Gemini review unavailable"
+        ), patch("render_video.local_source_relevance_score", return_value=4), patch(
+            "render_video.local_visual_quality_score", return_value=0.83
+        ):
+            accepted = local_source_visual_gate(
+                Path(credit["filename"]),
+                {"search_query": "ISS astronaut solar array"},
+                [],
+                1,
+                1,
+            )
+        self.assertTrue(accepted)
+
+    def test_local_source_gate_rejects_pixabay_search_page_even_when_quality_is_high(self):
+        credit = self._pixabay_video_credit(
+            source_url="https://pixabay.com/videos/search/space/"
+        )
+        with patch("render_video.CREDITS", [credit]), patch(
+            "render_video._VISION_DISABLED_REASON", "Gemini review unavailable"
+        ), patch("render_video.local_source_relevance_score", return_value=4), patch(
+            "render_video.local_visual_quality_score", return_value=0.99
+        ) as quality:
+            accepted = local_source_visual_gate(
+                Path(credit["filename"]),
+                {"search_query": "ISS astronaut solar array"},
+                [],
+                1,
+                1,
+            )
+        self.assertFalse(accepted)
+        quality.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
