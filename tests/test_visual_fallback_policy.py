@@ -87,21 +87,32 @@ class VisualFallbackPolicyTests(unittest.TestCase):
         self.assertIn("at least 9 independently attributed", result)
 
     def test_unlicensed_pixabay_asset_does_not_count_as_attributed_source(self):
-        credits = list(self.credits[:-1])
-        credits = [item for item in credits if item["filename"] != self.source_names[-1]]
-        credits.append({
-            "type": "Pixabay stock image",
-            "filename": self.source_names[-1],
-            "source": "Pixabay",
-            "creator": "unknown",
-            "license": "Pixabay content license",
-            "source_url": "https://pixabay.com/",
-            "notes": "Pixabay result.",
-        })
+        credits = [dict(item) for item in self.credits]
+        credits = [
+            {
+                "type": "Pixabay stock image",
+                "filename": self.source_names[-1],
+                "source": "Pixabay",
+                "creator": "unknown",
+                "license": "Pixabay content license",
+                "source_url": "https://pixabay.com/",
+                "notes": "Pixabay result.",
+            } if item["filename"] == self.source_names[-1] else item
+            for item in credits
+        ]
         result = validate_visual_asset_policy(self.names, TOPIC, credits)
         self.assertIn("at least 9 independently attributed", result)
 
     def test_no_original_fallback_needs_no_emergency_exception(self):
+        result = validate_visual_asset_policy(
+            self.source_names, "NASA Webb telescope discovers a distant galaxy",
+            [nasa_credit(name) for name in self.source_names],
+        )
+        self.assertIsNone(result)
+
+
+if __name__ == "__main__":
+    unittest.main()
         result = validate_visual_asset_policy(
             self.source_names, "NASA Webb telescope discovers a distant galaxy",
             [nasa_credit(name) for name in self.source_names],
