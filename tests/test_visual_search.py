@@ -329,7 +329,7 @@ class VisualSearchTests(unittest.TestCase):
         events = []
         curated = Path("nasa_curated_scene_01_shot_01.jpg")
         clip = Path("pixabay_scene_01_shot_01.mp4")
-        with patch("render_video._CURRENT_TOPIC", "NASA Webb Little Red Dots and QSO1"), patch(
+        with patch("render_video._CURRENT_TOPIC", "nasa webb little red dots and qso1"), patch(
             "render_video.curated_lrd_visual", return_value=(curated, "image")
         ), patch("render_video.ENABLE_AI_VIDEO", False), patch(
             "render_video.visual_query_variants",
@@ -364,7 +364,7 @@ class VisualSearchTests(unittest.TestCase):
     def test_qso1_retains_curated_still_only_after_motion_candidates_fail_qa(self):
         curated = Path("nasa_curated_scene_01_shot_01.jpg")
         rejected = Path("nasa_scene_01_shot_01.mp4")
-        with patch("render_video._CURRENT_TOPIC", "NASA Webb Little Red Dots and QSO1"), patch(
+        with patch("render_video._CURRENT_TOPIC", "nasa webb little red dots and qso1"), patch(
             "render_video.curated_lrd_visual", return_value=(curated, "image")
         ), patch("render_video.ENABLE_AI_VIDEO", False), patch(
             "render_video.visual_query_variants", return_value=["QSO1 Webb deep field black hole"]
