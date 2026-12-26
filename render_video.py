@@ -2641,6 +2641,115 @@ def srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
 
 
+def split_narration_into_caption_beats(
+    narration: str, max_words: int = 6, minimum_beats: int = 3
+) -> list[str]:
+    """Split narration into short, ordered speech/caption beats without losing words."""
+    text = re.sub(r"\s+", " ", str(narration or "")).strip()
+    tokens = text.split()
+    if not tokens:
+        return []
+    max_words = max(1, int(max_words))
+    minimum_beats = max(1, int(minimum_beats))
+    desired = max(math.ceil(len(tokens) / max_words), minimum_beats if len(tokens) >= 10 else 1)
+    beat_count = min(len(tokens), desired)
+    base, extra = divmod(len(tokens), beat_count)
+    beats: list[str] = []
+    cursor = 0
+    for index in range(beat_count):
+        size = base + (1 if index < extra else 0)
+        beat = " ".join(tokens[cursor:cursor + size]).strip()
+        if beat:
+            beats.append(beat)
+        cursor += size
+    return beats
+
+
+def split_timed_subtitle_rows(
+    rows: list[tuple[float, float, str]], narration: str, max_words: int = 6
+) -> list[tuple[float, float, str]]:
+    """Split long ASR segments into readable beats while preserving their time windows."""
+    result: list[tuple[float, float, str]] = []
+    for start, end, text_value in rows:
+        if end <= start:
+            continue
+        beats = split_narration_into_caption_beats(
+            text_value, max_words=max_words, minimum_beats=1
+        )
+        if not beats:
+            continue
+        weights = [max(1, len(beat.split())) for beat in beats]
+        total_weight = sum(weights)
+        span = end - start
+        cursor = start
+        for index, (beat, weight) in enumerate(zip(beats, weights)):
+            finish = end if index == len(beats) - 1 else cursor + span * weight / total_weight
+            result.append((cursor, min(end, finish), beat))
+            cursor = finish
+
+    required = 3 if len(str(narration or "").split()) >= 10 else 1
+    return result if len(result) >= required else []
+
+
+def validate_subtitle_content(content: str, narration: str) -> str | None:
+    """Validate readable SRT cues, timestamps, and caption coverage against narration."""
+    blocks = [
+        block.strip()
+        for block in re.split(r"\n\s*\n", str(content or "").strip())
+        if block.strip()
+    ]
+    cue_rows: list[tuple[int, int, str]] = []
+    timestamp_pattern = re.compile(
+        r"^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2},\d{3})$"
+    )
+
+    def to_milliseconds(value: str) -> int:
+        hours, minutes, tail = value.split(":")
+        seconds, millis = tail.split(",")
+        return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+
+    for index, block in enumerate(blocks, 1):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if len(lines) < 3 or lines[0] != str(index):
+            return f"cue {index} has a missing/invalid index or text"
+        match = timestamp_pattern.match(lines[1])
+        if not match:
+            return f"cue {index} has an invalid SRT timestamp"
+        start, end = map(to_milliseconds, match.groups())
+        text_value = " ".join(lines[2:]).strip()
+        if end <= start:
+            return f"cue {index} has a zero/negative duration"
+        if not text_value:
+            return f"cue {index} has no caption text"
+        words = text_value.split()
+        if len(words) > 9 or len(text_value) > 72:
+            return f"cue {index} is too long ({len(words)} words, {len(text_value)} characters)"
+        cue_rows.append((start, end, text_value))
+
+    expected_words = len(str(narration or "").split())
+    minimum_cues = 3 if expected_words >= 10 else 1
+    if len(cue_rows) < minimum_cues:
+        return (
+            f"contains {len(cue_rows)} cue(s) for {expected_words} narration words; "
+            f"requires at least {minimum_cues} readable caption beat(s)"
+        )
+
+    previous_start = -1
+    for index, (start, _, _) in enumerate(cue_rows, 1):
+        if start < previous_start:
+            return f"cue {index} starts before the preceding cue"
+        previous_start = start
+
+    cue_text = " ".join(text_value for _, _, text_value in cue_rows)
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    expected, observed = normalize(narration), normalize(cue_text)
+    if expected:
+        from difflib import SequenceMatcher
+        if SequenceMatcher(None, expected, observed).ratio() < 0.72:
+            return "caption text does not sufficiently match the narration"
+    return None
+
+
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     """Fallback narration with scene-specific pace, pitch and phrase pauses."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -2658,9 +2767,15 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
     if not phrases:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    print(
+        f"EDGE TTS phrase plan: scene={scene_no}; {len(phrases)} speech/caption beats "
+        f"from {len(narration.split())} narration words.",
+        flush=True,
+    )
 
     print(
         f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
@@ -2889,36 +3004,18 @@ def _write_cloudflare_whisper_subtitles(
             f"Whisper returned text but no usable timed segments for scene {scene_no}."
         )
 
-    if len(rows) == 1 and len(narration.split()) >= 10:
-        # Cloudflare may return one timestamp for the complete short scene.
-        # Split the verified transcript into concise display beats, not a single long caption.
-        tokens = transcript.split()
-        groups: list[list[str]] = []
-        current: list[str] = []
-        for token in tokens:
-            current.append(token)
-            if len(current) >= 5 or (token.endswith((".", "?", "!")) and len(current) >= 3):
-                groups.append(current)
-                current = []
-        if current:
-            groups.append(current)
-        if len(groups) >= 3:
-            segment_begin, segment_end, _ = rows[0]
-            span = max(0.1, segment_end - segment_begin)
-            weights = [max(1, sum(len(word) for word in group)) for group in groups]
-            total_weight = max(1, sum(weights))
-            cursor = segment_begin
-            split_rows: list[tuple[float, float, str]] = []
-            for index, (group, weight) in enumerate(zip(groups, weights)):
-                finish = segment_end if index == len(groups) - 1 else cursor + span * weight / total_weight
-                split_rows.append((cursor, min(segment_end, finish), " ".join(group)))
-                cursor = finish
-            rows = split_rows
-            print(
-                f"Whisper returned one scene-level segment; split transcript into {len(rows)} "
-                "short caption beats with proportional timing.",
-                flush=True,
-            )
+    original_segment_count = len(rows)
+    rows = split_timed_subtitle_rows(rows, narration, max_words=6)
+    if not rows:
+        raise RuntimeError(
+            f"Whisper returned too few/invalid caption beats for scene {scene_no}; "
+            "use the narration-aligned proportional fallback."
+        )
+    print(
+        f"Whisper caption segmentation: scene={scene_no}; "
+        f"{original_segment_count} ASR segment(s) -> {len(rows)} readable beats.",
+        flush=True,
+    )
 
     rows.sort(key=lambda item: item[0])
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
@@ -2946,8 +3043,8 @@ def _write_cloudflare_whisper_subtitles(
 
 
 def _write_proportional_subtitles(narration: str, duration: float, scene_no: int) -> None:
-    """Create conservative sentence-level subtitle timings if Whisper is rate-limited."""
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    """Create short, narration-aligned caption beats if Whisper is rate-limited."""
+    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
     if not phrases:
         raise RuntimeError(f"Cannot create subtitle timings for empty scene {scene_no}.")
     gap = min(0.12, duration / max(20, len(phrases) * 10))
