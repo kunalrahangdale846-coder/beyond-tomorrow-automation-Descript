@@ -1,3 +1,4 @@
+import io
 import tempfile
 import unittest
 import render_video
@@ -26,6 +27,8 @@ from render_video import (
     openverse_tag_match_score,
     pixabay_tag_match_score,
     visual_query_variants,
+    visual_matches_narration,
+    pixabay_video,
     validate_cinematic_motion_coverage,
 )
 
@@ -629,6 +632,92 @@ class VisualSearchTests(unittest.TestCase):
             self.assertIn(3, render_video._NASA_PLUS_VIDEO_SCENES_USED)
 
         self.assertEqual((selected, kind), (clip, "video"))
+
+
+    def test_pixabay_video_slug_page_is_verified_from_the_real_item_url(self):
+        credit = {
+            "type": "Pixabay stock video",
+            "source": "Pixabay",
+            "creator": "SpaceMediaCreator",
+            "license": "Pixabay Content License",
+            "source_url": "https://pixabay.com/videos/spacewalk-astronaut-iss-123456/",
+        }
+        self.assertTrue(is_verified_pixabay_credit(credit))
+
+    def test_local_relevance_uses_visual_prompt_and_narration_tags(self):
+        credit = {
+            "type": "Pixabay stock video",
+            "source": "Pixabay",
+            "creator": "SpaceMediaCreator",
+            "source_url": "https://pixabay.com/videos/spacewalk-astronaut-123456/",
+            "notes": "Pixabay API tags: astronaut, spacewalk, connector, Anil, Menon, ammonia, line.",
+        }
+        shot = {
+            "search_query": "ISS maintenance",
+            "visual_prompt": "astronaut spacewalk connector",
+            "narration": "Anil Menon disconnects the ammonia line.",
+        }
+        self.assertGreaterEqual(local_source_relevance_score(credit, shot), 5)
+
+    def test_pixabay_video_rejects_360p_candidates_before_download(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "hits": [{
+                "id": 123456,
+                "user": "SpaceMediaCreator",
+                "pageURL": "https://pixabay.com/videos/spacewalk-astronaut-123456/",
+                "tags": "spacewalk, astronaut, ISS, pump",
+                "duration": 18,
+                "videos": {
+                    "large": {
+                        "url": "https://cdn.pixabay.com/video/spacewalk.mp4",
+                        "width": 640,
+                        "height": 360,
+                    }
+                },
+            }]
+        }
+        with (
+            patch("render_video.PIXABAY_API_KEY", "test-key"),
+            patch("render_video._PIXABAY_DISABLED_REASON", ""),
+            patch("render_video._PIXABAY_VIDEO_IDS_USED", set()),
+            patch("render_video._SESSION.get", return_value=response),
+            patch("render_video.safe_download") as download,
+        ):
+            result = pixabay_video("spacewalk astronaut ISS pump", 1, 1)
+        self.assertIsNone(result)
+        download.assert_not_called()
+
+    def test_video_frame_sampling_preserves_480p_short_edge_for_local_qa(self):
+        noise = Image.effect_noise((854, 480), 100).convert("RGB")
+        buffer = io.BytesIO()
+        noise.save(buffer, format="JPEG", quality=90)
+        process_result = Mock(stdout=buffer.getvalue())
+        credit = {
+            "type": "Pixabay stock video",
+            "filename": "candidate.mp4",
+            "source": "Pixabay",
+            "creator": "SpaceMediaCreator",
+            "license": "Pixabay Content License",
+            "source_url": "https://pixabay.com/videos/spacewalk-astronaut-123456/",
+            "notes": "Pixabay API tags: astronaut, spacewalk, ISS, pump, module, ammonia, connector.",
+        }
+        shot = {
+            "search_query": "ISS astronaut spacewalk pump module",
+            "visual_prompt": "astronaut outside ISS near pump module",
+            "narration": "Anil Menon disconnects the ammonia connector.",
+        }
+        with (
+            patch("render_video.media_duration", return_value=6.0),
+            patch("render_video.subprocess.run", return_value=process_result) as ffmpeg,
+            patch("render_video.AI_KEY", ""),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video.CREDITS", [credit]),
+        ):
+            accepted = visual_matches_narration(Path("candidate.mp4"), shot, 1, 1)
+        self.assertTrue(accepted)
+        self.assertIn("scale=854:-2", ffmpeg.call_args.args[0])
 
 if __name__ == "__main__":
     unittest.main()
