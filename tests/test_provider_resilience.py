@@ -54,6 +54,25 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         sleep.assert_not_called()
 
+    def test_repeated_connection_failures_open_account_breaker_for_all_models(self):
+        account, token = self.cloudflare_credentials()
+        with account, token, patch.object(
+            render_video._SESSION, "post",
+            side_effect=[requests.ConnectionError("network unreachable"), requests.ConnectionError("network unreachable")],
+        ) as post, patch("render_video.time.sleep") as sleep:
+            with self.assertRaises(render_video.AIProviderUnavailable):
+                render_video.cloudflare_post_with_retry(
+                    "@cf/test/network-model", {"text": "hello"}, (15, 180), "test request"
+                )
+            with self.assertRaises(render_video.AIProviderUnavailable):
+                render_video.cloudflare_post_with_retry(
+                    "@cf/another/network-model", {"prompt": "space"}, (15, 180), "test image"
+                )
+
+        self.assertEqual(post.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertIn("account/network connection unavailable", render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON)
+
     def test_temporary_429_honours_only_one_short_retry_not_long_retry_after(self):
         responses = [
             make_response(429, '{"errors":[{"message":"rate limit exceeded"}]}', {"Retry-After": "120"}),
