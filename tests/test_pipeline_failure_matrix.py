@@ -113,6 +113,11 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                 "NASA ISS astronaut spacewalk pump connector",
                 "NASA ISS external fluid line repair",
             ]),
+            # This test specifically exercises the emergency reconstruction branch.
+            # Curated Commons archives are an independent motion source and must be
+            # unavailable here so the fallback policy is tested deterministically.
+            patch("render_video.nasa_plus_spacewalk_video", return_value=None),
+            patch("render_video.iss_curated_archive_video", return_value=None),
             patch("render_video.visual_query_variants", return_value=["ISS astronaut pump connector"]),
             patch("render_video.nasa_video", return_value=None),
             patch("render_video.pixabay_video", return_value=None),
