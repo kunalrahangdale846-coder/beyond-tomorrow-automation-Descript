@@ -66,7 +66,7 @@ def is_gemini_authentication_error(error: Exception) -> bool:
     ))
 
 
-MIN_WORDS, MAX_WORDS = 125, 155
+MIN_WORDS, MAX_WORDS = 95, 110
 
 
 def make_genai_client() -> genai.Client:
@@ -314,13 +314,13 @@ def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
         },
     ]
     narrations = [
-        "On Christmas Eve, two astronauts worked outside the International Space Station on a repair vital to its cooling system.",
-        "NASA astronaut Anil Menon and Canadian astronaut Joshua Kutryk spent six hours and twenty minutes in the vacuum of space.",
-        "Their target was a failed pump module in an external loop that circulates ammonia to carry heat away from station systems.",
-        "They removed two of four fluid-line connections, but a stubborn positioning clamp blocked the next step, leaving another line attached.",
-        "The crew switched tasks, disconnected three electrical connectors, loosened bolts on both pump modules, and moved an adjustable grapple bar.",
-        "Engineers will study the astronauts’ photos and plan another attempt; the spare pump has not been installed yet.",
-        "NASA says the next spacewalk is no earlier than December twenty-seventh. The station's other cooling loop remains operating, but the pump swap is unfinished.",
+        "On Christmas Eve, two astronauts worked outside the station to prepare a vital cooling-system repair.",
+        "Anil Menon and Joshua Kutryk spent six hours and twenty minutes in space.",
+        "They targeted a failed pump in an ammonia loop that carries heat away.",
+        "Two of four fluid lines came free, but a stuck clamp blocked another connection.",
+        "The crew disconnected three cables, loosened pump bolts, and moved a grapple bar.",
+        "Engineers will review the photos; the spare pump has not been installed.",
+        "NASA plans another spacewalk no earlier than December twenty-seventh; the station's other cooling loop still operates.",
     ]
     captions = [
         "A REPAIR IN ORBIT", "TWO ASTRONAUTS OUTSIDE", "THE COOLING LOOP",
@@ -589,13 +589,13 @@ def validate_script(data: dict[str, Any]) -> int:
 def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
     """A researched, topic-specific storyboard for the Hubble Type Ia supernova story."""
     narrations = [
-        "Look closely: Hubble’s new image places a tiny blue supernova beside the spiral galaxy ESO 480-G11, almost lost in the galaxy’s glow.",
-        "That point of light is supernova 2023ONO, a Type Ia explosion from a binary system containing a white dwarf.",
-        "Hubble is observing around one hundred Type Ia supernovae in ultraviolet, visible, and infrared light to compare their colors across wavelengths.",
-        "Why three kinds of light? Dust in a distant galaxy can dim and redden a supernova, hiding its true brightness.",
-        "Astronomers compare observations before and after the supernova fades, subtracting the galaxy’s glow to isolate the explosion’s light more accurately.",
-        "Once its true brightness is known, a Type Ia supernova becomes a standard candle: a tool for estimating cosmic distance.",
-        "Those distances help measure the Hubble constant, revealing how quickly the universe expands—and why every new measurement matters.",
+        "Hubble spotted a faint blue supernova beside the distant spiral galaxy ESO 480-G11.",
+        "It is 2023ONO, a Type Ia explosion involving a compact binary white dwarf system.",
+        "Hubble is studying about one hundred such supernovae in ultraviolet, visible, and infrared light.",
+        "The goal is comparing their colours and brightness consistently across different wavelengths of light.",
+        "Cosmic dust can dim and redden distant light, hiding a supernova's true measured brightness.",
+        "Astronomers compare images before and after the explosion fades, isolating the supernova's light.",
+        "That calibrated brightness makes Type Ia supernovae standard candles for measuring cosmic distances across the universe.",
     ]
     captions = [
         "THE BLUE DOT", "A TYPE IA SUPERNOVA", "THREE LIGHT BANDS",
@@ -707,13 +707,13 @@ def _build_hubble_supernova_fallback(topic: str) -> dict[str, Any]:
 def _build_roman_first_images_fallback(topic: str) -> dict[str, Any]:
     """Specific, NASA-sourced fallback storyboard for Roman's December 2026 first images."""
     narrations = [
-        "Seven first images from NASA’s Roman telescope reveal a new kind of cosmic survey: enormous sky views packed with detail.",
-        "Its Carina Nebula mosaic contains about a billion pixels, captured in just nine hours across a region rich with newborn stars.",
-        "Roman also sees distant galaxy clusters, where hundreds of galaxies trace the universe’s vast cosmic web and its hidden dark matter.",
-        "The secret is its field of view: Roman sees at least a hundred times more sky than Hubble at comparable sharpness.",
-        "A mosaic of the Milky Way’s core contains roughly three hundred million stars, creating a time-lapse laboratory for changing objects.",
-        "One coronagraph test even suppresses a bright star’s glare, demonstrating technology designed to help reveal much fainter orbiting worlds.",
-        "These are commissioning images, not the full survey. Roman’s coming observations could transform how we study dark energy and distant planets.",
+        "NASA's Roman telescope has released seven first images, previewing a powerful cosmic survey.",
+        "Its Carina Nebula mosaic packs about a billion pixels into just nine hours.",
+        "Roman also reveals distant galaxy clusters tracing the cosmic web and dark matter.",
+        "Its wide field captures at least a hundred times more sky than Hubble at similar sharpness.",
+        "A Milky Way core mosaic contains roughly three hundred million stars to track changing objects.",
+        "A coronagraph test suppressed a bright star's glare to reveal faint surrounding light.",
+        "These commissioning images preview surveys of dark energy, galaxies, and distant planets.",
     ]
     captions = [
         "SEVEN FIRST VIEWS", "A BILLION PIXELS", "THE COSMIC WEB",
@@ -799,13 +799,13 @@ def _build_roman_first_images_fallback(topic: str) -> dict[str, Any]:
 def _build_little_red_dots_fallback(topic: str) -> dict[str, Any]:
     """NASA-primary-source editorial storyboard about Webb's QSO1 Little Red Dot result."""
     narrations = [
-        "Webb’s images are full of tiny red lights from the early universe. Astronomers call many of them Little Red Dots.",
-        "They are compact, unusually red objects seen when the cosmos was young. Their true nature has been a puzzle.",
-        "One example, QSO1, sits behind the galaxy cluster Abell 2744. The cluster’s gravity magnifies it and makes three images.",
-        "Webb’s NIRSpec instrument mapped gas moving around QSO1. Blue and orange regions show gas moving toward us and away.",
-        "The pattern reveals orderly, Keplerian rotation around a central point: evidence for a black hole weighing about fifty million Suns.",
-        "That black hole makes up at least two-thirds of QSO1’s measured mass, an astonishing proportion compared with nearby galaxies.",
-        "One object cannot explain every red dot. Webb’s next observations will test how these strange early black holes and galaxies formed.",
+        "Webb sees tiny red lights in the early universe, nicknamed Little Red Dots by astronomers.",
+        "These compact, unusually red objects remain a fascinating puzzle to astronomers studying the young cosmos.",
+        "One, QSO1, lies behind Abell 2744, whose gravity creates three magnified images.",
+        "Webb mapped hydrogen gas moving around it, revealing motion toward and away from us.",
+        "That pattern shows orderly rotation around a central black hole of fifty million Suns.",
+        "The black hole holds at least two-thirds of QSO1's measured mass, an unusually large share.",
+        "One object cannot explain every red dot; more Webb observations must test this emerging idea.",
     ]
     captions = [
         "THE LITTLE RED DOTS", "A COSMIC MYSTERY", "ONE DOT, THREE IMAGES",
@@ -946,13 +946,13 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
     topic_core = " ".join(topic_terms[:3])
     source_records = sources or []
     narrations = [
-        f"Here is the surprising question behind {topic_phrase}: what does the new evidence actually show, and what is still unknown?",
-        f"Researchers are examining {topic_core} with measurements that can be checked, compared, and repeated.",
-        f"The key is watching the real process: how {topic_core} behaves, changes, or interacts under measurable conditions.",
-        "Different instruments reveal different parts of the same process, so one image or measurement is never the whole story.",
-        "When independent observations agree, confidence improves. When they differ, scientists test the assumptions and improve the experiment.",
-        "There are still limits: instruments have uncertainty, samples can be incomplete, and a promising result needs careful testing.",
-        f"The next breakthrough will come from better evidence about {topic_core}, not from the loudest headline. Follow Beyond Tomorrow.",
+        f"Here is the question behind {topic_phrase}: what does the evidence show, and what remains unknown?",
+        f"Researchers examine {topic_core} through measurements that can be checked and repeated.",
+        f"The key is observing how {topic_core} behaves, changes, or interacts under measurable conditions.",
+        "Different instruments reveal different parts of the process; no single image tells the whole story.",
+        "When observations agree, confidence grows; when they differ, scientists test their assumptions.",
+        "Every result has limits: instruments have uncertainty, samples can be incomplete, and findings need testing.",
+        f"The next breakthrough depends on better evidence about {topic_core}, not the loudest headline. Follow Beyond Tomorrow.",
     ]
     captions = [
         "THE BIG QUESTION", "WHAT RESEARCH SHOWS", "WATCH THE PROCESS",
@@ -1052,7 +1052,7 @@ You are the science documentary writer and storyboard director for Beyond Tomorr
 Create one original, accurate, highly engaging vertical science documentary short.
 
 TOPIC: {topic}
-TARGET LENGTH: 125-155 spoken words, approximately one minute.
+TARGET LENGTH: 95-110 spoken words, approximately 60-72 seconds with natural phrase pauses.
 STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
 
@@ -1067,10 +1067,10 @@ STORY RULES:
 - Do not state a paper proves more than its abstract supports.
 - Each factual scene must include a fact_note and the relevant source title/URL.
 - Do not invent statistics, dates, scientists, experiments or quotations.
-- Total spoken narration must be 130-150 words.
-- Each of the 7 scenes must contain approximately 19-22 spoken words.
+- Total spoken narration must be 95-110 words.
+- Each of the 7 scenes must contain approximately 12-17 spoken words.
 - Count narration words carefully before returning JSON.
-- Never return a short or incomplete narration.
+- Never pad the narration to reach an arbitrary length; every sentence must advance the story.
 - Captions must be 2-5 short words, not full sentences.
 - Make both shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
@@ -1169,8 +1169,8 @@ TOPIC: {topic}
 STRICT REQUIREMENTS:
 - Exactly 7 scenes.
 - Exactly 2 distinct shots per scene.
-- Total narration: 130-150 words.
-- Each scene: approximately 19-22 spoken words.
+- Total narration: 95-110 words.
+- Each scene: approximately 12-17 spoken words.
 - Preserve the required JSON schema.
 - Every scene needs narration, delivery, caption, visual_direction,
   fact_note and two shots.
