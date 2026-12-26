@@ -967,6 +967,8 @@ class VisualSearchTests(unittest.TestCase):
             )
         ffprobe.assert_called_once()
         self.assertIn("-rw_timeout", ffprobe.call_args.args[0])
+        self.assertIn("-user_agent", ffprobe.call_args.args[0])
+        self.assertIn("-referer", ffprobe.call_args.args[0])
 
     def test_remote_video_excerpt_makes_portrait_six_second_h264_clip(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -994,6 +996,8 @@ class VisualSearchTests(unittest.TestCase):
             self.assertEqual(command[command.index("-ss") + 1], "42.500")
             self.assertEqual(command[command.index("-t") + 1], "6.000")
             self.assertIn("libx264", command)
+            self.assertIn("-user_agent", command)
+            self.assertIn("-referer", command)
             self.assertIn("overlay=(W-w)/2:(H-h)/2", command[command.index("-filter_complex") + 1])
 
     def test_remote_video_excerpt_clamps_seek_to_end_of_short_source(self):
@@ -1017,6 +1021,136 @@ class VisualSearchTests(unittest.TestCase):
                     42.0,
                 )
             self.assertEqual(commands[0][commands[0].index("-ss") + 1], "35.950")
+
+
+    def test_remote_video_duration_upgrades_allowlisted_http_nasa_asset_url(self):
+        with patch(
+            "render_video.subprocess.run",
+            return_value=Mock(stdout="31.5\n"),
+        ) as ffprobe:
+            self.assertAlmostEqual(
+                remote_video_duration(
+                    "http://images-assets.nasa.gov:80/video/example_720p.mp4"
+                ),
+                31.5,
+            )
+        command = ffprobe.call_args.args[0]
+        self.assertEqual(
+            command[-1],
+            "https://images-assets.nasa.gov/video/example_720p.mp4",
+        )
+        self.assertIn("-user_agent", command)
+
+    def test_remote_video_url_rejects_spoofed_hosts_credentials_and_unusual_ports(self):
+        invalid_urls = (
+            "https://upload.wikimedia.org.evil.example/video.webm",
+            "https://upload.wikimedia.org@evil.example/video.webm",
+            "https://user@upload.wikimedia.org/video.webm",
+            "https://upload.wikimedia.org:444/video.webm",
+            "ftp://upload.wikimedia.org/video.webm",
+        )
+        with patch("render_video.subprocess.run") as ffprobe:
+            for url in invalid_urls:
+                with self.subTest(url=url):
+                    with self.assertRaises(ValueError):
+                        remote_video_duration(url)
+            ffprobe.assert_not_called()
+
+    def test_safe_download_rejects_declared_oversized_file_before_streaming(self):
+        response = Mock()
+        response.headers = {"Content-Length": "4096"}
+        response.raise_for_status.return_value = None
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "too-large.webm"
+            with patch.object(render_video._SESSION, "get", return_value=response) as get:
+                with self.assertRaisesRegex(ValueError, "above the 1,024 byte download limit"):
+                    render_video.safe_download(
+                        "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                        target,
+                        max_bytes=1024,
+                        headers={"Referer": "https://commons.wikimedia.org/"},
+                    )
+            get.assert_called_once_with(
+                "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                stream=True,
+                timeout=(8, 15),
+                headers={"Referer": "https://commons.wikimedia.org/"},
+            )
+            response.iter_content.assert_not_called()
+            response.close.assert_called_once()
+            self.assertFalse(target.exists())
+
+    def test_remote_video_excerpt_recovers_commons_403_with_bounded_local_download(self):
+        commands = []
+        download_calls = []
+
+        def fake_run(command):
+            commands.append(command)
+            source = command[command.index("-i") + 1]
+            if str(source).startswith("https://upload.wikimedia.org/"):
+                raise RuntimeError("remote server returned HTTP 403")
+            Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(command[-1]).write_bytes(b"valid H264 portrait excerpt" * 1200)
+
+        def fake_download(url, target, **kwargs):
+            download_calls.append((url, target, kwargs))
+            target.write_bytes(b"bounded Commons source bytes" * 3000)
+            return target
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "assets" / "portrait.mp4"
+            with (
+                patch("render_video.run", side_effect=fake_run),
+                patch("render_video.safe_download", side_effect=fake_download),
+                patch("render_video.media_duration", return_value=6.0),
+            ):
+                result = render_remote_video_excerpt(
+                    "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                    target,
+                    42.5,
+                    358.3,
+                )
+
+            self.assertEqual(result, target)
+            self.assertTrue(target.is_file())
+            self.assertEqual(len(commands), 2)
+            self.assertIn("-referer", commands[0])
+            self.assertEqual(
+                commands[0][commands[0].index("-referer") + 1],
+                "https://commons.wikimedia.org/",
+            )
+            self.assertIn("-user_agent", commands[0])
+            self.assertEqual(len(download_calls), 1)
+            url, downloaded_path, kwargs = download_calls[0]
+            self.assertIn("upload.wikimedia.org", url)
+            self.assertEqual(kwargs["max_bytes"], 80_000_000)
+            self.assertEqual(kwargs["max_seconds"], 45)
+            self.assertEqual(kwargs["headers"]["Referer"], "https://commons.wikimedia.org/")
+            self.assertFalse(downloaded_path.exists())
+            self.assertTrue(Path(commands[1][commands[1].index("-i") + 1]).name.startswith(".portrait.source"))
+
+    def test_remote_video_excerpt_fails_closed_when_commons_fallback_is_oversized(self):
+        def fail_remote(command):
+            raise RuntimeError("remote server returned HTTP 403")
+
+        def oversized_download(url, target, **kwargs):
+            raise ValueError("Asset exceeds 80,000,000 byte download limit")
+
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "portrait.mp4"
+            with (
+                patch("render_video.run", side_effect=fail_remote),
+                patch("render_video.safe_download", side_effect=oversized_download),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "bounded local-download fallback also failed"):
+                    render_remote_video_excerpt(
+                        "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+                        target,
+                        42.5,
+                        358.3,
+                    )
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(directory).glob("*.source.*")), [])
 
     def test_curated_archive_video_has_public_domain_item_credit_and_historical_disclosure(self):
         with tempfile.TemporaryDirectory() as directory:
