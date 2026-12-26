@@ -52,6 +52,8 @@ _NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
 _NASA_PLUS_VIDEO_COUNT = 0
 _NASA_PLUS_VIDEO_SCENES_USED: set[int] = set()
 _ISS_MOTION_SCENES_USED: set[int] = set()
+_ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED: set[str] = set()
+_ISS_ARCHIVE_SOURCE_IDS_USED: set[str] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -110,6 +112,89 @@ def media_duration(path: Path) -> float:
     if not math.isfinite(value) or value <= 0:
         raise RuntimeError(f"Invalid media duration: {path}")
     return value
+
+
+def remote_video_duration(url: str) -> float:
+    """Probe a trusted NASA/Wikimedia source directly without downloading its full media file."""
+    parsed = urlparse(str(url).strip())
+    host = parsed.netloc.lower()
+    trusted = (
+        host == "upload.wikimedia.org"
+        or host == "images-assets.nasa.gov"
+        or host.endswith(".nasa.gov")
+    )
+    if parsed.scheme != "https" or not trusted:
+        raise ValueError(f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}")
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-rw_timeout", "20000000",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", url,
+        ],
+        check=True, capture_output=True, text=True, timeout=35,
+    )
+    duration = float(result.stdout.strip())
+    if not math.isfinite(duration) or not 2 <= duration <= 4 * 60 * 60:
+        raise ValueError(f"Remote video has an invalid/unsupported duration: {duration!r}")
+    return duration
+
+
+def render_remote_video_excerpt(
+    url: str,
+    target: Path,
+    start_seconds: float,
+    source_duration: float | None = None,
+) -> Path:
+    """Stream only a six-second clip; preserve motion and compose it for a portrait Short."""
+    parsed = urlparse(str(url).strip())
+    host = parsed.netloc.lower()
+    trusted = (
+        host == "upload.wikimedia.org"
+        or host == "images-assets.nasa.gov"
+        or host.endswith(".nasa.gov")
+    )
+    if parsed.scheme != "https" or not trusted:
+        raise ValueError(f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}")
+    duration = source_duration if source_duration is not None else remote_video_duration(url)
+    if not math.isfinite(duration) or duration < 2:
+        raise ValueError(f"Remote video is too short to excerpt: {duration!r}")
+    start = max(0.0, min(float(start_seconds), max(0.0, duration - 6.05)))
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    # The moving source fills the entire 9:16 frame as a softened background;
+    # a larger sharp crop of the same source remains prominent in the centre.
+    vertical_filter = (
+        "[0:v]split=2[background][foreground];"
+        "[background]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,boxblur=34:18,eq=brightness=-0.28:saturation=0.82[back];"
+        "[foreground]scale=1080:1320:force_original_aspect_ratio=increase,"
+        "crop=1080:1320[front];"
+        "[back][front]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[out]"
+    )
+    try:
+        run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start:.3f}",
+            "-rw_timeout", "20000000",
+            "-user_agent", "BeyondTomorrowScienceVideo/3.0",
+            "-i", url,
+            "-t", "6.000",
+            "-map", "0:v:0", "-an",
+            "-filter_complex", vertical_filter,
+            "-map", "[out]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            str(target),
+        ])
+        if not target.is_file() or target.stat().st_size < 18_000:
+            raise RuntimeError("Remote video excerpt is missing or unexpectedly small.")
+        actual = media_duration(target)
+        if not 5.0 <= actual <= 6.5:
+            raise RuntimeError(f"Remote video excerpt must be about six seconds; found {actual:.2f}s.")
+        return target
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
 
 
 def add_credit(kind: str, filename: str, source: str, creator: str, license_text: str, url: str, notes: str = "") -> None:
@@ -707,21 +792,21 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 def nasa_video(
     query: str, scene_no: int, shot_no: int, context_only: bool = False
 ) -> Path | None:
-    """Find relevant NASA video and try smaller encodes when the highest rendition is oversized."""
+    """Search NASA video metadata and stream a bounded, quality-reviewable excerpt."""
     global _NASA_DISABLED_REASON
     if _NASA_DISABLED_REASON:
         return None
-    max_download_bytes = 45_000_000
     try:
         response = _SESSION.get(
             "https://images-api.nasa.gov/search",
-            params={"q": query, "media_type": "video", "page_size": 12},
+            params={"q": query, "media_type": "video", "page_size": 18},
             timeout=(6, 12),
         )
         response.raise_for_status()
-        items = response.json().get("collection", {}).get("items", [])
+        payload = response.json()
+        items = payload.get("collection", {}).get("items", []) if isinstance(payload, dict) else []
         attempted_variants = 0
-        for item in items[:8]:
+        for item in items[:12]:
             metadata = (item.get("data") or [{}])[0]
             nasa_id = str(metadata.get("nasa_id") or "").strip()
             if not nasa_id or nasa_id in _NASA_VIDEO_IDS_USED:
@@ -743,7 +828,7 @@ def nasa_video(
                 if not isinstance(url, str):
                     continue
                 clean_url = url.split("?", 1)[0].lower()
-                if not clean_url.endswith((".mp4", ".mov")):
+                if not clean_url.endswith((".mp4", ".mov", ".webm")):
                     continue
                 if "~orig" in clean_url or "_orig." in clean_url or url in seen_urls:
                     continue
@@ -760,24 +845,23 @@ def nasa_video(
 
             path = ASSETS / f"nasa_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             for resolution, candidate in variants[:4]:
-                if attempted_variants >= 8:
+                if attempted_variants >= 10:
                     return None
                 attempted_variants += 1
                 try:
-                    safe_download(
-                        candidate, path,
-                        max_bytes=max_download_bytes,
-                        max_seconds=18,
-                        timeout=(6, 12),
+                    source_duration = remote_video_duration(candidate)
+                    fractions = (0.14, 0.31, 0.49, 0.67, 0.82)
+                    fraction_index = (
+                        (scene_no - 1) * 2 + shot_no - 1 + attempted_variants
+                    ) % len(fractions)
+                    start = max(
+                        0.0,
+                        min(source_duration - 6.05, source_duration * fractions[fraction_index]),
                     )
-                    duration = media_duration(path)
-                    if not 2 <= duration <= 90:
-                        raise ValueError(
-                            f"NASA clip duration {duration:.2f}s is outside the 2-90 second range"
-                        )
+                    render_remote_video_excerpt(candidate, path, start, source_duration)
                     context_note = (
                         " Illustrative archive/context B-roll only; not evidence of the named astronaut, "
-                        "the December 2026 event, or the exact repair unless verified on the NASA item page."
+                        "the December 2026 event, or the exact repair unless verified on this NASA item page."
                         if context_only else ""
                     )
                     add_credit(
@@ -787,12 +871,13 @@ def nasa_video(
                         f"https://images.nasa.gov/details/{nasa_id}",
                         f"NASA library title: {metadata.get('title', '')}. "
                         f"{str(metadata.get('description', ''))[:500]} "
-                        f"Matched query terms for: {query}. Selected NASA video rendition: "
-                        f"{resolution or 'unspecified'}p.{context_note}",
+                        f"Matched query terms for: {query}. Streamed a six-second excerpt beginning "
+                        f"at {start:.1f}s from a {source_duration:.1f}s source; output is portrait H.264.{context_note}",
                     )
                     _NASA_VIDEO_IDS_USED.add(nasa_id)
                     print(
                         f"NASA VIDEO READY: {path} | {metadata.get('title', '')} | "
+                        f"source={source_duration:.1f}s | excerpt={start:.1f}s | "
                         f"rendition={resolution or 'unspecified'}p"
                         + (" | contextual archive" if context_only else ""),
                         flush=True,
@@ -801,7 +886,7 @@ def nasa_video(
                 except Exception as exc:
                     path.unlink(missing_ok=True)
                     print(
-                        f"NASA video rendition {resolution or 'unspecified'}p skipped: {exc}",
+                        f"NASA video excerpt/rendition {resolution or 'unspecified'}p skipped: {exc}",
                         flush=True,
                     )
                     if _http_status_code(exc) == 429 or "429" in str(exc):
@@ -2591,7 +2676,7 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
 
 
 def iss_spacewalk_context_visual_queries(shot: dict) -> list[str]:
-    """Return broad but visually concrete searches for clearly labelled contextual archive B-roll."""
+    """Return concrete contextual archive searches; exterior hardware outranks generic crew language."""
     combined = " ".join([
         str(shot.get("search_query", "")),
         str(shot.get("visual_prompt", "")),
@@ -2602,15 +2687,19 @@ def iss_spacewalk_context_visual_queries(shot: dict) -> list[str]:
             "NASA mission control flight controllers console",
             "spaceflight operations control room NASA",
         ]
+    if any(term in combined for term in (
+        "radiator", "cooling loop", "ammonia", "thermal control", "pump",
+        "connector", "fluid line", "grapple bar", "truss", "handrail",
+        "electrical cable", "external maintenance",
+    )):
+        return [
+            "NASA astronaut ISS exterior EVA maintenance truss",
+            "International Space Station spacewalk astronaut working outside Earth",
+        ]
     if any(term in combined for term in ("airlock", "spacesuit", "prepare", "crew")):
         return [
             "astronaut preparing for spacewalk inside ISS airlock",
             "NASA astronaut spacesuit spacewalk preparation",
-        ]
-    if any(term in combined for term in ("radiator", "cooling loop", "ammonia", "thermal control", "pump")):
-        return [
-            "ISS astronaut spacewalk external station maintenance",
-            "International Space Station external truss astronaut EVA Earth",
         ]
     return [
         "NASA astronaut performing spacewalk outside International Space Station",
@@ -2619,7 +2708,7 @@ def iss_spacewalk_context_visual_queries(shot: dict) -> list[str]:
 
 
 def iss_spacewalk_context_visual_brief(shot: dict) -> str:
-    """Describe what a contextual clip may truthfully illustrate without claiming a person's identity."""
+    """Describe contextual archive imagery without claiming a named person or exact event."""
     combined = " ".join([
         str(shot.get("search_query", "")),
         str(shot.get("visual_prompt", "")),
@@ -2627,10 +2716,14 @@ def iss_spacewalk_context_visual_brief(shot: dict) -> str:
     ]).lower()
     if any(term in combined for term in ("mission control", "flight controller", "ground team", "engineer")):
         subject = "NASA mission control staff monitoring a spaceflight or ISS operation at control-room consoles"
+    elif any(term in combined for term in (
+        "radiator", "cooling loop", "ammonia", "thermal control", "pump",
+        "connector", "fluid line", "grapple bar", "truss", "handrail",
+        "electrical cable", "external maintenance",
+    )):
+        subject = "an astronaut outside the International Space Station during an EVA, near external station structure or maintenance equipment"
     elif any(term in combined for term in ("airlock", "spacesuit", "prepare", "crew")):
         subject = "an astronaut preparing a spacesuit or working inside an ISS airlock before an EVA"
-    elif any(term in combined for term in ("radiator", "cooling loop", "ammonia", "thermal control", "pump", "connector", "fluid line")):
-        subject = "an astronaut outside the International Space Station during an EVA, near external station structure or maintenance equipment"
     else:
         subject = "an astronaut performing an EVA outside the International Space Station, with the station structure or Earth visible"
     return (
@@ -2640,6 +2733,140 @@ def iss_spacewalk_context_visual_brief(shot: dict) -> str:
         "Accept only footage that visibly shows the described ISS/spaceflight activity; reject launches, "
         "generic space backgrounds, unrelated spacecraft, studio presenters, and unrelated locations."
     )
+
+
+def is_iss_archive_motion_eligible(shot: dict) -> bool:
+    """Use historical ISS EVA footage only for exterior-work beats, never portraits or control-room scenes."""
+    brief = iss_spacewalk_context_visual_brief(shot).lower()
+    return (
+        "astronaut outside the international space station during an eva" in brief
+        or "astronaut performing an eva outside the international space station" in brief
+    )
+
+
+_ISS_ARCHIVE_VIDEO_SOURCES = {
+    "iss48_adapter": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/2/20/ISS-48_EVA_-_International_Docking_Adapter_2_installation.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:ISS-48_EVA_-_International_Docking_Adapter_2_installation.webm",
+        "title": "ISS-48 EVA — International Docking Adapter 2 installation",
+        "creator": "NASA / Space to Ground / Gary Jordan",
+        "duration": 42.0,
+        "date": "2016-08-19",
+        "description": "Two astronauts installed a new commercial crew port during a spacewalk outside the International Space Station.",
+    },
+    "spacewalk41_action_cam": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/4/44/Action_Cam_Footage_from_U.S._Spacewalk_-41.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:Action_Cam_Footage_from_U.S._Spacewalk_-41.webm",
+        "title": "Action Cam Footage from U.S. Spacewalk 41",
+        "creator": "NASA Johnson",
+        "duration": 621.0,
+        "date": "2017-03-30",
+        "description": "NASA astronaut Peggy Whitson records an ISS spacewalk with cable and electrical-connection work on the station exterior.",
+    },
+    "spacewalk81_animation": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/4/49/U_S_Spacewalk_81_Animation_-_Nov_14%2C_2022_%28jsc2022m000268_U_S_Spacewalk_81_Animation_221114%29.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:U_S_Spacewalk_81_Animation_-_Nov_14,_2022_(jsc2022m000268_U_S_Spacewalk_81_Animation_221114).webm",
+        "title": "U.S. Spacewalk 81 Animation",
+        "creator": "NASA Johnson Space Center",
+        "duration": 358.3,
+        "date": "2022-11-15",
+        "description": "NASA astronauts conduct an ISS spacewalk to erect a bracket on the station truss for a future roll-out solar array.",
+    },
+    "spacewalk90_animation": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/f/fa/U._S._Spacewalk_90_Animation.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:U._S._Spacewalk_90_Animation.webm",
+        "title": "U.S. Spacewalk 90 Animation",
+        "creator": "NASA Johnson",
+        "duration": 476.0,
+        "date": "2023-10-06",
+        "description": "NASA and ESA astronauts leave the ISS Quest airlock for exterior sample collection and camera-replacement maintenance.",
+    },
+    "spacewalk94_animation": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/9/97/U_S_Spacewalk_94_Animation_%E2%80%93_January_6%2C_2026_%28jsc2026m000001%29.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:U_S_Spacewalk_94_Animation_-_January_6,_2026_(jsc2026m000001).webm",
+        "title": "U.S. Spacewalk 94 Animation",
+        "creator": "NASA Johnson Space Center",
+        "duration": 175.0,
+        "date": "2026-01-06",
+        "description": "NASA astronauts prepare an ISS power channel for future roll-out solar arrays and collect exterior samples.",
+    },
+}
+
+
+def iss_archive_source_order(shot: dict) -> list[str]:
+    """Prioritize archived NASA EVA clips by the physical maintenance task being illustrated."""
+    combined = " ".join([
+        str(shot.get("search_query", "")),
+        str(shot.get("visual_prompt", "")),
+        str(shot.get("narration", "")),
+    ]).lower()
+    if any(term in combined for term in ("cable", "electrical", "connector", "fluid line", "pump")):
+        preferred = [
+            "spacewalk41_action_cam", "iss48_adapter",
+            "spacewalk94_animation", "spacewalk81_animation", "spacewalk90_animation",
+        ]
+    elif any(term in combined for term in ("solar array", "power channel", "radiator", "truss")):
+        preferred = [
+            "spacewalk94_animation", "spacewalk81_animation",
+            "spacewalk41_action_cam", "spacewalk90_animation", "iss48_adapter",
+        ]
+    elif any(term in combined for term in ("camera", "sample", "microorganism")):
+        preferred = [
+            "spacewalk90_animation", "spacewalk41_action_cam",
+            "spacewalk81_animation", "spacewalk94_animation", "iss48_adapter",
+        ]
+    else:
+        preferred = [
+            "spacewalk41_action_cam", "spacewalk81_animation",
+            "spacewalk90_animation", "spacewalk94_animation", "iss48_adapter",
+        ]
+    return preferred
+
+
+def iss_archive_segment_start(source_id: str, scene_no: int, shot_no: int) -> float:
+    """Choose deterministic, distinct excerpts while staying inside each source duration."""
+    source = _ISS_ARCHIVE_VIDEO_SOURCES[source_id]
+    duration = float(source["duration"])
+    fractions = (0.16, 0.34, 0.53, 0.72, 0.84)
+    index = ((max(1, scene_no) - 1) * 2 + max(1, shot_no) - 1) % len(fractions)
+    return max(0.0, min(duration - 6.05, duration * fractions[index]))
+
+
+def iss_curated_archive_video(source_id: str, scene_no: int, shot_no: int) -> Path | None:
+    """Stream a six-second excerpt from a reviewed NASA ISS EVA archive source."""
+    source = _ISS_ARCHIVE_VIDEO_SOURCES.get(source_id)
+    if not source:
+        return None
+    target = ASSETS / f"iss_archive_{source_id}_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    try:
+        start = iss_archive_segment_start(source_id, scene_no, shot_no)
+        render_remote_video_excerpt(
+            str(source["url"]), target, start, float(source["duration"])
+        )
+        add_credit(
+            "Wikimedia Commons NASA ISS archival video",
+            target.name,
+            "Wikimedia Commons",
+            str(source["creator"]),
+            "Public domain — NASA-created U.S. Government work (PD-USGov) as identified on the linked Commons item page; NASA logo/insignia restrictions may apply.",
+            str(source["page"]),
+            (
+                f"{source['title']} ({source['date']}). {source['description']} "
+                f"Six-second excerpt beginning at {start:.1f}s from a different historical EVA. "
+                "Contextual archive B-roll only; not the December 2026 U.S. Spacewalk 102 event, "
+                "not Anil Menon or Joshua Kutryk, and not evidence of the exact pump/connector repair."
+            ),
+        )
+        print(
+            f"CURATED NASA ISS ARCHIVE VIDEO READY: {target.name} | "
+            f"source={source_id} | offset={start:.1f}s | 6s portrait cut",
+            flush=True,
+        )
+        return target
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        print(f"Curated NASA ISS archive {source_id} unavailable: {str(exc)[:240]}", flush=True)
+        return None
 
 
 
@@ -2800,7 +3027,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=15_000),
+                http_options=types.HttpOptions(timeout=30_000),
             )
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
@@ -2847,7 +3074,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 )
                 malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
                 timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
-                if attempt == 0 and not exhausted_quota and not timed_out and (transient or malformed):
+                if attempt == 0 and not exhausted_quota and (transient or timed_out or malformed):
                     delay = 1
                     print(
                         f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
@@ -3301,6 +3528,40 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 ),
                 "visual_role": "contextual_archive",
             }
+            # Use item-reviewed NASA EVA archive files when the exact live event stream or
+            # current mission clip is unavailable. These are historical contextual B-roll only.
+            if (
+                is_iss_archive_motion_eligible(shot)
+                and scene_no not in _ISS_MOTION_SCENES_USED
+                and len(_ISS_MOTION_SCENES_USED) < 5
+            ):
+                for source_id in iss_archive_source_order(shot):
+                    if (
+                        source_id in _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED
+                        or source_id in _ISS_ARCHIVE_SOURCE_IDS_USED
+                    ):
+                        continue
+                    _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED.add(source_id)
+                    candidate = iss_curated_archive_video(source_id, scene_no, shot_no)
+                    if not candidate:
+                        continue
+                    if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
+                        _ISS_ARCHIVE_SOURCE_IDS_USED.add(source_id)
+                        _ISS_MOTION_SCENES_USED.add(scene_no)
+                        shot["visual_role"] = "contextual_archive"
+                        print(
+                            f"ISS CURATED NASA ARCHIVE MOTION PASS scene {scene_no} shot {shot_no}: "
+                            f"{source_id} ({candidate.name})",
+                            flush=True,
+                        )
+                        return candidate, "video"
+                    print(
+                        f"Rejected curated NASA archive footage after contextual visual QA: "
+                        f"{source_id} ({candidate.name})",
+                        flush=True,
+                    )
+                    discard_visual(candidate)
+
             for query in context_queries:
                 candidate = nasa_video(query, scene_no, shot_no, context_only=True)
                 if candidate:
