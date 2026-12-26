@@ -3330,9 +3330,82 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
     media_duration(destination)
 
 
-async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
+def _voice_provider_for_asset(path: Path) -> str:
+    records = [
+        item for item in CREDITS
+        if item.get("filename") == path.name
+        and item.get("type") in {"AI-generated human-style narration", "AI text-to-speech narration"}
+    ]
+    if len(records) != 1:
+        raise RuntimeError(
+            f"Expected exactly one narration-provider credit for {path.name}; found {len(records)}."
+        )
+    source = str(records[0].get("source", "")).lower()
+    if "deepgram" in source and "cloudflare" in source:
+        return "Cloudflare Deepgram Aura-2"
+    if "microsoft edge tts" in source:
+        return "Microsoft Edge TTS"
+    raise RuntimeError(f"Unrecognised narration provider for {path.name}: {records[0].get('source')}")
+
+
+async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
+    """Generate all narration first and enforce one provider across the complete Short."""
+    tracks: list[Path] = []
+    for scene_no, scene in enumerate(scenes, 1):
+        print(f"VOICE PREPARE: scene {scene_no}/{len(scenes)}", flush=True)
+        tracks.append(await create_voice(scene, scene_no))
+
+    providers = {_voice_provider_for_asset(path) for path in tracks}
+    if len(providers) > 1:
+        print(
+            "VOICE PROVIDER MIX DETECTED: "
+            + ", ".join(sorted(providers))
+            + ". Regenerating all seven scenes with Microsoft Edge TTS for consistency.",
+            flush=True,
+        )
+        stale_names = {
+            name
+            for scene_no in range(1, len(scenes) + 1)
+            for name in (f"voice_{scene_no:02}.mp3", f"subtitles_{scene_no:02}.srt")
+        }
+        for item in list(CREDITS):
+            filename = str(item.get("filename", ""))
+            if filename in stale_names:
+                CREDITS.remove(item)
+                _CREDITED.discard((item.get("type", ""), filename))
+
+        for scene_no in range(1, len(scenes) + 1):
+            for pattern in (
+                f"voice_{scene_no:02}_part_*.mp3",
+                f"voice_{scene_no:02}_pause_*.mp3",
+                f"voice_{scene_no:02}_concat.txt",
+            ):
+                for temp_path in ASSETS.glob(pattern):
+                    temp_path.unlink(missing_ok=True)
+
+        tracks = [
+            await _create_edge_tts_voice(scene, scene_no)
+            for scene_no, scene in enumerate(scenes, 1)
+        ]
+        final_providers = {_voice_provider_for_asset(path) for path in tracks}
+        if final_providers != {"Microsoft Edge TTS"}:
+            raise RuntimeError(
+                "Could not establish a single consistent narration provider for all scenes: "
+                + ", ".join(sorted(final_providers))
+            )
+
+    locked_provider = next(iter({_voice_provider_for_asset(path) for path in tracks}))
+    print(
+        f"VOICE PROVIDER LOCKED: {locked_provider} for all {len(tracks)} scenes.",
+        flush=True,
+    )
+    return tracks
+
+
+async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | None = None) -> Path:
     """Collect original source assets and voice tracks for the Remotion editorial timeline."""
-    voice = await create_voice(scene, scene_no)
+    if voice is None:
+        voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
     shots = scene.get("shots", [])
     if len(shots) != 2:
@@ -3776,11 +3849,14 @@ async def main() -> None:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
     final_scenes: list[Path] = []
     first_visual: Path | None = None
-    for scene_no, scene in enumerate(scenes, 1):
+    voice_tracks = await prepare_voice_tracks(scenes)
+    for scene_no, (scene, voice_track) in enumerate(zip(scenes, voice_tracks), 1):
         if len(scene.get("shots", [])) != 2:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
-        final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
+        final_scenes.append(
+            await render_scene(scene, scene_no, len(scenes), voice=voice_track)
+        )
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.
