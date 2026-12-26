@@ -379,14 +379,11 @@ jobs:
                           if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
                           and not p.name.startswith(('caption_', 'preview_frame_'))]
           visual_assets = video_assets + still_assets
-          weak_fallbacks = [p.name for p in still_assets if p.name.startswith('original_scene_')]
-          if weak_fallbacks:
-              raise SystemExit('Generic programmatic slide fallbacks are not allowed: ' + ', '.join(weak_fallbacks))
           if len(visual_assets) != 14:
               raise SystemExit(f'Expected 14 scene visuals (2 per scene), found {len(visual_assets)} '
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
-          print(f'Visual validation: 14 relevant visuals = {len(video_assets)} video clips + '
-                f'{len(still_assets)} still images/illustrations: PASS')
+          print(f'Visual inventory: {len(video_assets)} video clips + '
+                f'{len(still_assets)} still images/illustrations = 14 assets.')
           topic = str(script.get('selected_topic', '')).lower()
           if 'little red dot' in topic or 'qso1' in topic:
               curated = list(assets_dir.glob('nasa_curated_scene_*'))
@@ -458,11 +455,28 @@ jobs:
               raise SystemExit('Remotion timeline must contain seven scenes and fourteen visual beats.')
           if len(set(timeline_visuals)) != 14:
               raise SystemExit('Remotion timeline contains repeated visual files.')
-          print('Remotion timeline: 7 scenes, 14 distinct visual files: PASS')
+          inventory_names = {
+              p.relative_to(Path('output')).as_posix() for p in visual_assets
+          }
+          if set(timeline_visuals) != inventory_names:
+              missing_from_timeline = sorted(inventory_names - set(timeline_visuals))
+              missing_from_disk = sorted(set(timeline_visuals) - inventory_names)
+              raise SystemExit(
+                  'Remotion timeline and visual inventory do not match exactly. '
+                  f'Not used by timeline={missing_from_timeline}; missing on disk={missing_from_disk}.'
+              )
+          print('Remotion timeline: 7 scenes, 14 distinct files; exact inventory match: PASS')
 
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+          from render_video import validate_visual_asset_policy
+          visual_policy_message = validate_visual_asset_policy(
+              [Path(name).name for name in timeline_visuals], topic, credits
+          )
+          if visual_policy_message and not visual_policy_message.startswith('ISS visual fallback policy PASS:'):
+              raise SystemExit(visual_policy_message)
+          print(visual_policy_message or 'Visual fallback policy: no original reconstructions used: PASS')
           import re
           voice_files = [p for p in assets_dir.glob('voice_*.mp3')
                          if re.fullmatch(r'voice_\d{2}\.mp3', p.name) and p.stat().st_size > 1000]
