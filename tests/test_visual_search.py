@@ -380,7 +380,7 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual((selected, kind), (context_clip, "video"))
         self.assertEqual(events[-1], ("pixabay", True))
         self.assertEqual(visual_qa.call_args.args[1]["visual_role"], "contextual_archive")
-        self.assertIn("not", visual_qa.call_args.args[1]["narration"].lower())
+        self.assertIn("contextual archive", visual_qa.call_args.args[1]["narration"].lower())
         nasa_image.assert_not_called()
 
     def test_general_topics_try_nasa_motion_before_pixabay_motion(self):
