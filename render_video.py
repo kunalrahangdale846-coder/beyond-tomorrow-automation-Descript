@@ -2033,6 +2033,131 @@ def validate_cinematic_motion_coverage(
     }
 
 
+def validate_visual_delivery_manifest(
+    scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    output_root: Path = OUT,
+) -> str | None:
+    """Cross-check all 14 timeline visuals against files, media integrity and item-level credits."""
+    if len(scenes) != 7:
+        return f"Visual delivery manifest must contain 7 scenes; found {len(scenes)}."
+
+    root = output_root.resolve()
+    expected_video_suffixes = {".mp4", ".mov", ".m4v"}
+    seen_assets: set[str] = set()
+    for scene_index, scene in enumerate(scenes, 1):
+        if int(scene.get("scene_no", 0)) != scene_index:
+            return f"Visual delivery scene numbering is invalid at position {scene_index}."
+        shots = scene.get("shots", [])
+        if len(shots) != 2:
+            return f"Visual delivery scene {scene_index} must contain exactly 2 visual beats."
+
+        for shot_index, shot in enumerate(shots, 1):
+            asset_value = str(shot.get("asset", "")).strip()
+            if not asset_value:
+                return f"Scene {scene_index} shot {shot_index} has no asset path."
+            relative = Path(asset_value)
+            if relative.is_absolute() or ".." in relative.parts or not relative.parts or relative.parts[0] != "assets":
+                return f"Scene {scene_index} shot {shot_index} has an unsafe asset path: {asset_value!r}."
+            normalized = relative.as_posix()
+            if normalized in seen_assets:
+                return f"Visual asset is reused in the timeline: {normalized}."
+            seen_assets.add(normalized)
+
+            asset_path = (root / relative).resolve()
+            try:
+                asset_path.relative_to(root)
+            except ValueError:
+                return f"Visual asset escapes the output directory: {asset_value!r}."
+            if not asset_path.is_file() or asset_path.stat().st_size < 10_000:
+                return f"Visual asset is missing or too small: {asset_value}."
+
+            suffix = asset_path.suffix.lower()
+            kind = str(shot.get("kind", "")).strip().lower()
+            is_video = suffix in expected_video_suffixes
+            if kind not in {"image", "video"} or is_video != (kind == "video"):
+                return (
+                    f"Visual media type mismatch for {asset_value}: "
+                    f"timeline kind={kind!r}, extension={suffix!r}."
+                )
+
+            matching = [
+                item for item in credits
+                if str(item.get("filename", "")).strip() == asset_path.name
+            ]
+            if len(matching) != 1:
+                return (
+                    f"Visual asset {asset_path.name} needs exactly one item-level credit; "
+                    f"found {len(matching)}."
+                )
+            credit = matching[0]
+            required_fields = ("type", "source", "creator", "license", "source_url", "notes")
+            missing_fields = [
+                field for field in required_fields
+                if not str(credit.get(field, "")).strip()
+            ]
+            if missing_fields:
+                return (
+                    f"Visual credit for {asset_path.name} is incomplete; "
+                    f"missing {', '.join(missing_fields)}."
+                )
+
+            source_url = str(credit.get("source_url", "")).strip()
+            parsed_url = urlparse(source_url)
+            if parsed_url.scheme != "https" or not parsed_url.netloc:
+                is_original_renderer_art = (
+                    source_url.lower() == "not applicable"
+                    and str(credit.get("source", "")).strip() == "Beyond Tomorrow renderer"
+                    and "original" in str(credit.get("license", "")).lower()
+                )
+                if not is_original_renderer_art:
+                    return (
+                        f"Visual credit for {asset_path.name} has no valid HTTPS item/model URL "
+                        "or an explicitly disclosed original-renderer licence."
+                    )
+
+            declared_source = str(shot.get("source_label", "")).strip()
+            if declared_source and declared_source != str(credit.get("source", "")).strip():
+                return (
+                    f"Timeline provenance mismatch for {asset_path.name}: "
+                    f"timeline says {declared_source!r}, credit says {credit.get('source')!r}."
+                )
+
+            if is_video:
+                try:
+                    duration = media_duration(asset_path)
+                except Exception as exc:
+                    return f"Video asset {asset_path.name} is not probeable/playable: {str(exc)[:180]}."
+                if not 2.0 <= duration <= 120.0:
+                    return (
+                        f"Video asset {asset_path.name} has invalid duration {duration:.2f}s; "
+                        "expected 2-120 seconds."
+                    )
+            else:
+                try:
+                    with Image.open(asset_path) as image:
+                        image.verify()
+                    with Image.open(asset_path) as image:
+                        width, height = image.size
+                        image_format = str(image.format or "").upper()
+                except Exception as exc:
+                    return f"Still asset {asset_path.name} is not a readable image: {str(exc)[:180]}."
+                if width < 640 or height < 360 or min(width, height) < 360:
+                    return (
+                        f"Still asset {asset_path.name} is too small ({width}x{height}); "
+                        "minimum is 640x360."
+                    )
+                if image_format not in {"JPEG", "PNG", "WEBP"}:
+                    return f"Still asset {asset_path.name} has unsupported image format {image_format!r}."
+
+    if len(seen_assets) != 14:
+        return f"Visual delivery manifest expected 14 unique assets; found {len(seen_assets)}."
+    motion_report = validate_cinematic_motion_coverage(scenes)
+    if not motion_report["passed"]:
+        return "Cinematic motion coverage failed: " + motion_report["message"]
+    return None
+
+
 def validate_visual_asset_policy(
     asset_names: list[str], topic: str, credits: list[dict[str, Any]]
 ) -> str | None:
@@ -4320,6 +4445,25 @@ async def main() -> None:
     thumbnail = create_thumbnail(script, first_visual)
     contact_sheet = create_contact_sheet()
     write_credits()
+
+    credits_json = OUT / "asset_credits.json"
+    credits_text = OUT / "asset_credits.txt"
+    serialized_credits = json.loads(credits_json.read_text(encoding="utf-8"))
+    visual_delivery_error = validate_visual_delivery_manifest(
+        REMOTION_SCENES, serialized_credits, OUT
+    )
+    if visual_delivery_error:
+        raise RuntimeError("FINAL VISUAL DELIVERY QA FAILED: " + visual_delivery_error)
+    for review_file in (final, thumbnail, contact_sheet, credits_json, credits_text):
+        if not review_file.is_file() or review_file.stat().st_size < 1_000:
+            raise RuntimeError(
+                f"Review package asset is missing or too small: {review_file}"
+            )
+    print(
+        "Final visual delivery QA PASS: 14 unique playable/readable visuals, "
+        "14 unambiguous item-level credits, and cinematic motion coverage.",
+        flush=True,
+    )
 
     if not final.exists() or final.stat().st_size < 1_000_000:
         raise RuntimeError("Final MP4 is missing or unexpectedly small")
