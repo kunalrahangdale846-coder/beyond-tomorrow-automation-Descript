@@ -143,8 +143,12 @@ class VisualSearchTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
                 with Image.open(path) as image:
                     self.assertEqual(image.size, (1080, 1920))
-                self.assertIn("original programmatic science infographic", add_credit.call_args.args[0].lower())
-                self.assertIn("not archival footage", add_credit.call_args.args[-1].lower())
+                self.assertIn("original iss explanatory reconstruction", add_credit.call_args.args[0].lower())
+                notes = add_credit.call_args.args[-1].lower()
+                self.assertIn("not archival footage", notes)
+                self.assertIn("station truss", notes)
+                self.assertIn("solar arrays", notes)
+                self.assertIn("fluid-line service point", notes)
 
     def test_local_source_gate_rejects_unrelated_asset_metadata(self):
         credit = {
