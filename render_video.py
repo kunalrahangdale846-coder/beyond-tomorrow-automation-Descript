@@ -52,7 +52,7 @@ _NASA_PLUS_SPACEWALK_PAGE_CACHE: tuple[str, str, str] | None = None
 _NASA_PLUS_VIDEO_COUNT = 0
 _NASA_PLUS_VIDEO_SCENES_USED: set[int] = set()
 _ISS_MOTION_SCENES_USED: set[int] = set()
-_ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED: set[str] = set()
+_ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED: set[tuple[str, int, int]] = set()
 _ISS_ARCHIVE_SOURCE_IDS_USED: set[str] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
@@ -127,11 +127,11 @@ def remote_video_duration(url: str) -> float:
         raise ValueError(f"Remote video host is not in the approved NASA/Commons allowlist: {host!r}")
     result = subprocess.run(
         [
-            "ffprobe", "-v", "error", "-rw_timeout", "20000000",
+            "ffprobe", "-v", "error", "-rw_timeout", "12000000",
             "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", url,
         ],
-        check=True, capture_output=True, text=True, timeout=35,
+        check=True, capture_output=True, text=True, timeout=18,
     )
     duration = float(result.stdout.strip())
     if not math.isfinite(duration) or not 2 <= duration <= 4 * 60 * 60:
@@ -2693,8 +2693,8 @@ def iss_spacewalk_context_visual_queries(shot: dict) -> list[str]:
         "electrical cable", "external maintenance",
     )):
         return [
+            "ISS astronaut spacewalk outside the station during exterior maintenance",
             "NASA astronaut ISS exterior EVA maintenance truss",
-            "International Space Station spacewalk astronaut working outside Earth",
         ]
     if any(term in combined for term in ("airlock", "spacesuit", "prepare", "crew")):
         return [
@@ -3027,7 +3027,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=30_000),
+                http_options=types.HttpOptions(timeout=15_000),
             )
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
@@ -3074,7 +3074,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 )
                 malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
                 timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
-                if attempt == 0 and not exhausted_quota and (transient or timed_out or malformed):
+                if attempt == 0 and not exhausted_quota and not timed_out and (transient or malformed):
                     delay = 1
                     print(
                         f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
@@ -3535,13 +3535,14 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 and scene_no not in _ISS_MOTION_SCENES_USED
                 and len(_ISS_MOTION_SCENES_USED) < 5
             ):
-                for source_id in iss_archive_source_order(shot):
+                for source_id in iss_archive_source_order(shot)[:3]:
+                    attempt_key = (source_id, scene_no, shot_no)
                     if (
-                        source_id in _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED
+                        attempt_key in _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED
                         or source_id in _ISS_ARCHIVE_SOURCE_IDS_USED
                     ):
                         continue
-                    _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED.add(source_id)
+                    _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED.add(attempt_key)
                     candidate = iss_curated_archive_video(source_id, scene_no, shot_no)
                     if not candidate:
                         continue
