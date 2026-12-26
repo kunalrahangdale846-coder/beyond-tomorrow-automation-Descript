@@ -10,14 +10,23 @@ const navy = "#050a16";
 const cyan = "#70d7ee";
 const white = "#f5f8fc";
 
-const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
+const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirection = 1}) => {
   const frame = useCurrentFrame();
   const fadeFrames = Math.min(18, Math.max(1, Math.floor(duration / 4)));
   const opacityIn = fadeIn ? interpolate(frame, [0, fadeFrames], [0, 1], smooth) : 1;
   const opacityOut = fadeOut ? interpolate(frame, [Math.max(0, duration - fadeFrames), duration], [1, 0], smooth) : 1;
   const opacity = Math.min(opacityIn, opacityOut);
-  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.0, 1.045], smooth);
-  const drift = interpolate(frame, [0, Math.max(1, duration)], [-8, 8], smooth);
+  // Subtle but visible Ken Burns movement keeps verified stills feeling like editorial shots.
+  // Alternate direction between the two beats in each scene to avoid a repetitive slideshow.
+  const zoom = interpolate(frame, [0, Math.max(1, duration)], [1.02, 1.10], smooth);
+  const drift = interpolate(
+    frame, [0, Math.max(1, duration)],
+    [-22 * motionDirection, 22 * motionDirection], smooth,
+  );
+  const driftY = interpolate(
+    frame, [0, Math.max(1, duration)],
+    [12 * motionDirection, -12 * motionDirection], smooth,
+  );
 
   if (shot.kind === "video") {
     return (
@@ -53,7 +62,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true}) => {
         src={staticFile(shot.src)}
         style={{
           width: 1080, height: 1920, objectFit: "cover",
-          transform: "scale(" + zoom + ") translateX(" + drift + "px)",
+          transform: "scale(" + zoom + ") translate3d(" + drift + "px, " + driftY + "px, 0)",
           filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
         }}
       />
@@ -165,13 +174,16 @@ const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, glo
   const firstDuration = Math.min(duration, split + fade);
   const secondFrom = Math.max(0, split - fade);
   const secondDuration = Math.max(1, duration - secondFrom);
+  const direction = sceneIndex % 2 === 0 ? 1 : -1;
   return (
     <AbsoluteFill style={{backgroundColor: navy}}>
       <Sequence from={0} durationInFrames={firstDuration}>
-        <SceneShot shot={scene.shots[0]} duration={firstDuration} fadeIn={true} fadeOut={true}/>
+        <SceneShot shot={scene.shots[0]} duration={firstDuration} fadeIn={true} fadeOut={true}
+          motionDirection={direction}/>
       </Sequence>
       <Sequence from={secondFrom} durationInFrames={secondDuration}>
-        <SceneShot shot={scene.shots[1]} duration={secondDuration} fadeIn={true} fadeOut={false}/>
+        <SceneShot shot={scene.shots[1]} duration={secondDuration} fadeIn={true} fadeOut={false}
+          motionDirection={-direction}/>
       </Sequence>
       <SceneOverlay scene={scene} sceneIndex={sceneIndex} totalScenes={scenes.length}
         totalFrames={totalFrames} globalStart={globalStart} title={title} hook={hook}/>

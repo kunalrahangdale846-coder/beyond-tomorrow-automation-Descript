@@ -24,6 +24,11 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+
+class AIProviderUnavailable(RuntimeError):
+    """A remote AI provider is unavailable for the remainder of this run or feature."""
+
+
 W, H, FPS = 1080, 1920, 30
 OUT = Path("output")
 ASSETS = OUT / "assets"
@@ -37,6 +42,8 @@ _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
+_PIXABAY_VIDEO_IDS_USED: set[str] = set()
+_NASA_VIDEO_IDS_USED: set[str] = set()
 _PIXABAY_DISABLED_REASON = ""
 _OPENVERSE_DISABLED_REASON = ""
 _NASA_DISABLED_REASON = ""
@@ -50,6 +57,8 @@ CLOUDFLARE_TTS_MODEL = os.environ.get("CLOUDFLARE_TTS_MODEL", "@cf/deepgram/aura
 CLOUDFLARE_TTS_SPEAKER = os.environ.get("CLOUDFLARE_TTS_SPEAKER", "apollo").strip().lower()
 CLOUDFLARE_WHISPER_MODEL = os.environ.get("CLOUDFLARE_WHISPER_MODEL", "@cf/openai/whisper-large-v3-turbo").strip()
 _CLOUDFLARE_TTS_DISABLED_REASON = ""
+_CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
+_CLOUDFLARE_MODEL_DISABLED_REASONS: dict[str, str] = {}
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
 _CF_IMAGE_DISABLED_REASON = ""
@@ -198,7 +207,7 @@ def _http_status_code(exc: Exception) -> int | None:
 
 
 def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """Search Pixabay's official video API; no scraping or browser automation."""
+    """Search Pixabay's official video API for item-level licensed, directly tagged footage."""
     global _PIXABAY_DISABLED_REASON
     if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
         return None
@@ -216,7 +225,7 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         payload = response.json()
-        if "hits" not in payload:
+        if not isinstance(payload, dict) or "hits" not in payload:
             raise RuntimeError("Pixabay API response did not contain video results")
         query_terms = {
             token for token in re.findall(r"[a-z0-9]+", query.lower())
@@ -228,50 +237,91 @@ def pixabay_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         if len(query_terms) < 2:
             print(f"Skipping weak visual search query: {query!r}", flush=True)
             return None
+
         ranked = []
         for item in payload.get("hits", []):
+            if not isinstance(item, dict):
+                continue
+            video_id = str(item.get("id") or "").strip()
+            if not video_id or video_id in _PIXABAY_VIDEO_IDS_USED:
+                continue
+            tags = str(item.get("tags") or "").strip()
+            tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
+            score = len(query_terms & tag_tokens)
+            # A high-resolution but unrelated stock clip is worse than a missing clip.
+            if score < 2:
+                continue
+
             videos = item.get("videos") or {}
             candidates = []
             for quality in ("large", "medium", "small", "tiny"):
                 video = videos.get(quality) or {}
                 url = video.get("url")
-                width, height = int(video.get("width") or 0), int(video.get("height") or 0)
-                if url and width >= 480 and height >= 360:
+                width = int(video.get("width") or 0)
+                height = int(video.get("height") or 0)
+                ratio = width / height if height else 0
+                if url and width >= 480 and height >= 360 and 0.40 <= ratio <= 2.40:
                     candidates.append((width * height, video))
             if not candidates:
                 continue
             _, chosen = max(candidates, key=lambda row: row[0])
-            tags = str(item.get("tags", "")).lower()
-            tag_tokens = set(re.findall(r"[a-z0-9]+", tags))
-            score = sum(1 for token in query_terms if token in tag_tokens)
-            # A high-resolution but unrelated stock clip is worse than a missing clip.
-            if score < 2:
-                continue
-            ranked.append((score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0), chosen, item))
+            ranked.append((
+                score, int(chosen.get("width") or 0) * int(chosen.get("height") or 0),
+                chosen, item, video_id, tags,
+            ))
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        for _, _, chosen, item in ranked[:5]:
+
+        for _, _, chosen, item, video_id, tags in ranked[:5]:
             target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             try:
-                safe_download(chosen["url"], target, max_bytes=45_000_000,
-                              max_seconds=24, timeout=(6, 14))
-                if media_duration(target) < 2:
-                    raise ValueError("Pixabay clip is shorter than 2 seconds")
-                creator = str(item.get("user", "Pixabay contributor"))
-                page_url = "https://pixabay.com/videos/id-" + str(item.get("id", "")) + "/"
-                add_credit(
-                    "Pixabay stock video", target.name, "Pixabay", creator,
-                    "Pixabay Content License; verify current license and item page before publication",
-                    page_url, "Stock footage; search query: " + query,
+                creator = str(item.get("user") or "").strip()
+                if not creator:
+                    raise ValueError("Pixabay video has no creator metadata; rejecting untraceable asset.")
+                page_url = f"https://pixabay.com/videos/id-{video_id}/"
+                credit = {
+                    "type": "Pixabay stock video",
+                    "filename": target.name,
+                    "source": "Pixabay",
+                    "creator": creator,
+                    "license": "Pixabay Content License; verify current license and item page before publication",
+                    "source_url": page_url,
+                    "notes": (
+                        f"Pixabay API tags: {tags}. "
+                        f"Video dimensions: {chosen.get('width')}x{chosen.get('height')}; "
+                        f"duration: {item.get('duration', 'unknown')} seconds."
+                    ),
+                }
+                if not is_verified_pixabay_credit(credit):
+                    raise ValueError("Pixabay API result lacks a verified item page, creator or licence.")
+                safe_download(
+                    chosen["url"], target, max_bytes=45_000_000,
+                    max_seconds=24, timeout=(6, 14),
                 )
-                print(f"PIXABAY VIDEO READY: {target} | creator={creator}", flush=True)
+                duration = media_duration(target)
+                if duration < 2:
+                    raise ValueError("Pixabay clip is shorter than 2 seconds")
+                if duration > 90:
+                    raise ValueError("Pixabay clip exceeds the 90-second candidate limit")
+                add_credit(
+                    credit["type"], credit["filename"], credit["source"],
+                    credit["creator"], credit["license"],
+                    credit["source_url"], credit["notes"],
+                )
+                _PIXABAY_VIDEO_IDS_USED.add(video_id)
+                print(
+                    f"PIXABAY VIDEO READY: {target} | creator={creator} | "
+                    f"duration={duration:.1f}s | tag matches={score}",
+                    flush=True,
+                )
                 return target
             except Exception as exc:
+                target.unlink(missing_ok=True)
                 if _http_status_code(exc) == 429 or "429" in str(exc):
-                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
+                    _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
                 print(f"Pixabay candidate skipped: {exc}", flush=True)
     except Exception as exc:
         if _http_status_code(exc) == 429 or "429" in str(exc):
-            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; alternate licensed image sources are used for the rest of this run."
+            _PIXABAY_DISABLED_REASON = "Pixabay returned HTTP 429; skip further Pixabay requests this run."
         print(f"Pixabay video search unavailable for '{query}': {exc}", flush=True)
     return None
 
@@ -358,16 +408,29 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     image.save(target, "JPEG", quality=94, optimize=True)
                 if target.stat().st_size < 10_000:
                     raise ValueError("Converted Pixabay image is unexpectedly small.")
-                image_id = str(item.get("id", ""))
-                _PIXABAY_IMAGE_IDS_USED.add(image_id)
-                creator = str(item.get("user", "Pixabay contributor"))
-                page_url = str(item.get("pageURL") or f"https://pixabay.com/images/search/{quote(query)}/")
+                image_id = str(item.get("id", "")).strip()
+                creator = str(item.get("user") or "").strip()
+                page_url = str(item.get("pageURL") or "").strip()
+                credit = {
+                    "type": "Pixabay stock image",
+                    "filename": target.name,
+                    "source": "Pixabay",
+                    "creator": creator,
+                    "license": "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
+                    "source_url": page_url,
+                    "notes": (
+                        f"Pixabay API tags: {tags}. "
+                        f"Image dimensions: {item.get('imageWidth') or item.get('webformatWidth')}x"
+                        f"{item.get('imageHeight') or item.get('webformatHeight')}."
+                    ),
+                }
+                if not is_verified_pixabay_credit(credit):
+                    raise ValueError("Pixabay image lacks a verified item page, creator or licence.")
                 add_credit(
-                    "Pixabay stock image", target.name, "Pixabay", creator,
-                    "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
-                    page_url,
-                    f"Relevance-ranked image search; {relevance} direct tag matches for: {query}.",
+                    credit["type"], credit["filename"], credit["source"],
+                    credit["creator"], credit["license"], credit["source_url"], credit["notes"],
                 )
+                _PIXABAY_IMAGE_IDS_USED.add(image_id)
                 print(
                     f"PIXABAY IMAGE READY: {target} | creator={creator} | "
                     f"direct tag matches={relevance} | {item.get('imageWidth')}x{item.get('imageHeight')}",
@@ -401,6 +464,9 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
         items = response.json().get("collection", {}).get("items", [])
         for item in items[:3]:
             metadata = (item.get("data") or [{}])[0]
+            nasa_id = str(metadata.get("nasa_id") or "").strip()
+            if not nasa_id or nasa_id in _NASA_VIDEO_IDS_USED:
+                continue
             title = str(metadata.get("title", "")).lower()
             if any(term in title for term in ("new year", "public service", "promotional", "announcement")):
                 continue
@@ -434,6 +500,7 @@ def nasa_video(query: str, scene_no: int, shot_no: int) -> Path | None:
                     f"{str(metadata.get('description', ''))[:500]} "
                     f"Matched query terms for: {query}. Verify context and third-party rights before release.",
                 )
+                _NASA_VIDEO_IDS_USED.add(nasa_id)
                 print(f"NASA VIDEO READY: {path} | {metadata.get('title', '')}", flush=True)
                 return path
             except Exception as exc:
@@ -739,7 +806,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
                     "type": "image", "aspect_ratio": "9:16", "image_size": "2K",
                 },
             },
-            timeout=(15, 180),
+            timeout=(10, 45),
         )
         response.raise_for_status()
         interaction = response.json()
@@ -784,7 +851,12 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
     global _CF_IMAGE_DISABLED_REASON
-    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN or _CF_IMAGE_DISABLED_REASON:
+    if (
+        not CLOUDFLARE_ACCOUNT_ID
+        or not CLOUDFLARE_API_TOKEN
+        or _CF_IMAGE_DISABLED_REASON
+        or cloudflare_provider_disabled_reason(CLOUDFLARE_IMAGE_MODEL)
+    ):
         return None
 
     path = ASSETS / f"cloudflare_flux_scene_{scene_no:02}_shot_{shot_no:02}.png"
@@ -2009,6 +2081,36 @@ def iss_spacewalk_visual_queries(shot: dict) -> list[str]:
     return result[:3]
 
 
+def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
+    """Require a real Pixabay item page, creator and licence before local QA can trust the asset."""
+    kind = str(credit.get("type", "")).strip().lower()
+    source = str(credit.get("source", "")).strip().lower()
+    creator = str(credit.get("creator", "")).strip()
+    license_text = str(credit.get("license", "")).strip().lower()
+    source_url = str(credit.get("source_url", "")).strip()
+    parsed = urlparse(source_url)
+    if (
+        source != "pixabay"
+        or kind not in {"pixabay stock video", "pixabay stock image"}
+        or not creator
+        or creator.lower() in {
+            "unknown", "unknown contributor", "pixabay contributor",
+            "creator not identified", "anonymous",
+        }
+        or "pixabay content license" not in license_text
+        or parsed.scheme != "https"
+        or parsed.netloc.lower() not in {"pixabay.com", "www.pixabay.com"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        return False
+
+    path = parsed.path.lower()
+    if kind == "pixabay stock video":
+        return re.fullmatch(r"/videos/id-\d+/?", path) is not None
+    return re.fullmatch(r"/photos/[a-z0-9][a-z0-9-]*-\d+/?", path) is not None
+
+
 def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
     """Measure query overlap against captured source metadata (not against the query itself)."""
     query_tokens = {
@@ -2071,7 +2173,11 @@ def local_source_visual_gate(
         print(f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: no attribution metadata.", flush=True)
         return False
     kind = str(credit.get("type", "")).lower()
-    if not any(token in kind for token in ("nasa", "openverse", "wikimedia commons")):
+    trusted_existing_source = any(
+        token in kind for token in ("nasa", "openverse", "wikimedia commons")
+    )
+    verified_pixabay = is_verified_pixabay_credit(credit)
+    if not trusted_existing_source and not verified_pixabay:
         print(
             f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
             f"source type is not independently licensed/attributed ({kind}).",
@@ -2129,7 +2235,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=30_000),
+                http_options=types.HttpOptions(timeout=15_000),
             )
         prompt = (
             "You are a strict visual fact-checker and visual-quality editor for a premium science "
@@ -2171,8 +2277,9 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                     term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
                 )
                 malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
-                if attempt < 2 and not exhausted_quota and (transient or malformed):
-                    delay = 2 ** attempt
+                timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
+                if attempt == 0 and not exhausted_quota and not timed_out and (transient or malformed):
+                    delay = 1
                     print(
                         f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
                         f"{str(attempt_error)[:220]}",
@@ -2530,15 +2637,27 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             + " | ".join(nasa_queries),
             flush=True,
         )
-        # NASA originals take priority for this NASA-reported mission; test both
-        # available motion footage and still images before generic stock or AI art.
-        for query in nasa_queries[:1]:
+        # Motion footage is attempted before any still frame so an available clip
+        # is not bypassed merely because a matching NASA photograph was found.
+        for query in nasa_queries[:2]:
             path = nasa_video(query, scene_no, shot_no)
             if path:
                 if visual_matches_narration(path, shot, scene_no, shot_no):
                     return path, "video"
                 print(f"Rejected NASA spacewalk video after QA: {path.name}", flush=True)
                 discard_visual(path)
+
+        # If the NASA video library has no usable clip, try a small number of
+        # item-attributed, directly tag-matched Pixabay clips before NASA stills.
+        stock_video_queries = visual_query_variants(shot)
+        for query in stock_video_queries[:2]:
+            path = pixabay_video(query, scene_no, shot_no)
+            if path:
+                if visual_matches_narration(path, shot, scene_no, shot_no):
+                    return path, "video"
+                print(f"Rejected Pixabay spacewalk video after QA: {path.name}", flush=True)
+                discard_visual(path)
+
         for query in nasa_queries[:2]:
             path = nasa_image(query, scene_no, shot_no)
             if path:
@@ -2550,7 +2669,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
-    for provider in (pixabay_video, nasa_video):
+    for provider in (nasa_video, pixabay_video):
         for query in queries:
             path = provider(query, scene_no, shot_no)
             if path:
@@ -2641,6 +2760,115 @@ def srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{millis:03d}"
 
 
+def split_narration_into_caption_beats(
+    narration: str, max_words: int = 6, minimum_beats: int = 3
+) -> list[str]:
+    """Split narration into short, ordered speech/caption beats without losing words."""
+    text = re.sub(r"\s+", " ", str(narration or "")).strip()
+    tokens = text.split()
+    if not tokens:
+        return []
+    max_words = max(1, int(max_words))
+    minimum_beats = max(1, int(minimum_beats))
+    desired = max(math.ceil(len(tokens) / max_words), minimum_beats if len(tokens) >= 10 else 1)
+    beat_count = min(len(tokens), desired)
+    base, extra = divmod(len(tokens), beat_count)
+    beats: list[str] = []
+    cursor = 0
+    for index in range(beat_count):
+        size = base + (1 if index < extra else 0)
+        beat = " ".join(tokens[cursor:cursor + size]).strip()
+        if beat:
+            beats.append(beat)
+        cursor += size
+    return beats
+
+
+def split_timed_subtitle_rows(
+    rows: list[tuple[float, float, str]], narration: str, max_words: int = 6
+) -> list[tuple[float, float, str]]:
+    """Split long ASR segments into readable beats while preserving their time windows."""
+    result: list[tuple[float, float, str]] = []
+    for start, end, text_value in rows:
+        if end <= start:
+            continue
+        beats = split_narration_into_caption_beats(
+            text_value, max_words=max_words, minimum_beats=1
+        )
+        if not beats:
+            continue
+        weights = [max(1, len(beat.split())) for beat in beats]
+        total_weight = sum(weights)
+        span = end - start
+        cursor = start
+        for index, (beat, weight) in enumerate(zip(beats, weights)):
+            finish = end if index == len(beats) - 1 else cursor + span * weight / total_weight
+            result.append((cursor, min(end, finish), beat))
+            cursor = finish
+
+    required = 3 if len(str(narration or "").split()) >= 10 else 1
+    return result if len(result) >= required else []
+
+
+def validate_subtitle_content(content: str, narration: str) -> str | None:
+    """Validate readable SRT cues, timestamps, and caption coverage against narration."""
+    blocks = [
+        block.strip()
+        for block in re.split(r"\n\s*\n", str(content or "").strip())
+        if block.strip()
+    ]
+    cue_rows: list[tuple[int, int, str]] = []
+    timestamp_pattern = re.compile(
+        r"^(\d{2}:\d{2}:\d{2},\d{3})\s+-->\s+(\d{2}:\d{2}:\d{2},\d{3})$"
+    )
+
+    def to_milliseconds(value: str) -> int:
+        hours, minutes, tail = value.split(":")
+        seconds, millis = tail.split(",")
+        return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+
+    for index, block in enumerate(blocks, 1):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if len(lines) < 3 or lines[0] != str(index):
+            return f"cue {index} has a missing/invalid index or text"
+        match = timestamp_pattern.match(lines[1])
+        if not match:
+            return f"cue {index} has an invalid SRT timestamp"
+        start, end = map(to_milliseconds, match.groups())
+        text_value = " ".join(lines[2:]).strip()
+        if end <= start:
+            return f"cue {index} has a zero/negative duration"
+        if not text_value:
+            return f"cue {index} has no caption text"
+        words = text_value.split()
+        if len(words) > 9 or len(text_value) > 72:
+            return f"cue {index} is too long ({len(words)} words, {len(text_value)} characters)"
+        cue_rows.append((start, end, text_value))
+
+    expected_words = len(str(narration or "").split())
+    minimum_cues = 3 if expected_words >= 10 else 1
+    if len(cue_rows) < minimum_cues:
+        return (
+            f"contains {len(cue_rows)} cue(s) for {expected_words} narration words; "
+            f"requires at least {minimum_cues} readable caption beat(s)"
+        )
+
+    previous_start = -1
+    for index, (start, _, _) in enumerate(cue_rows, 1):
+        if start < previous_start:
+            return f"cue {index} starts before the preceding cue"
+        previous_start = start
+
+    cue_text = " ".join(text_value for _, _, text_value in cue_rows)
+    normalize = lambda value: re.sub(r"[^a-z0-9]", "", value.lower())
+    expected, observed = normalize(narration), normalize(cue_text)
+    if expected:
+        from difflib import SequenceMatcher
+        if SequenceMatcher(None, expected, observed).ratio() < 0.72:
+            return "caption text does not sufficiently match the narration"
+    return None
+
+
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     """Fallback narration with scene-specific pace, pitch and phrase pauses."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
@@ -2658,9 +2886,15 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
     if not phrases:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+
+    print(
+        f"EDGE TTS phrase plan: scene={scene_no}; {len(phrases)} speech/caption beats "
+        f"from {len(narration.split())} narration words.",
+        flush=True,
+    )
 
     print(
         f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
@@ -2749,7 +2983,7 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
 
 def cloudflare_api_url(model: str) -> str:
     if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
-        raise RuntimeError(
+        raise AIProviderUnavailable(
             "Cloudflare Workers AI credentials are missing. Add CLOUDFLARE_ACCOUNT_ID "
             "and CLOUDFLARE_API_TOKEN as GitHub Actions repository secrets."
         )
@@ -2768,63 +3002,126 @@ def cloudflare_headers() -> dict[str, str]:
     }
 
 
+def cloudflare_provider_disabled_reason(model: str) -> str:
+    if _CLOUDFLARE_ACCOUNT_DISABLED_REASON:
+        return _CLOUDFLARE_ACCOUNT_DISABLED_REASON
+    return _CLOUDFLARE_MODEL_DISABLED_REASONS.get(model, "")
+
+
+def disable_cloudflare_model(model: str, reason: str) -> None:
+    _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = str(reason)[:420]
+
+
 def cloudflare_post_with_retry(
     model: str,
     payload: dict[str, Any],
     timeout: tuple[int, int],
     purpose: str,
 ) -> requests.Response:
-    """Retry transient Workers AI burst limits, but fail fast on exhausted account quota."""
-    url = cloudflare_api_url(model)
-    last_response: requests.Response | None = None
-    for attempt in range(5):
-        response = _SESSION.post(
-            url,
-            headers=cloudflare_headers(),
-            json=payload,
-            timeout=timeout,
+    """Use at most two bounded attempts, then open a per-model/account circuit breaker."""
+    global _CLOUDFLARE_ACCOUNT_DISABLED_REASON
+    disabled_reason = cloudflare_provider_disabled_reason(model)
+    if disabled_reason:
+        raise AIProviderUnavailable(
+            f"Cloudflare Workers AI {purpose} skipped because provider is disabled: {disabled_reason}"
         )
-        last_response = response
+
+    url = cloudflare_api_url(model)
+    connect_timeout = min(10, max(3, int(timeout[0])))
+    read_timeout = min(60, max(10, int(timeout[1])))
+    bounded_timeout = (connect_timeout, read_timeout)
+    last_detail = ""
+    for attempt in range(2):
+        try:
+            response = _SESSION.post(
+                url,
+                headers=cloudflare_headers(),
+                json=payload,
+                timeout=bounded_timeout,
+            )
+        except requests.ConnectionError as exc:
+            last_detail = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if attempt == 0:
+                print(
+                    f"Cloudflare Workers AI {purpose} connection failure; "
+                    "one bounded retry in 1s.",
+                    flush=True,
+                )
+                time.sleep(1)
+                continue
+            reason = f"account/network connection unavailable: {last_detail}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} connection failed after one retry; "
+                "disabling all Cloudflare models for this run."
+            ) from exc
+
+        except requests.RequestException as exc:
+            last_detail = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if attempt == 0:
+                print(
+                    f"Cloudflare Workers AI {purpose} transport failure; "
+                    "one bounded retry in 1s.",
+                    flush=True,
+                )
+                time.sleep(1)
+                continue
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} unavailable after one transport retry: {last_detail}"
+            ) from exc
+
         if response.ok:
             return response
 
         body = response.text[:700]
-        if response.status_code == 429:
-            detail = body.lower()
-            quota_terms = (
-                "daily limit", "daily quota", "daily free allocation", "daily allocation",
-                "used up your daily free allocation", "neuron", "quota exceeded",
-                "insufficient neurons", "account quota", "account limit", "billing limit",
+        detail = body.lower()
+        status = response.status_code
+        account_quota = status == 429 and any(term in detail for term in (
+            "daily limit", "daily quota", "daily free allocation", "daily allocation",
+            "used up your daily free allocation", "neuron", "quota exceeded",
+            "insufficient neurons", "account quota", "account limit", "billing limit",
+            "resource_exhausted",
+        ))
+        if account_quota:
+            reason = f"account quota exhausted (HTTP 429): {body}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} stopped by account quota: {body}"
             )
-            if any(term in detail for term in quota_terms):
-                raise RuntimeError(
-                    f"Cloudflare Workers AI {purpose} stopped by account quota (HTTP 429): {body}"
-                )
-            if attempt < 4:
-                retry_header = response.headers.get("Retry-After", "").strip()
-                try:
-                    retry_seconds = float(retry_header)
-                except (TypeError, ValueError):
-                    retry_seconds = 0.0
-                wait_seconds = min(30.0, max(retry_seconds, 5.0 * (2 ** attempt)))
-                print(
-                    f"Cloudflare Workers AI rate limited {purpose}; "
-                    f"retry {attempt + 1}/4 in {wait_seconds:.0f}s.",
-                    flush=True,
-                )
-                time.sleep(wait_seconds)
-                continue
 
-        raise RuntimeError(
-            f"Cloudflare Workers AI {purpose} failed with HTTP {response.status_code}: {body}"
+        if status in (401, 403):
+            reason = f"account authentication/permission failure (HTTP {status}): {body}"
+            _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
+            _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = reason[:420]
+            raise AIProviderUnavailable(
+                f"Cloudflare Workers AI {purpose} cannot authenticate: {body}"
+            )
+
+        retryable_status = status == 429 or status in (500, 502, 503, 504)
+        if retryable_status and attempt == 0:
+            last_detail = f"HTTP {status}: {body}"
+            print(
+                f"Cloudflare Workers AI {purpose} returned HTTP {status}; "
+                "one bounded retry in 1s (Retry-After is capped/ignored).",
+                flush=True,
+            )
+            time.sleep(1)
+            continue
+
+        last_detail = f"HTTP {status}: {body}"
+        _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail[:420]
+        raise AIProviderUnavailable(
+            f"Cloudflare Workers AI {purpose} failed after bounded retry policy: {last_detail}"
         )
 
-    if last_response is None:
-        raise RuntimeError(f"Cloudflare Workers AI {purpose} made no request.")
-    raise RuntimeError(
-        f"Cloudflare Workers AI {purpose} exhausted retry attempts "
-        f"(HTTP {last_response.status_code}): {last_response.text[:700]}"
+    _CLOUDFLARE_MODEL_DISABLED_REASONS[model] = last_detail[:420] or "unknown provider failure"
+    raise AIProviderUnavailable(
+        f"Cloudflare Workers AI {purpose} exhausted bounded attempts: {last_detail}"
     )
+
 
 
 def _extract_cloudflare_result(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2850,7 +3147,11 @@ def _write_cloudflare_whisper_subtitles(
         (15, 150),
         f"Whisper subtitle alignment for scene {scene_no}",
     )
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        disable_cloudflare_model(CLOUDFLARE_WHISPER_MODEL, "invalid JSON transcription response")
+        raise RuntimeError("Whisper returned invalid JSON; using proportional subtitle timing.") from exc
     result = _extract_cloudflare_result(payload)
     info = result.get("transcription_info") or {}
     segments = result.get("segments") or info.get("segments") or payload.get("segments") or []
@@ -2889,36 +3190,18 @@ def _write_cloudflare_whisper_subtitles(
             f"Whisper returned text but no usable timed segments for scene {scene_no}."
         )
 
-    if len(rows) == 1 and len(narration.split()) >= 10:
-        # Cloudflare may return one timestamp for the complete short scene.
-        # Split the verified transcript into concise display beats, not a single long caption.
-        tokens = transcript.split()
-        groups: list[list[str]] = []
-        current: list[str] = []
-        for token in tokens:
-            current.append(token)
-            if len(current) >= 5 or (token.endswith((".", "?", "!")) and len(current) >= 3):
-                groups.append(current)
-                current = []
-        if current:
-            groups.append(current)
-        if len(groups) >= 3:
-            segment_begin, segment_end, _ = rows[0]
-            span = max(0.1, segment_end - segment_begin)
-            weights = [max(1, sum(len(word) for word in group)) for group in groups]
-            total_weight = max(1, sum(weights))
-            cursor = segment_begin
-            split_rows: list[tuple[float, float, str]] = []
-            for index, (group, weight) in enumerate(zip(groups, weights)):
-                finish = segment_end if index == len(groups) - 1 else cursor + span * weight / total_weight
-                split_rows.append((cursor, min(segment_end, finish), " ".join(group)))
-                cursor = finish
-            rows = split_rows
-            print(
-                f"Whisper returned one scene-level segment; split transcript into {len(rows)} "
-                "short caption beats with proportional timing.",
-                flush=True,
-            )
+    original_segment_count = len(rows)
+    rows = split_timed_subtitle_rows(rows, narration, max_words=6)
+    if not rows:
+        raise RuntimeError(
+            f"Whisper returned too few/invalid caption beats for scene {scene_no}; "
+            "use the narration-aligned proportional fallback."
+        )
+    print(
+        f"Whisper caption segmentation: scene={scene_no}; "
+        f"{original_segment_count} ASR segment(s) -> {len(rows)} readable beats.",
+        flush=True,
+    )
 
     rows.sort(key=lambda item: item[0])
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
@@ -2946,8 +3229,8 @@ def _write_cloudflare_whisper_subtitles(
 
 
 def _write_proportional_subtitles(narration: str, duration: float, scene_no: int) -> None:
-    """Create conservative sentence-level subtitle timings if Whisper is rate-limited."""
-    phrases = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration) if part.strip()]
+    """Create short, narration-aligned caption beats if Whisper is rate-limited."""
+    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
     if not phrases:
         raise RuntimeError(f"Cannot create subtitle timings for empty scene {scene_no}.")
     gap = min(0.12, duration / max(20, len(phrases) * 10))
@@ -2994,18 +3277,33 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     content_type = response.headers.get("content-type", "").lower()
     audio_bytes = response.content
     if "application/json" in content_type:
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "invalid JSON audio response")
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned invalid JSON instead of audio.") from exc
         result = _extract_cloudflare_result(payload)
         encoded = result.get("audio") or result.get("audio_base64") or result.get("data")
         if not isinstance(encoded, str) or not encoded:
-            raise RuntimeError("Cloudflare Aura-2 returned JSON without an audio payload.")
-        audio_bytes = base64.b64decode(encoded)
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "JSON response contained no audio payload")
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned JSON without an audio payload.")
+        try:
+            audio_bytes = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "malformed base64 audio response")
+            raise AIProviderUnavailable("Cloudflare Aura-2 returned malformed base64 audio.") from exc
     if len(audio_bytes) < 1000:
-        raise RuntimeError(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
+        disable_cloudflare_model(CLOUDFLARE_TTS_MODEL, "empty/undersized audio response")
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 returned an empty or undersized audio track for scene {scene_no}.")
     path.write_bytes(audio_bytes)
-    duration = media_duration(path)
+    try:
+        duration = media_duration(path)
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 audio could not be decoded for scene {scene_no}: {exc}") from exc
     if duration < 1.0:
-        raise RuntimeError(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
     add_credit(
         "AI-generated human-style narration",
         path.name,
@@ -3060,15 +3358,21 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use Deepgram Aura-2 via Cloudflare; switch once to Edge TTS if quota is unavailable."""
+    """Use Cloudflare Aura-2 until a run-scoped provider breaker opens, then use Edge TTS."""
     global _CLOUDFLARE_TTS_DISABLED_REASON
-    if _CLOUDFLARE_TTS_DISABLED_REASON:
+    disabled_reason = (
+        _CLOUDFLARE_TTS_DISABLED_REASON
+        or cloudflare_provider_disabled_reason(CLOUDFLARE_TTS_MODEL)
+    )
+    if disabled_reason:
+        _CLOUDFLARE_TTS_DISABLED_REASON = disabled_reason
         print(
             f"VOICE PROVIDER: using Microsoft Edge TTS for scene {scene_no}; "
-            f"Cloudflare TTS is disabled for this render: {_CLOUDFLARE_TTS_DISABLED_REASON}",
+            f"Cloudflare is disabled for this render: {disabled_reason[:220]}",
             flush=True,
         )
         return await _create_edge_tts_voice(scene, scene_no)
+
     try:
         print(
             f"VOICE PROVIDER: Deepgram Aura-2 via Cloudflare; scene={scene_no}; "
@@ -3076,22 +3380,15 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
             flush=True,
         )
         return await asyncio.to_thread(_create_cloudflare_voice, scene, scene_no)
-    except Exception as exc:
-        message = str(exc).lower()
-        quota_or_rate_limit = any(term in message for term in (
-            "account quota", "daily free allocation", "daily allocation",
-            "daily limit", "daily quota", "neuron", "quota exceeded",
-            "billing limit", "http 429", "rate limit",
-        ))
-        if not quota_or_rate_limit:
-            raise
-        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:220]}"
+    except AIProviderUnavailable as exc:
+        _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:260]}"
         print(
-            "CLOUDFLARE TTS UNAVAILABLE: switching narration to Microsoft Edge TTS "
-            "for this and all remaining scenes; no further Cloudflare TTS requests will be made.",
+            f"CLOUDFLARE TTS UNAVAILABLE: {_CLOUDFLARE_TTS_DISABLED_REASON}. "
+            "Switching to Microsoft Edge TTS for this and all remaining scenes.",
             flush=True,
         )
         return await _create_edge_tts_voice(scene, scene_no)
+
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
@@ -3173,9 +3470,82 @@ def render_shot(visual: Path, kind: str, seconds: float, destination: Path, shot
     media_duration(destination)
 
 
-async def render_scene(scene: dict, scene_no: int, total: int) -> Path:
+def _voice_provider_for_asset(path: Path) -> str:
+    records = [
+        item for item in CREDITS
+        if item.get("filename") == path.name
+        and item.get("type") in {"AI-generated human-style narration", "AI text-to-speech narration"}
+    ]
+    if len(records) != 1:
+        raise RuntimeError(
+            f"Expected exactly one narration-provider credit for {path.name}; found {len(records)}."
+        )
+    source = str(records[0].get("source", "")).lower()
+    if "deepgram" in source and "cloudflare" in source:
+        return "Cloudflare Deepgram Aura-2"
+    if "microsoft edge tts" in source:
+        return "Microsoft Edge TTS"
+    raise RuntimeError(f"Unrecognised narration provider for {path.name}: {records[0].get('source')}")
+
+
+async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
+    """Generate all narration first and enforce one provider across the complete Short."""
+    tracks: list[Path] = []
+    for scene_no, scene in enumerate(scenes, 1):
+        print(f"VOICE PREPARE: scene {scene_no}/{len(scenes)}", flush=True)
+        tracks.append(await create_voice(scene, scene_no))
+
+    providers = {_voice_provider_for_asset(path) for path in tracks}
+    if len(providers) > 1:
+        print(
+            "VOICE PROVIDER MIX DETECTED: "
+            + ", ".join(sorted(providers))
+            + ". Regenerating all seven scenes with Microsoft Edge TTS for consistency.",
+            flush=True,
+        )
+        stale_names = {
+            name
+            for scene_no in range(1, len(scenes) + 1)
+            for name in (f"voice_{scene_no:02}.mp3", f"subtitles_{scene_no:02}.srt")
+        }
+        for item in list(CREDITS):
+            filename = str(item.get("filename", ""))
+            if filename in stale_names:
+                CREDITS.remove(item)
+                _CREDITED.discard((item.get("type", ""), filename))
+
+        for scene_no in range(1, len(scenes) + 1):
+            for pattern in (
+                f"voice_{scene_no:02}_part_*.mp3",
+                f"voice_{scene_no:02}_pause_*.mp3",
+                f"voice_{scene_no:02}_concat.txt",
+            ):
+                for temp_path in ASSETS.glob(pattern):
+                    temp_path.unlink(missing_ok=True)
+
+        tracks = [
+            await _create_edge_tts_voice(scene, scene_no)
+            for scene_no, scene in enumerate(scenes, 1)
+        ]
+        final_providers = {_voice_provider_for_asset(path) for path in tracks}
+        if final_providers != {"Microsoft Edge TTS"}:
+            raise RuntimeError(
+                "Could not establish a single consistent narration provider for all scenes: "
+                + ", ".join(sorted(final_providers))
+            )
+
+    locked_provider = next(iter({_voice_provider_for_asset(path) for path in tracks}))
+    print(
+        f"VOICE PROVIDER LOCKED: {locked_provider} for all {len(tracks)} scenes.",
+        flush=True,
+    )
+    return tracks
+
+
+async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | None = None) -> Path:
     """Collect original source assets and voice tracks for the Remotion editorial timeline."""
-    voice = await create_voice(scene, scene_no)
+    if voice is None:
+        voice = await create_voice(scene, scene_no)
     voice_seconds = media_duration(voice)
     shots = scene.get("shots", [])
     if len(shots) != 2:
@@ -3619,11 +3989,14 @@ async def main() -> None:
         raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
     final_scenes: list[Path] = []
     first_visual: Path | None = None
-    for scene_no, scene in enumerate(scenes, 1):
+    voice_tracks = await prepare_voice_tracks(scenes)
+    for scene_no, (scene, voice_track) in enumerate(zip(scenes, voice_tracks), 1):
         if len(scene.get("shots", [])) != 2:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
         print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
-        final_scenes.append(await render_scene(scene, scene_no, len(scenes)))
+        final_scenes.append(
+            await render_scene(scene, scene_no, len(scenes), voice=voice_track)
+        )
     if first_visual is None:
         # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
         # when NASA or Commons imagery was successfully found.

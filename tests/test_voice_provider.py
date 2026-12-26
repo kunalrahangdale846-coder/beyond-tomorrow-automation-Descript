@@ -10,7 +10,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
         render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
 
     async def test_exhausted_cloudflare_quota_switches_to_edge_once(self):
-        quota_error = RuntimeError(
+        quota_error = render_video.AIProviderUnavailable(
             "Cloudflare Workers AI Deepgram narration failed with HTTP 429: "
             "you have used up your daily free allocation of 10,000 neurons"
         )

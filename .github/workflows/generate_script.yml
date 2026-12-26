@@ -51,7 +51,6 @@ jobs:
           ffprobe -version | head -n 2
 
       - name: Set up Node.js for Remotion editorial rendering
-        if: github.event_name != 'pull_request'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -59,8 +58,18 @@ jobs:
           cache-dependency-path: package.json
 
       - name: Install Remotion editorial engine
-        if: github.event_name != 'pull_request'
+        timeout-minutes: 8
         run: npm install --no-audit --no-fund
+
+      - name: Verify Remotion project bundle and composition (pull requests)
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          composition_file="$RUNNER_TEMP/remotion-compositions.txt"
+          npx remotion compositions remotion/index.jsx --log=info 2>&1 | tee "$composition_file"
+          grep -q "BeyondTomorrow" "$composition_file"
+          echo "Remotion JSX bundle and BeyondTomorrow composition registration: PASS"
 
       - name: Verify media tools
         if: github.event_name != 'pull_request'
@@ -432,18 +441,26 @@ jobs:
               raise SystemExit(f'True peak exceeds -1.0 dBFS: {true_peak_db:.2f} dBFS.')
           print(f'Audio loudness: {integrated_lufs:.1f} LUFS; true peak: {true_peak_db:.1f} dBFS: PASS')
 
-          subtitle_files = sorted(assets_dir.glob('subtitles_*.srt'))
-          if len(subtitle_files) != 7 or any(p.stat().st_size < 20 for p in subtitle_files):
-              raise SystemExit('Expected seven non-empty timed narration subtitle files.')
-          for subtitle in subtitle_files:
+          from render_video import validate_subtitle_content
+          expected_subtitle_names = [f'subtitles_{index:02}.srt' for index in range(1, 8)]
+          actual_subtitle_names = sorted(p.name for p in assets_dir.glob('subtitles_*.srt'))
+          if actual_subtitle_names != expected_subtitle_names:
+              raise SystemExit(
+                  'Expected exactly seven numbered narration subtitle sidecars; '
+                  f'found {actual_subtitle_names}.'
+              )
+          for index, subtitle_name in enumerate(expected_subtitle_names):
+              subtitle = assets_dir / subtitle_name
+              if not subtitle.is_file() or subtitle.stat().st_size < 20:
+                  raise SystemExit(f'Missing/empty timed narration subtitle file: {subtitle_name}')
               content = subtitle.read_text(encoding='utf-8')
-              cue_count = content.count('-->')
-              if cue_count < 3 or not any(line.strip() for line in content.splitlines()[2:]):
+              narration = str(scenes[index].get('narration', '')).strip()
+              subtitle_error = validate_subtitle_content(content, narration)
+              if subtitle_error:
                   raise SystemExit(
-                      f'Invalid or overly long subtitle track: {subtitle.name} contains {cue_count} cue(s); '
-                      'at least three concise caption beats are required per scene.'
+                      f'Subtitle quality failed for {subtitle_name}: {subtitle_error}.'
                   )
-          print('Caption quality: seven SRT sidecars with multiple short caption beats: PASS')
+          print('Caption quality: seven correctly numbered, timed, readable and narration-matched SRT files: PASS')
 
           timeline_path = Path('output/remotion_timeline.json')
           if not timeline_path.is_file():
