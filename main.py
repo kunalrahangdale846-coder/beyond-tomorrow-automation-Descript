@@ -56,6 +56,16 @@ def is_gemini_timeout_error(error: Exception) -> bool:
     ))
 
 
+def is_gemini_authentication_error(error: Exception) -> bool:
+    """Recognize invalid credentials/permissions that model switching cannot repair."""
+    code = getattr(error, "code", None)
+    detail = str(error).lower()
+    return code in (401, 403) or any(term in detail for term in (
+        "api key not valid", "invalid api key", "unauthorized",
+        "permission denied", "authentication failed", "forbidden",
+    ))
+
+
 MIN_WORDS, MAX_WORDS = 125, 155
 
 
@@ -133,8 +143,16 @@ def discover_trending_topic(
                     f"{type(exc).__name__}: {str(exc)[:240]}",
                     flush=True,
                 )
-                if is_gemini_quota_or_rate_limit_error(exc) or is_gemini_timeout_error(exc):
-                    reason = "quota/rate limit" if is_gemini_quota_or_rate_limit_error(exc) else "request timeout"
+                quota_error = is_gemini_quota_or_rate_limit_error(exc)
+                timeout_error = is_gemini_timeout_error(exc)
+                authentication_error = is_gemini_authentication_error(exc)
+                if quota_error or timeout_error or authentication_error:
+                    if quota_error:
+                        reason = "quota/rate limit"
+                    elif timeout_error:
+                        reason = "request timeout"
+                    else:
+                        reason = "authentication/permission failure"
                     print(
                         f"Gemini {reason} detected; stopping further Gemini topic calls and "
                         "continuing with deterministic multi-publisher topic selection.",
@@ -1221,6 +1239,13 @@ VALIDATION PROBLEM:
                         raise RuntimeError(
                             "Gemini request timed out; stopped further model attempts and will "
                             "use the linked-research storyboard fallback for this run."
+                        ) from exc
+
+                    if is_gemini_authentication_error(exc):
+                        raise RuntimeError(
+                            "Gemini authentication/permission failed; stopped further model "
+                            "attempts because switching models cannot repair project credentials. "
+                            "Use the linked-research storyboard fallback for this run."
                         ) from exc
 
                     if code not in (500, 502, 503):
