@@ -59,7 +59,7 @@ def is_gemini_timeout_error(error: Exception) -> bool:
 def is_gemini_authentication_error(error: Exception) -> bool:
     """Recognize invalid credentials/permissions that model switching cannot repair."""
     code = getattr(error, "code", None)
-    detail = str(error).lower()
+    detail = str(error).lower().replace("_", " ").replace("-", " ")
     return code in (401, 403) or any(term in detail for term in (
         "api key not valid", "invalid api key", "unauthorized",
         "permission denied", "authentication failed", "forbidden",
