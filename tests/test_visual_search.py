@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import render_video
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,13 +97,54 @@ class VisualSearchTests(unittest.TestCase):
         choices = curiosity_photo_source_order("Curiosity rover tracks while driving across Mars")
         self.assertEqual(choices[0], "PIA26471")
 
-    def test_oversized_curiosity_motion_clip_is_skipped_without_aborting(self):
-        with patch(
-            "render_video._curiosity_cached_source",
-            side_effect=ValueError("Asset exceeds 44,000,000 byte download limit"),
-        ):
-            result = curiosity_curated_video("Curiosity Mars rover landscape", 1, 1)
+    def test_curiosity_motion_streams_a_bounded_six_second_cut_without_full_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            output = Path(directory) / "output"
+            assets.mkdir()
+            output.mkdir()
+
+            def fake_ffmpeg(command):
+                Path(command[-1]).write_bytes(b"valid NASA motion clip" * 1000)
+
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video.OUT", output),
+                patch("render_video._CURIOSITY_VIDEO_COUNT", 0),
+                patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
+                patch("render_video._curiosity_cached_source", side_effect=AssertionError("full master must not be downloaded")),
+                patch("render_video.run", side_effect=fake_ffmpeg) as ffmpeg,
+                patch("render_video.media_duration", return_value=6.0),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = curiosity_curated_video("Curiosity Mars rover landscape", 1, 1)
+                self.assertIsNotNone(result)
+                self.assertTrue(result.is_file())
+                command = ffmpeg.call_args.args[0]
+                self.assertIn("-ss", command)
+                self.assertIn("-rw_timeout", command)
+                self.assertIn("-t", command)
+                self.assertIn("https://assets.science.nasa.gov/content/dam/science/cds/svs/a030000/a031300/a031343/mars_PIA26552_zoom_and_pan_1080p30.mp4", command)
+                self.assertEqual(add_credit.call_count, 1)
+
+    def test_curiosity_motion_stream_failure_is_skipped_and_does_not_leave_a_partial_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            output = Path(directory) / "output"
+            assets.mkdir()
+            output.mkdir()
+            with (
+                patch("render_video.ASSETS", assets),
+                patch("render_video.OUT", output),
+                patch("render_video._CURIOSITY_VIDEO_COUNT", 0),
+                patch("render_video.run", side_effect=RuntimeError("remote source timed out")),
+                patch("render_video.add_credit") as add_credit,
+            ):
+                result = curiosity_curated_video("Curiosity Mars rover landscape", 1, 1)
+
         self.assertIsNone(result)
+        self.assertEqual(list(assets.glob("*.mp4")), [])
+        add_credit.assert_not_called()
 
     def test_iss_spacewalk_topic_is_detected_for_mission_specific_visuals(self):
         self.assertTrue(is_iss_spacewalk_topic(
@@ -427,6 +469,39 @@ class VisualSearchTests(unittest.TestCase):
         report = validate_cinematic_motion_coverage(scenes)
         self.assertFalse(report["passed"])
         self.assertIn("labelled image", report["message"])
+
+
+    def test_curiosity_motion_video_is_limited_to_one_accepted_beat_per_scene(self):
+        clip = Path("nasa_curiosity_svs_scene_01_shot_01.mp4")
+        still = Path("nasa_curiosity_curated_scene_01_shot_01.jpg")
+        with (
+            patch("render_video._CURRENT_TOPIC", "Curiosity Mars rover operations"),
+            patch("render_video._CURIOSITY_VIDEO_COUNT", 1),
+            patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
+            patch("render_video.curiosity_curated_visuals", return_value=[(clip, "video"), (still, "image")]),
+            patch("render_video.visual_matches_narration", side_effect=[False, True]),
+            patch("render_video.discard_visual") as discard,
+        ):
+            selected, kind = get_visual({"search_query": "Curiosity Mars rover landscape"}, 1, 1)
+            self.assertEqual(render_video._CURIOSITY_VIDEO_COUNT, 0)
+            self.assertNotIn(1, render_video._CURIOSITY_VIDEO_SCENES_USED)
+
+        self.assertEqual((selected, kind), (still, "image"))
+        discard.assert_called_once_with(clip)
+
+    def test_curiosity_motion_scene_is_locked_only_after_visual_qa_passes(self):
+        clip = Path("nasa_curiosity_svs_scene_02_shot_01.mp4")
+        with (
+            patch("render_video._CURRENT_TOPIC", "Curiosity Mars rover operations"),
+            patch("render_video._CURIOSITY_VIDEO_COUNT", 1),
+            patch("render_video._CURIOSITY_VIDEO_SCENES_USED", set()),
+            patch("render_video.curiosity_curated_visuals", return_value=[(clip, "video")]),
+            patch("render_video.visual_matches_narration", return_value=True),
+        ):
+            selected, kind = get_visual({"search_query": "Curiosity Mars rover landscape"}, 2, 1)
+            self.assertIn(2, render_video._CURIOSITY_VIDEO_SCENES_USED)
+
+        self.assertEqual((selected, kind), (clip, "video"))
 
 if __name__ == "__main__":
     unittest.main()
