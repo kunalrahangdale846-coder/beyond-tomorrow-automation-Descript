@@ -379,10 +379,7 @@ class VisualSearchTests(unittest.TestCase):
 
         self.assertEqual(selected, curated)
         self.assertEqual(kind, "image")
-        self.assertEqual(
-            discard.call_args_list,
-            [unittest.mock.call(rejected), unittest.mock.call(rejected)],
-        )
+        discard.assert_called_once_with(rejected)
 
     @staticmethod
     def _motion_scenes(video_scene_numbers):
