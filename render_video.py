@@ -195,15 +195,13 @@ def render_remote_video_excerpt(
     start = max(0.0, min(float(start_seconds), max(0.0, duration - 6.05)))
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # Keep the subject visible in a tall central crop while extending the actual moving
-    # source into a softened edge-to-edge 9:16 background.
+    # The source itself is cropped to 9:16 and fills the entire portrait frame.
+    # No blurred duplicate and no smaller inset panel are created.
     vertical_filter = (
-        "[0:v]split=2[background][foreground];"
-        "[background]scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,boxblur=34:18,eq=brightness=-0.28:saturation=0.82[back];"
-        "[foreground]scale=1080:1320:force_original_aspect_ratio=increase,"
-        "crop=1080:1320[front];"
-        "[back][front]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[out]"
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,setsar=1,"
+        "eq=contrast=1.06:saturation=1.10:brightness=0.01,"
+        "unsharp=5:5:0.28:5:5:0.0,fps=30,format=yuv420p[out]"
     )
 
     def render_from(input_source: str | Path, *, remote: bool) -> None:
