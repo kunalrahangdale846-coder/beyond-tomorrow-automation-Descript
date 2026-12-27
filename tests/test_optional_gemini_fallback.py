@@ -21,7 +21,7 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertLessEqual(script["narration_word_count"], main.MAX_WORDS)
         self.assertIn("installed the spare", narration)
         self.assertIn("four fluid lines still need connecting", narration)
-        self.assertIn("no earlier than december twenty ninth", narration)
+        self.assertIn("no earlier than december twenty-ninth", narration)
         self.assertNotIn("spare pump has not been installed", narration)
         self.assertIn(
             "https://www.nasa.gov/blogs/spacestation/2026/12/27/spacewalkers-successfully-install-spare-pump-module/",
