@@ -6,7 +6,7 @@ import render_video
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from render_video import (
     create_fallback_visual,
@@ -324,6 +324,21 @@ class VisualSearchTests(unittest.TestCase):
             ),
             2,
         )
+
+    def test_local_visual_quality_score_accepts_normalized_360x640_qa_frame(self):
+        frame = Image.new("RGB", (360, 640), (8, 18, 34))
+        draw = ImageDraw.Draw(frame)
+        for x in range(0, 360, 24):
+            draw.line((x, 0, x, 640), fill=(80, 135, 190), width=4)
+        for y in range(0, 640, 24):
+            draw.line((0, y, 360, y), fill=(55, 110, 170), width=3)
+        draw.ellipse(
+            (90, 180, 270, 360),
+            fill=(245, 185, 90),
+            outline=(255, 240, 210),
+            width=5,
+        )
+        self.assertGreaterEqual(local_visual_quality_score([frame]), 0.42)
 
     def test_local_source_gate_rejects_video_when_semantic_review_is_offline(self):
         credit = self._pixabay_video_credit()
