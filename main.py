@@ -1453,7 +1453,7 @@ def select_ultra_short_story_scenes(
 
 def concise_source_narration(scene: dict[str, Any], maximum_words: int = 20) -> str:
     """Keep a complete, source-grounded sentence when no script-rewrite model is available."""
-    narration = re.sub(r"\\s+", " ", str(scene.get("narration", "")).strip())
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
     sentences = [
         sentence.strip()
         for sentence in re.split(r"(?<=[.!?])\\s+", narration)
