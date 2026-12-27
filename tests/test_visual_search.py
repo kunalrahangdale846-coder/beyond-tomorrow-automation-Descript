@@ -1040,6 +1040,8 @@ class VisualSearchTests(unittest.TestCase):
             self.assertIn("crop=1080:1920", portrait_filter)
             self.assertIn("setsar=1", portrait_filter)
             self.assertNotIn("boxblur", portrait_filter)
+            self.assertNotIn("1080:1320", portrait_filter)
+            self.assertNotIn("overlay=", portrait_filter)
 
     def test_remote_video_excerpt_clamps_seek_to_end_of_short_source(self):
         with tempfile.TemporaryDirectory() as directory:
