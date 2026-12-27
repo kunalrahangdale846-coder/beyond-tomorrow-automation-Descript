@@ -1340,6 +1340,47 @@ class VisualSearchTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(client.models.calls, 1)
 
+
+    def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival image",
+            "filename": "visual.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA",
+            "license": "Public domain",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-EVA.jpg",
+            "notes": "NASA astronaut performing an EVA outside the ISS.",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "visual.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+            class FakeModels:
+                def __init__(self):
+                    self.calls = 0
+                def generate_content(self, **kwargs):
+                    self.calls += 1
+                    if self.calls == 1:
+                        raise TimeoutError("read timed out")
+                    return Mock(text=json.dumps({
+                        "relevant": True, "score": 0.93, "visual_quality": 0.88,
+                        "depicted": "ISS astronaut EVA", "reason": "direct match",
+                        "quality_reason": "clear detailed image",
+                    }))
+            client = Mock(models=FakeModels())
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", client),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video.CREDITS", [credit]),
+                patch("render_video.time.sleep") as sleep,
+            ):
+                accepted = visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+        self.assertTrue(accepted)
+        self.assertEqual(client.models.calls, 2)
+        sleep.assert_called_once_with(2)
+
     def test_video_frame_sampling_uses_four_portrait_crops_and_fails_closed_offline(self):
         noise = Image.effect_noise((360, 640), 100).convert("RGB")
         buffer = io.BytesIO()

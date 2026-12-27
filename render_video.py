@@ -3274,8 +3274,8 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 )
                 malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
                 timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
-                if attempt == 0 and not exhausted_quota and not timed_out and (transient or malformed):
-                    delay = 1
+                if attempt == 0 and not exhausted_quota and (timed_out or transient or malformed):
+                    delay = 2 if timed_out else 1
                     print(
                         f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
                         f"{str(attempt_error)[:220]}",

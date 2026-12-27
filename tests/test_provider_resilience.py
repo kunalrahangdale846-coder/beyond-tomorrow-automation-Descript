@@ -208,7 +208,7 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
                 render_video, "_VISION_CLIENT", client
             ), patch.object(
                 render_video, "local_source_visual_gate", return_value=True
-            ):
+            ), patch("render_video.time.sleep"):
                 self.assertTrue(render_video.visual_matches_narration(
                     image_path, {"narration": "Astronaut repairs pump", "search_query": "ISS astronaut pump"}, 1, 1
                 ))
@@ -217,7 +217,7 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
                     image_path, {"narration": "Astronaut inspects array", "search_query": "ISS astronaut array"}, 2, 1
                 ))
 
-        self.assertEqual(model.call_count, 1)
+        self.assertEqual(model.call_count, 2)
 
 
 
