@@ -67,7 +67,10 @@ def is_gemini_authentication_error(error: Exception) -> bool:
 
 
 SCRIPT_PROFILE = os.environ.get("SCRIPT_PROFILE", "standard").strip().lower()
-if SCRIPT_PROFILE == "compact":
+if SCRIPT_PROFILE == "ultra_short":
+    MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 20, 40, 2
+    SCENE_MIN_WORDS, SCENE_MAX_WORDS = 9, 20
+elif SCRIPT_PROFILE == "compact":
     MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 42, 72, 4
     SCENE_MIN_WORDS, SCENE_MAX_WORDS = 9, 18
 else:
@@ -1339,6 +1342,139 @@ def select_compact_story_scenes(
         raise RuntimeError("Selected compact scenes do not retain three accepted moving-video beats.")
     return selected
 
+def is_independent_source_image(shot: dict[str, Any]) -> bool:
+    """Return true only for a real image with an item-level third-party/NASA source record."""
+    if str(shot.get("kind", "")).lower() != "image":
+        return False
+    credit = shot.get("credit", {})
+    if not isinstance(credit, dict):
+        return False
+    kind = str(credit.get("type", "")).lower()
+    source = str(credit.get("source", "")).lower()
+    creator = str(credit.get("creator", "")).strip()
+    license_text = str(credit.get("license", "")).strip()
+    url = str(credit.get("source_url", "")).strip().lower()
+    if not (creator and license_text and url.startswith("https://")):
+        return False
+    if any(token in " ".join((kind, source)) for token in (
+        "ai-generated", "generated image", "original explanatory",
+        "original renderer", "illustrative reconstruction",
+    )):
+        return False
+    if "nasa image" in kind and source == "nasa image and video library":
+        return url.startswith("https://images.nasa.gov/details/")
+    if "wikimedia commons" in kind and source == "wikimedia commons":
+        return url.startswith("https://commons.wikimedia.org/wiki/file:")
+    if "openverse" in kind or "openverse" in source:
+        return url.startswith("https://")
+    if "pixabay" in kind or "pixabay" in source:
+        return (
+            "pixabay.com/" in url
+            and any(token in url for token in ("/photos/", "/images/"))
+            and creator.lower() not in {"unknown", "pixabay contributor"}
+        )
+    return False
+
+
+def select_ultra_short_story_scenes(
+    script: dict[str, Any],
+    coverage: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Build a 2-scene mini story from one reviewed video + three real, credited stills."""
+    original_scenes = script.get("scenes", [])
+    coverage_scenes = {
+        int(item.get("scene_no", 0)): item
+        for item in coverage.get("scenes", [])
+        if isinstance(item, dict)
+    }
+    video_scene_candidates = []
+    still_scene_candidates = []
+    for source_scene_no, item in coverage_scenes.items():
+        shots = item.get("shots", [])
+        if len(shots) != 2:
+            continue
+        video_shots = [shot for shot in shots if str(shot.get("kind", "")).lower() == "video"]
+        still_shots = [shot for shot in shots if is_independent_source_image(shot)]
+        if len(video_shots) >= 1 and len(still_shots) >= 1:
+            video_scene_candidates.append((source_scene_no, item))
+        if len(still_shots) == 2:
+            still_scene_candidates.append((source_scene_no, item))
+
+    selected_pair = None
+    for video_scene_no, video_item in sorted(video_scene_candidates):
+        for still_scene_no, still_item in sorted(still_scene_candidates):
+            if still_scene_no == video_scene_no:
+                continue
+            if video_scene_no > len(original_scenes) or still_scene_no > len(original_scenes):
+                continue
+            video_script_scene = original_scenes[video_scene_no - 1]
+            still_script_scene = original_scenes[still_scene_no - 1]
+            if len(video_script_scene.get("shots", [])) != 2 or len(still_script_scene.get("shots", [])) != 2:
+                continue
+            selected_pair = (
+                (video_scene_no, video_script_scene, video_item),
+                (still_scene_no, still_script_scene, still_item),
+            )
+            break
+        if selected_pair:
+            break
+
+    if selected_pair is None:
+        raise RuntimeError(
+            "Not enough reviewed source imagery for an ultra-short cut. It requires one scene "
+            "with an accepted live-action clip plus one independently credited still, and a "
+            "second scene with two independently credited stills."
+        )
+
+    selected: list[dict[str, Any]] = []
+    for source_scene_no, source_scene, coverage_item in selected_pair:
+        scene = dict(source_scene)
+        if len(scene.get("shots", [])) != 2:
+            raise RuntimeError(f"Ultra-short source scene {source_scene_no} has no two-shot storyboard.")
+        # The visual report is authoritative: retain only the two reviewed exact source shots.
+        scene["_source_scene_no"] = source_scene_no
+        scene["_coverage_video_beats"] = int(coverage_item.get("video_beats", 0))
+        selected.append(scene)
+
+    video_total = sum(int(scene.get("_coverage_video_beats", 0)) for scene in selected)
+    still_total = sum(
+        1
+        for scene in selected
+        for shot in coverage_scenes[int(scene["_source_scene_no"])].get("shots", [])
+        if is_independent_source_image(shot)
+    )
+    if video_total < 1 or still_total < 3:
+        raise RuntimeError(
+            f"Ultra-short visual evidence is insufficient: {video_total} approved video beats "
+            f"and {still_total} independent source images; required 1 and 3."
+        )
+    return selected
+
+
+def concise_source_narration(scene: dict[str, Any], maximum_words: int = 20) -> str:
+    """Keep a complete, source-grounded sentence when no script-rewrite model is available."""
+    narration = re.sub(r"\\s+", " ", str(scene.get("narration", "")).strip())
+    sentences = [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?])\\s+", narration)
+        if sentence.strip()
+    ]
+    candidates = [sentence for sentence in sentences if len(sentence.split()) <= maximum_words]
+    if candidates:
+        return max(candidates, key=lambda sentence: len(sentence.split()))
+    if sentences:
+        first = sentences[0]
+        words = first.split()
+        if len(words) <= maximum_words:
+            return first
+        # Preserve the first complete clause rather than cutting at an arbitrary word boundary.
+        clauses = [part.strip() for part in re.split(r"[,;:]\\s*", first) if part.strip()]
+        for clause in clauses:
+            if len(clause.split()) >= 8 and len(clause.split()) <= maximum_words:
+                return clause.rstrip(".!?") + "."
+    raise RuntimeError("Could not retain a complete, concise source sentence for the mini Short.")
+
+
 
 def adapt_script_for_visual_coverage() -> None:
     """Rewrite the seven-scene draft as a four-scene Short after motion coverage is measured."""
@@ -1350,7 +1486,10 @@ def adapt_script_for_visual_coverage() -> None:
     coverage = json.loads(report_path.read_text(encoding="utf-8"))
     if coverage.get("reason") != "insufficient_standard_motion_coverage":
         raise RuntimeError("Adaptive cut was not requested for a standard motion-coverage shortfall.")
-    selected = select_compact_story_scenes(original, coverage)
+    if SCRIPT_PROFILE == "ultra_short":
+        selected = select_ultra_short_story_scenes(original, coverage)
+    else:
+        selected = select_compact_story_scenes(original, coverage)
     scene_brief = [
         {
             "source_scene": scene.get("_source_scene_no"),
@@ -1374,11 +1513,14 @@ verified relevant moving footage. Create a genuinely shorter, coherent version i
 unrelated footage or making a slideshow.
 
 TOPIC: {original.get("selected_topic", "")}
-TARGET: 42-72 spoken words, exactly 4 scenes, approximately 30-45 seconds after natural narration pauses.
+TARGET: {MIN_WORDS}-{MAX_WORDS} spoken words, exactly {EXPECTED_SCENES} scenes.
+Approximate runtime: 15-25 seconds for ultra_short; 30-45 seconds for compact.
 VISUAL EVIDENCE: The source scenes below are the only visual beats approved by the initial strict review.
 Use exactly the same two shot objects from each corresponding source scene. Do not invent new footage,
 new visual searches, or unsupported actions. Preserve their shot prompts and search queries exactly.
-At least three of the four retained scenes must each contain an accepted live-action video beat.
+Motion requirement: ultra_short retains at least one accepted live-action clip in one scene and
+three source-credited still images; compact retains at least three live-action beats spread across
+three scenes. Never invent new footage, sources, search queries or factual claims.
 STORY: Keep a sharp hook, explain the central event/mechanism, retain the most important evidence or
 consequence, and finish with a meaningful takeaway. Remove details that do not fit the shorter cut.
 FACTS: Use only the source narration and fact notes below. Do not add dates, names, measurements, or claims.
@@ -1420,7 +1562,7 @@ APPROVED SOURCE SCENES:
                         continue
                     candidate = extract_json(response.text)
                     candidate_scenes = candidate.get("scenes", [])
-                    if not isinstance(candidate_scenes, list) or len(candidate_scenes) != 4:
+                    if not isinstance(candidate_scenes, list) or len(candidate_scenes) != EXPECTED_SCENES:
                         continue
                     rewritten: list[dict[str, Any]] = []
                     for index, item in enumerate(candidate_scenes):
@@ -1445,34 +1587,46 @@ APPROVED SOURCE SCENES:
                     break
                 except Exception as exc:
                     print(
-                        f"Compact script rewrite unavailable with {model}: {type(exc).__name__}: {str(exc)[:180]}",
+                        f"Adaptive script rewrite unavailable with {model}: {type(exc).__name__}: {str(exc)[:180]}",
                         flush=True,
                     )
         finally:
             client.close()
 
     if data is None:
-        # Deterministic, fact-preserving fallback: retain only the four best-supported scene beats.
+        # Deterministic fallback for ultra_short selects a concise complete source sentence.
+        # The original fact note and exact two reviewed source visual prompts are retained.
         fallback_scenes = []
         for scene in selected:
             compact_scene = {
                 key: value for key, value in scene.items()
                 if not key.startswith("_coverage_") and key != "_source_scene_no"
             }
+            if SCRIPT_PROFILE == "ultra_short":
+                compact_scene["narration"] = concise_source_narration(scene)
             fallback_scenes.append(compact_scene)
         data = {
             **original,
             "scenes": fallback_scenes,
-            "generation_model": "deterministic visual-coverage compact edit",
+            "generation_model": (
+                "deterministic visual-coverage ultra-short edit"
+                if SCRIPT_PROFILE == "ultra_short"
+                else "deterministic visual-coverage compact edit"
+            ),
         }
         validate_script(data)
 
-    data["duration_profile"] = "adaptive_short"
-    data["target_duration_seconds"] = 40
+    ultra_short = SCRIPT_PROFILE == "ultra_short"
+    data["duration_profile"] = "ultra_short" if ultra_short else "adaptive_short"
+    data["target_duration_seconds"] = 22 if ultra_short else 40
     data["adaptation_reason"] = (
         f"Standard cut had {coverage.get('motion_beats', 0)} accepted moving beats across "
-        f"{coverage.get('motion_scenes', 0)} scenes; compact cut retains 3+ live-action beats "
-        "across 3+ scenes and only scene-specific reviewed visuals."
+        f"{coverage.get('motion_scenes', 0)} scenes; "
+        + (
+            "ultra-short cut retains 1+ live-action beat and 3+ independent source images."
+            if ultra_short
+            else "compact cut retains 3+ live-action beats across 3+ scenes."
+        )
     )
     data["adapted_from_scenes"] = [int(scene.get("_source_scene_no", 0)) for scene in selected]
     data["narration_word_count"] = validate_script(data)
@@ -1489,8 +1643,8 @@ APPROVED SOURCE SCENES:
             "title": data["title"],
             "description": data["description"] + reference_suffix,
             "tags": data["tags"],
-            "target_duration_seconds": 40,
-            "duration_profile": "adaptive_short",
+            "target_duration_seconds": 22 if ultra_short else 40,
+            "duration_profile": "ultra_short" if ultra_short else "adaptive_short",
             "adapted_from_scenes": data["adapted_from_scenes"],
         })
         metadata_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
