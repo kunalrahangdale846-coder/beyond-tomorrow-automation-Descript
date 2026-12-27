@@ -2875,6 +2875,24 @@ _ISS_ARCHIVE_VIDEO_SOURCES = {
         "date": "2016-08-19",
         "description": "Two astronauts installed a new commercial crew port during a spacewalk outside the International Space Station.",
     },
+    "spacewalk_2017_milestone": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/3/37/Space_Station_Crew_Conducts_Milestone_Spacewalk.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:Space_Station_Crew_Conducts_Milestone_Spacewalk.webm",
+        "title": "Space Station Crew Conducts Milestone Spacewalk",
+        "creator": "NASA",
+        "duration": 301.196,
+        "date": "2017-05-12",
+        "description": "Peggy Whitson and Jack Fischer performed an actual ISS EVA replacing an avionics box, installing a data cable, and servicing exterior station hardware.",
+    },
+    "spacewalk_2017_docking_adapter": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Space_Station_Crew_Members_Walk_In_Space_to_Connect_Docking_Adapter_Component.webm",
+        "page": "https://commons.wikimedia.org/wiki/File:Space_Station_Crew_Members_Walk_In_Space_to_Connect_Docking_Adapter_Component.webm",
+        "title": "Space Station Crew Members Walk In Space to Connect Docking Adapter Component",
+        "creator": "NASA",
+        "duration": 230.712,
+        "date": "2017-03-31",
+        "description": "Shane Kimbrough and Peggy Whitson performed an actual ISS EVA connecting a docking adapter and installing computer relay boxes and exterior shields.",
+    },
     "spacewalk41_action_cam": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/4/44/Action_Cam_Footage_from_U.S._Spacewalk_-41.webm",
         "page": "https://commons.wikimedia.org/wiki/File:Action_Cam_Footage_from_U.S._Spacewalk_-41.webm",
@@ -2915,32 +2933,41 @@ _ISS_ARCHIVE_VIDEO_SOURCES = {
 
 
 def iss_archive_source_order(shot: dict) -> list[str]:
-    """Prioritize archived NASA EVA clips by the physical maintenance task being illustrated."""
+    """Prioritize verified live-action NASA ISS EVA clips before animations."""
     combined = " ".join([
         str(shot.get("search_query", "")),
         str(shot.get("visual_prompt", "")),
         str(shot.get("narration", "")),
     ]).lower()
+    live_action = [
+        "spacewalk41_action_cam",
+        "spacewalk_2017_milestone",
+        "spacewalk_2017_docking_adapter",
+        "iss48_adapter",
+    ]
+    animations = [
+        "spacewalk94_animation",
+        "spacewalk81_animation",
+        "spacewalk90_animation",
+    ]
     if any(term in combined for term in ("cable", "electrical", "connector", "fluid line", "pump")):
-        preferred = [
-            "spacewalk41_action_cam", "iss48_adapter",
-            "spacewalk94_animation", "spacewalk81_animation", "spacewalk90_animation",
-        ]
+        preferred = live_action + animations
     elif any(term in combined for term in ("solar array", "power channel", "radiator", "truss")):
         preferred = [
-            "spacewalk94_animation", "spacewalk81_animation",
-            "spacewalk41_action_cam", "spacewalk90_animation", "iss48_adapter",
-        ]
+            "spacewalk_2017_milestone",
+            "spacewalk_2017_docking_adapter",
+            "spacewalk41_action_cam",
+            "iss48_adapter",
+        ] + animations
     elif any(term in combined for term in ("camera", "sample", "microorganism")):
         preferred = [
-            "spacewalk90_animation", "spacewalk41_action_cam",
-            "spacewalk81_animation", "spacewalk94_animation", "iss48_adapter",
-        ]
+            "spacewalk_2017_docking_adapter",
+            "spacewalk41_action_cam",
+            "spacewalk_2017_milestone",
+            "iss48_adapter",
+        ] + animations
     else:
-        preferred = [
-            "spacewalk41_action_cam", "spacewalk81_animation",
-            "spacewalk90_animation", "spacewalk94_animation", "iss48_adapter",
-        ]
+        preferred = live_action + animations
     return preferred
 
 
