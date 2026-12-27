@@ -973,9 +973,30 @@ class VisualSearchTests(unittest.TestCase):
             "search_query": "ISS astronaut spacewalk roll-out solar array truss",
         })
         self.assertEqual(cable[0], "spacewalk41_action_cam")
-        self.assertIn("iss48_adapter", cable[:2])
-        self.assertEqual(solar[0], "spacewalk94_animation")
-        self.assertIn("spacewalk81_animation", solar[:2])
+        self.assertEqual(
+            cable[:4],
+            [
+                "spacewalk41_action_cam",
+                "spacewalk_2017_milestone",
+                "spacewalk_2017_docking_adapter",
+                "iss48_adapter",
+            ],
+        )
+        self.assertEqual(solar[0], "spacewalk_2017_milestone")
+        self.assertEqual(solar[1], "spacewalk_2017_docking_adapter")
+        self.assertLess(
+            solar.index("spacewalk41_action_cam"),
+            solar.index("spacewalk94_animation"),
+        )
+        for source_id in (
+            "spacewalk_2017_milestone",
+            "spacewalk_2017_docking_adapter",
+        ):
+            source = render_video._ISS_ARCHIVE_VIDEO_SOURCES[source_id]
+            self.assertTrue(source["url"].startswith("https://upload.wikimedia.org/"))
+            self.assertIn("commons.wikimedia.org/wiki/File:", source["page"])
+            self.assertEqual(source["creator"], "NASA")
+            self.assertGreater(float(source["duration"]), 6.05)
 
     def test_archive_segment_offsets_are_deterministic_and_within_source_duration(self):
         offset = iss_archive_segment_start("spacewalk41_action_cam", 3, 2)
