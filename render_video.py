@@ -3517,6 +3517,11 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                         time.sleep(delay)
                         continue
 
+                    # A persistent transport timeout is likely shared by all models;
+                    # open the global breaker rather than firing more requests.
+                    if timed_out:
+                        raise attempt_error
+
                     _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
                     model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
                     print(
