@@ -274,7 +274,8 @@ jobs:
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          VISUAL_QA_MODEL: gemini-3.1-flash-lite
+          VISUAL_QA_MODEL: gemini-3.8-flash
+          VISUAL_QA_FALLBACK_MODELS: gemini-3.5-flash-lite,gemini-3.1-flash-lite
           RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
         run: python -u render_video.py
 
