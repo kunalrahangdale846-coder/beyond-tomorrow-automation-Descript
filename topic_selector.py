@@ -53,6 +53,7 @@ PROMOTIONAL_PUBLISHER_MARKERS = (
 
 
 DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
+    ("nasa_space_station", "https://www.nasa.gov/blogs/spacestation/feed/", "NASA", "space_astronomy"),
     ("bbc_science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "BBC News", "general_science"),
     ("nature_news", "https://www.nature.com/nature.rss", "Nature", "general_science"),
     ("phys_org", "https://phys.org/rss-feed/", "Phys.org", "general_science"),
@@ -61,7 +62,6 @@ DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
     ("sciencedaily_science", "https://www.sciencedaily.com/rss/top/science.xml", "ScienceDaily", "general_science"),
     ("sciencedaily_environment", "https://www.sciencedaily.com/rss/top/environment.xml", "ScienceDaily", "climate_energy"),
     ("nasa_breaking_news", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "NASA", "space_astronomy"),
-    ("nasa_space_station", "https://www.nasa.gov/blogs/spacestation/feed/", "NASA", "space_astronomy"),
 )
 
 GENERIC_TOPIC_TERMS = {
