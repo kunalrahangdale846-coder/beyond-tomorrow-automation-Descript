@@ -241,6 +241,41 @@ def load_upstream_topic_selection(topic: str, report_path: str | Path) -> tuple[
     return decision, valid
 
 
+def selection_confirms_dec27_pump_installation(
+    decision: dict[str, Any],
+    supporting_headlines: list[dict[str, Any]],
+) -> bool:
+    """Treat NASA's Dec-27 completion report as authoritative over pre-EVA prep headlines."""
+    required_url = (
+        "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+        "spacewalkers-successfully-install-spare-pump-module/"
+    )
+    for item in supporting_headlines:
+        if not isinstance(item, dict):
+            continue
+        publisher = str(item.get("publisher", "")).strip().lower()
+        url = str(item.get("url", "")).strip().rstrip("/")
+        title = re.sub(r"[^a-z0-9]+", " ", str(item.get("title", "")).lower()).strip()
+        if (
+            publisher == "nasa"
+            and url == required_url.rstrip("/")
+            and "spacewalk" in title
+            and any(term in title for term in ("complete", "successfully install", "install spare pump"))
+        ):
+            return True
+    # Also accept the primary report if a selector revision changes its display
+    # headline, but only when the exact NASA URL remains attached to its evidence.
+    for item in supporting_headlines:
+        if not isinstance(item, dict):
+            continue
+        if (
+            str(item.get("publisher", "")).strip().lower() == "nasa"
+            and str(item.get("url", "")).strip().rstrip("/") == required_url.rstrip("/")
+        ):
+            return True
+    return False
+
+
 def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
     """Recognize both detailed thermal-repair headlines and broader ISS spacewalk labels."""
     value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
@@ -1997,6 +2032,20 @@ def main() -> None:
     finally:
         if client is not None:
             client.close()
+
+    # Topic discovery headlines are not the final editorial state. If NASA's
+    # later Dec-27 completion report is among the selected evidence, supersede
+    # "preparing for the spacewalk" labels with the confirmed completed event.
+    if selection_confirms_dec27_pump_installation(topic_selection, trend_headlines):
+        discovery_topic = topic
+        topic = "Astronauts Complete Second Spacewalk for Pump Module Replacement"
+        topic_selection["discovery_topic"] = discovery_topic
+        topic_selection["editorial_topic"] = topic
+        print(
+            "EDITORIAL STATUS OVERRIDE: NASA's Dec. 27 completion report supersedes "
+            f"the older preparation headline {discovery_topic!r}.",
+            flush=True,
+        )
 
     if "little red dot" in topic.lower() or "qso1" in topic.lower():
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
