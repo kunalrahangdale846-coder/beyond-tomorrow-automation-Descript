@@ -42,12 +42,50 @@ from render_video import (
     pixabay_tag_match_score,
     visual_query_variants,
     visual_matches_narration,
+    is_mission_control_virtual_tour_mismatch,
     pixabay_video,
     validate_cinematic_motion_coverage,
 )
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_rejects_generic_mission_control_virtual_tour_for_flight_controller_shot(self):
+        candidate = Path("nasa_scene_06_shot_02.mp4")
+        credit = {
+            "filename": candidate.name,
+            "source": "NASA Image and Video Library",
+            "creator": "JSC",
+            "source_url": "https://images.nasa.gov/details/jsc2021m000790_JSC_MCC",
+            "notes": (
+                "NASA library title: Johnson Space Center Mission Control Center Capabilities. "
+                "A virtual tour of the JSC Mission Control Center."
+            ),
+        }
+        shot = {
+            "narration": "Ground controllers review ISS repair telemetry at their consoles.",
+            "search_query": "NASA ISS flight controllers mission control consoles",
+            "visual_prompt": "Visible flight controllers at active consoles, not a map-only display.",
+        }
+        with patch("render_video.CREDITS", [credit]):
+            self.assertTrue(is_mission_control_virtual_tour_mismatch(candidate, shot))
+
+    def test_allows_mission_control_clip_with_item_specific_operational_source(self):
+        candidate = Path("nasa_live_iss_controller_test.mp4")
+        credit = {
+            "filename": candidate.name,
+            "source": "NASA Image and Video Library",
+            "creator": "NASA",
+            "source_url": "https://images.nasa.gov/details/iss-motor-test-live",
+            "notes": "ISS flight controllers monitor a documented pump motor spin-up test.",
+        }
+        shot = {
+            "narration": "Ground controllers briefly spin up the spare pump module motors.",
+            "search_query": "ISS flight controllers pump motor spin up test",
+            "visual_prompt": "NASA controllers monitoring the actual pump test at consoles.",
+        }
+        with patch("render_video.CREDITS", [credit]):
+            self.assertFalse(is_mission_control_virtual_tour_mismatch(candidate, shot))
+
     def setUp(self):
         render_video._VISION_DISABLED_REASON = ""
         render_video._VISION_DISABLED_MODELS.clear()
