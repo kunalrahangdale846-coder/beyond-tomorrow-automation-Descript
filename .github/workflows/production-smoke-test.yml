@@ -1,4 +1,5 @@
 name: Beyond Tomorrow - End-to-end Production Smoke Test
+# Re-run after the Dec-27 ISS event-state and Mission Control visual-review fixes.
 # Trigger a fresh end-to-end render after Gemini visual-QA model failover.
 
 on:
