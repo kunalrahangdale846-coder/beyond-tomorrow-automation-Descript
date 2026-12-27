@@ -236,7 +236,7 @@ class VisualSearchTests(unittest.TestCase):
                 self.assertIn("not archival footage", notes)
                 self.assertIn("station truss", notes)
                 self.assertIn("solar arrays", notes)
-                self.assertIn("fluid-line service point", notes)
+                self.assertIn("topic-specific external hardware", notes)
 
     def test_local_source_gate_rejects_unrelated_asset_metadata(self):
         credit = {
@@ -1369,8 +1369,9 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(ffmpeg.call_count, 4)
         for call in ffmpeg.call_args_list:
             command = call.args[0]
-            self.assertIn("scale=1080:1920:force_original_aspect_ratio=increase", command)
-            self.assertIn("crop=1080:1920", command)
+            video_filter = command[command.index("-vf") + 1]
+            self.assertIn("scale=1080:1920:force_original_aspect_ratio=increase", video_filter)
+            self.assertIn("crop=1080:1920", video_filter)
 
 if __name__ == "__main__":
     unittest.main()
