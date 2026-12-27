@@ -1,0 +1,18 @@
+name: Beyond Tomorrow - End-to-end Production Smoke Test
+
+on:
+  push:
+    branches:
+      - feature/canva-brand-system
+    paths:
+      - '.github/workflows/production-smoke-test.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  trend-to-video:
+    name: Run the real trend-selection and video-generation pipeline
+    uses: ./.github/workflows/select_trending_topic.yml
+    secrets: inherit
