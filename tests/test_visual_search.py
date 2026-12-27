@@ -763,7 +763,7 @@ class VisualSearchTests(unittest.TestCase):
         }).lower()
         self.assertIn("underwater neutral buoyancy laboratory", brief)
         self.assertIn("studio presenters", brief)
-        self.assertIn("an astronaut in a pool is not outside the iss", brief)
+        self.assertIn("underwater spacesuit practice is not an actual eva", brief)
 
     def test_contextual_spacewalk_brief_does_not_claim_named_person_or_exact_event(self):
         shot = {
