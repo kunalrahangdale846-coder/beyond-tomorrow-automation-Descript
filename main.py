@@ -1452,27 +1452,39 @@ def select_ultra_short_story_scenes(
 
 
 def concise_source_narration(scene: dict[str, Any], maximum_words: int = 20) -> str:
-    """Keep a complete, source-grounded sentence when no script-rewrite model is available."""
+    """Keep complete source-grounded sentences, using the original narration where it fits."""
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    if len(narration.split()) <= maximum_words:
+        return narration
     sentences = [
         sentence.strip()
         for sentence in re.split(r"(?<=[.!?])\s+", narration)
         if sentence.strip()
     ]
-    candidates = [sentence for sentence in sentences if len(sentence.split()) <= maximum_words]
-    if candidates:
-        return max(candidates, key=lambda sentence: len(sentence.split()))
-    if sentences:
-        first = sentences[0]
-        words = first.split()
-        if len(words) <= maximum_words:
-            return first
-        # Preserve the first complete clause rather than cutting at an arbitrary word boundary.
-        clauses = [part.strip() for part in re.split(r"[,;:]\s*", first) if part.strip()]
-        for clause in clauses:
-            if len(clause.split()) >= 8 and len(clause.split()) <= maximum_words:
-                return clause.rstrip(".!?") + "."
-    raise RuntimeError("Could not retain a complete, concise source sentence for the mini Short.")
+    selected: list[str] = []
+    remaining = maximum_words
+    for sentence in sorted(sentences, key=lambda value: len(value.split()), reverse=True):
+        count = len(sentence.split())
+        if count <= remaining:
+            selected.append(sentence)
+            remaining -= count
+    if selected:
+        # Put selected sentences back in their original order for clear spoken narration.
+        return " ".join(
+            sentence for sentence in sentences if sentence in set(selected)
+        )
+    first = sentences[0] if sentences else narration
+    clauses = [
+        part.strip()
+        for part in re.split(r"[,;:]\s*", first)
+        if part.strip()
+    ]
+    for clause in clauses:
+        if 8 <= len(clause.split()) <= maximum_words:
+            return clause.rstrip(".!?") + "."
+    raise RuntimeError(
+        "Could not retain a complete, concise source sentence for the mini Short."
+    )
 
 
 
