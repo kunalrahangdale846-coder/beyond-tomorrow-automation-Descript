@@ -10,21 +10,24 @@ const navy = "#050a16";
 const cyan = "#70d7ee";
 const white = "#f5f8fc";
 
-const ContextualArchiveLabel = () => (
-  <div style={{
-    position: "absolute", top: 146, right: 70, zIndex: 30,
-    padding: "9px 14px",
-    border: "1px solid rgba(112,215,238,.62)",
-    borderRadius: 999,
-    backgroundColor: "rgba(5,10,22,.78)",
-    color: "rgba(238,248,252,.96)",
-    fontFamily: "Arial, Helvetica, sans-serif",
-    fontSize: 14, fontWeight: 700, letterSpacing: 1.8,
-    boxShadow: "0 4px 18px rgba(0,0,0,.32)",
-  }}>
-    ILLUSTRATIVE ARCHIVE
-  </div>
-);
+const ContextualArchiveLabel = ({label}) => {
+  if (!label) return null;
+  return (
+    <div style={{
+      position: "absolute", top: 148, right: 70, zIndex: 30,
+      maxWidth: 560, padding: "8px 13px",
+      border: "1px solid rgba(112,215,238,.55)",
+      borderRadius: 999,
+      backgroundColor: "rgba(5,10,22,.64)",
+      color: "rgba(238,248,252,.96)",
+      fontFamily: "Arial, Helvetica, sans-serif",
+      fontSize: 13, fontWeight: 700, letterSpacing: 1.25,
+      textShadow: "0 2px 8px rgba(0,0,0,.55)",
+    }}>
+      {label}
+    </div>
+  );
+};
 
 const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirection = 1}) => {
   const frame = useCurrentFrame();
@@ -47,7 +50,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirecti
   if (shot.kind === "video") {
     return (
       <AbsoluteFill style={{opacity, overflow: "hidden", backgroundColor: navy}}>
-        {/* Full-bleed blurred motion fills the frame while the complete source stays sharp in front. */}
+        {/* The portrait crop fills the whole canvas; no reduced foreground or blurred duplicate. */}
         <OffthreadVideo
           src={staticFile(shot.src)}
           muted
@@ -55,21 +58,11 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirecti
           style={{
             width: 1080, height: 1920, position: "absolute", top: 0, left: 0,
             objectFit: "cover",
-            transform: "scale(1.10)",
-            filter: "blur(34px) brightness(.34) saturate(1.18)",
+            objectPosition: shot.object_position || "50% 50%",
+            filter: "contrast(1.07) saturate(1.10) brightness(1.015)",
           }}
         />
-        <OffthreadVideo
-          src={staticFile(shot.src)}
-          muted
-          playbackRate={1}
-          style={{
-            width: 1080, height: 1920, position: "absolute", top: 0, left: 0,
-            objectFit: "contain",
-            filter: "contrast(1.08) saturate(1.12) brightness(1.025) drop-shadow(0 18px 38px rgba(0,0,0,.55))",
-          }}
-        />
-        {shot.visual_role === "contextual_archive" && <ContextualArchiveLabel/>}
+        {shot.visual_label && <ContextualArchiveLabel label={shot.visual_label}/>}
       </AbsoluteFill>
     );
   }
@@ -83,7 +76,7 @@ const SceneShot = ({shot, duration, fadeIn = true, fadeOut = true, motionDirecti
           filter: "contrast(1.08) saturate(1.12) brightness(1.025)",
         }}
       />
-      {shot.visual_role === "contextual_archive" && <ContextualArchiveLabel/>}
+      {shot.visual_label && <ContextualArchiveLabel label={shot.visual_label}/>}
     </AbsoluteFill>
   );
 };
@@ -102,18 +95,17 @@ const Caption = ({cue, frame}) => {
   );
   return (
     <div style={{
-      position: "absolute", left: 72, right: 72, bottom: 250,
-      display: "flex", flexDirection: "column", alignItems: "flex-start",
+      position: "absolute", left: 92, right: 92, bottom: 150,
+      display: "flex", flexDirection: "column", alignItems: "center",
       opacity: progress,
-      transform: "translateY(" + interpolate(progress, [0, 1], [18, 0]) + "px)",
+      transform: "translateY(" + interpolate(progress, [0, 1], [10, 0]) + "px)",
       pointerEvents: "none",
     }}>
-      <div style={{width: 52, height: 4, backgroundColor: cyan, marginBottom: 18,
-        boxShadow: "0 0 18px rgba(112,215,238,.35)"}}/>
       <div style={{
-        color: white, fontFamily: "Arial, Helvetica, sans-serif", fontSize: 48,
-        fontWeight: 700, lineHeight: 1.12, letterSpacing: -0.8, maxWidth: 930,
-        textShadow: "0 3px 18px rgba(0,0,0,.95)",
+        color: white, fontFamily: "Arial, Helvetica, sans-serif", fontSize: 38,
+        fontWeight: 650, lineHeight: 1.16, letterSpacing: -0.35, maxWidth: 880,
+        textAlign: "center",
+        textShadow: "0 2px 5px rgba(0,0,0,.98), 0 0 18px rgba(0,0,0,.82)",
       }}>{cue.text}</div>
     </div>
   );
@@ -121,66 +113,76 @@ const Caption = ({cue, frame}) => {
 
 const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart, title, hook}) => {
   const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
-  const titleIn = interpolate(frame, [3, 18], [0, 1], clamp);
-  const titleOut = interpolate(frame, [55, 85], [1, 0], clamp);
-  const titleOpacity = Math.min(titleIn, titleOut);
+  const openingOpacity = Math.min(
+    interpolate(frame, [0, 12], [0, 1], clamp),
+    interpolate(frame, [64, 82], [1, 0], clamp),
+  );
+  const chapterOpacity = Math.min(
+    interpolate(frame, [0, 8], [0, 1], clamp),
+    interpolate(frame, [38, 52], [1, 0], clamp),
+  );
   const cue = (scene.subtitles || []).find(item => frame >= item.startFrame && frame < item.endFrame);
   const progress = Math.min(1, (globalStart + frame) / Math.max(1, totalFrames));
   const first = sceneIndex === 0;
-  const last = sceneIndex === totalScenes - 1;
-  const remaining = Math.max(0, scene.duration_in_frames - frame);
   return (
     <AbsoluteFill style={{pointerEvents: "none"}}>
       <div style={{
         position: "absolute", inset: 0,
-        background: "linear-gradient(180deg, rgba(3,7,18,.70) 0%, rgba(3,7,18,.24) 17%, rgba(3,7,18,0) 38%, rgba(3,7,18,.04) 68%, rgba(3,7,18,.72) 100%)",
+        background: "linear-gradient(180deg, rgba(3,7,18,.38) 0%, rgba(3,7,18,.10) 18%, rgba(3,7,18,0) 42%, rgba(3,7,18,.02) 70%, rgba(3,7,18,.34) 100%)",
       }}/>
-      <div style={{
-        position: "absolute", top: 74, left: 70, right: 70,
-        display: "flex", justifyContent: "space-between", alignItems: "center",
-        color: "rgba(222,236,249,.78)", fontFamily: "Arial, sans-serif",
-        fontSize: 19, fontWeight: 700, letterSpacing: 3,
+      {first && <div style={{
+        position: "absolute", top: 66, left: 72,
+        color: "rgba(236,246,255,.94)", fontFamily: "Arial, sans-serif",
+        fontSize: 20, fontWeight: 800, letterSpacing: 2.8,
+        textShadow: "0 2px 12px rgba(0,0,0,.8)",
       }}>
-        <span>BEYOND TOMORROW</span>
-        <span>{String(sceneIndex + 1).padStart(2,"0")} / {String(totalScenes).padStart(2,"0")}</span>
+        BEYOND TOMORROW
+      </div>}
+      <div style={{
+        position: "absolute", top: 112, left: 72, right: 72, height: 2,
+        backgroundColor: "rgba(210,230,245,.18)",
+      }}>
+        <div style={{width: String(progress * 100) + "%", height: 2,
+          backgroundColor: cyan, boxShadow: "0 0 12px rgba(112,215,238,.5)"}}/>
       </div>
-      <div style={{
-        position: "absolute", top: 116, left: 70, right: 70, height: 3,
-        backgroundColor: "rgba(170,201,222,.16)",
-      }}>
-        <div style={{width: String(progress * 100) + "%", height: 3, backgroundColor: cyan,
-          boxShadow: "0 0 14px rgba(112,215,238,.55)"}}/>
-      </div>
-      <div style={{
-        position: "absolute", top: 220, left: 72, right: 72,
-        opacity: titleOpacity,
-        transform: "translateY(" + interpolate(titleOpacity, [0,1], [18,0]) + "px)",
-      }}>
-        <div style={{color: cyan, fontFamily: "Arial, sans-serif", fontSize: 20,
-          letterSpacing: 3.5, fontWeight: 700, marginBottom: 16}}>
-          {first ? "THE DISCOVERY" : "FIELD NOTE 0" + String(sceneIndex + 1)}
-        </div>
+      {first ? (
         <div style={{
-          color: white, fontFamily: "Arial, Helvetica, sans-serif", fontSize: 59,
-          lineHeight: 1.04, fontWeight: 800, letterSpacing: -1.5, maxWidth: 920,
-          textShadow: "0 4px 24px rgba(0,0,0,.85)",
-        }}>{scene.caption}</div>
-        {first && <div style={{color: "rgba(238,245,251,.86)", fontFamily: "Arial, sans-serif",
-          fontSize: 27, lineHeight: 1.25, marginTop: 18, maxWidth: 880}}>
-          {hook || title}
-        </div>}
-      </div>
+          position: "absolute", top: 205, left: 74, right: 74,
+          opacity: openingOpacity,
+          transform: "translateY(" + interpolate(openingOpacity, [0,1], [12,0]) + "px)",
+        }}>
+          <div style={{
+            color: white, fontFamily: "Arial, Helvetica, sans-serif",
+            fontSize: 64, lineHeight: 1.02, fontWeight: 800,
+            letterSpacing: -1.7, maxWidth: 930,
+            textShadow: "0 3px 22px rgba(0,0,0,.92)",
+          }}>{title || scene.caption}</div>
+          {hook && <div style={{
+            color: "rgba(240,247,252,.92)", fontFamily: "Arial, sans-serif",
+            fontSize: 24, lineHeight: 1.22, marginTop: 17, maxWidth: 850,
+            textShadow: "0 2px 14px rgba(0,0,0,.95)",
+          }}>{hook}</div>}
+        </div>
+      ) : (
+        <div style={{
+          position: "absolute", top: 202, left: 76, right: 76,
+          opacity: chapterOpacity,
+          transform: "translateY(" + interpolate(chapterOpacity, [0,1], [8,0]) + "px)",
+        }}>
+          <div style={{
+            color: cyan, fontFamily: "Arial, sans-serif", fontSize: 15,
+            letterSpacing: 2.1, fontWeight: 700, marginBottom: 8,
+            textShadow: "0 2px 12px rgba(0,0,0,.9)",
+          }}>CHAPTER {String(sceneIndex + 1).padStart(2,"0")} / {String(totalScenes).padStart(2,"0")}</div>
+          <div style={{
+            color: white, fontFamily: "Arial, Helvetica, sans-serif",
+            fontSize: 37, lineHeight: 1.08, fontWeight: 750,
+            letterSpacing: -0.7, maxWidth: 900,
+            textShadow: "0 3px 18px rgba(0,0,0,.92)",
+          }}>{scene.caption}</div>
+        </div>
+      )}
       {cue && <Caption cue={cue} frame={frame}/>}
-      <div style={{
-        position: "absolute", left: 72, right: 72, bottom: 114,
-        display: "flex", justifyContent: "space-between", alignItems: "center",
-        color: "rgba(183,203,221,.78)", fontFamily: "Arial, sans-serif",
-        fontSize: 16, letterSpacing: 1.2,
-      }}>
-        <span>{scene.shots && scene.shots.length ? scene.shots[0].source_label : "SCIENCE DOCUMENTARY"}</span>
-        <span>{last && remaining < fps * 3 ? "FOLLOW FOR THE NEXT DISCOVERY" : "EVIDENCE FIRST  •  CURIOSITY ALWAYS"}</span>
-      </div>
     </AbsoluteFill>
   );
 };

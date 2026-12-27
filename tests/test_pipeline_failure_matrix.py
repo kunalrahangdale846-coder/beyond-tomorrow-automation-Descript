@@ -55,12 +55,12 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
 
     def test_cloudflare_quota_and_gemini_timeout_together_still_allow_verified_local_source(self):
         credit = {
-            "type": "Pixabay stock video",
-            "filename": "pixabay_scene_01_shot_01.mp4",
+            "type": "Pixabay stock image",
+            "filename": "pixabay_scene_01_shot_01.jpg",
             "source": "Pixabay",
             "creator": "SpaceMediaCreator",
             "license": "Pixabay Content License; verify current license and item page before publication",
-            "source_url": "https://pixabay.com/videos/id-1234567/",
+            "source_url": "https://pixabay.com/photos/iss-spacewalk-astronaut-1234567/",
             "notes": "Pixabay API tags: ISS, astronaut, pump, connector.",
         }
         self.assertTrue(render_video.is_verified_pixabay_credit(credit))

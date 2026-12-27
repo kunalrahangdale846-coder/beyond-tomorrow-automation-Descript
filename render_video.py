@@ -195,15 +195,13 @@ def render_remote_video_excerpt(
     start = max(0.0, min(float(start_seconds), max(0.0, duration - 6.05)))
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # Keep the subject visible in a tall central crop while extending the actual moving
-    # source into a softened edge-to-edge 9:16 background.
+    # The source itself is cropped to 9:16 and fills the entire portrait frame.
+    # No blurred duplicate and no smaller inset panel are created.
     vertical_filter = (
-        "[0:v]split=2[background][foreground];"
-        "[background]scale=1080:1920:force_original_aspect_ratio=increase,"
-        "crop=1080:1920,boxblur=34:18,eq=brightness=-0.28:saturation=0.82[back];"
-        "[foreground]scale=1080:1320:force_original_aspect_ratio=increase,"
-        "crop=1080:1320[front];"
-        "[back][front]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[out]"
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,setsar=1,"
+        "eq=contrast=1.06:saturation=1.10:brightness=0.01,"
+        "unsharp=5:5:0.28:5:5:0.0,fps=30,format=yuv420p[out]"
     )
 
     def render_from(input_source: str | Path, *, remote: bool) -> None:
@@ -1505,8 +1503,6 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                      fill=(90, 180, 255, 255), outline=(220, 245, 255, 255), width=3)
         draw.arc((cx-300, cy-300, cx+300, cy+300), 200, 335,
                  fill=(105, 220, 255, 220), width=6)
-        draw.text((cx-205, cy+280), "BINARY STAR SYSTEM", font=font(25, True),
-                  fill=(165, 220, 255, 255))
 
     elif any(term in lower for term in ("planetary", "ejection", "rogue planet")):
         # Planetary ejection: a planet leaves its original system on an escape path.
@@ -1574,12 +1570,81 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                   fill=(255, 185, 85, 255), width=18)
         draw.ellipse((module_x-28, module_y-28, module_x+28, module_y+28),
                      fill=(245, 195, 100, 255), outline=(255, 245, 205, 255), width=6)
-        draw.text((module_x-130, module_y+135), "FLUID-LINE SERVICE POINT",
-                  font=font(22, True), fill=(180, 225, 255, 255))
-        draw.text((110, 350), "ISS EXTRAVEHICULAR ACTIVITY",
-                  font=font(30, True), fill=(165, 220, 255, 255))
-        draw.text((110, 405), "MISSION-SPECIFIC EXPLANATORY RECONSTRUCTION",
-                  font=font(19, True), fill=(145, 185, 215, 255))
+        detail_terms = " ".join([
+            str(shot.get("search_query", "")),
+            str(shot.get("visual_prompt", "")),
+            str(shot.get("narration", "")),
+        ]).lower()
+        if any(term in detail_terms for term in (
+            "quick disconnect", "fluid line", "stuck connector", "spool positioning"
+        )):
+            # A focused cutaway of the exact fluid-coupling problem, not another
+            # generic astronaut-and-station card.
+            draw.ellipse((90, 1010, 990, 1740), fill=(7, 22, 43, 220),
+                         outline=(55, 150, 220, 150), width=5)
+            draw.line((95, 1330, 985, 1330), fill=(35, 125, 195, 255), width=64)
+            draw.line((95, 1310, 985, 1310), fill=(110, 205, 245, 255), width=8)
+            draw.rounded_rectangle((330, 1160, 750, 1500), radius=72,
+                                   fill=(105, 128, 150, 255),
+                                   outline=(225, 238, 248, 255), width=12)
+            draw.rounded_rectangle((395, 1205, 685, 1455), radius=44,
+                                   fill=(24, 47, 70, 255),
+                                   outline=(245, 190, 95, 255), width=10)
+            for ring_x in (360, 410, 670, 720):
+                draw.arc((ring_x-34, 1190, ring_x+34, 1470), 270, 90,
+                         fill=(225, 235, 245, 255), width=9)
+            draw.ellipse((505, 1270, 575, 1340), fill=(245, 185, 75, 255),
+                         outline=(255, 240, 190, 255), width=7)
+            draw.line((540, 1330, 540, 1080), fill=(255, 210, 125, 230), width=8)
+            draw.polygon([(540, 1050), (518, 1095), (562, 1095)],
+                         fill=(255, 210, 125, 255))
+            draw.line((330, 1530, 245, 1660), fill=(95, 185, 230, 255), width=24)
+            draw.line((750, 1530, 835, 1660), fill=(95, 185, 230, 255), width=24)
+        elif any(term in detail_terms for term in (
+            "pump module", "spare pump", "failed pump", "pump assembly", "bolts"
+        )):
+            # A distinct mechanical pump-module reconstruction for the hardware beat.
+            draw.ellipse((105, 1010, 975, 1810), fill=(7, 22, 43, 220),
+                         outline=(55, 150, 220, 150), width=5)
+            draw.rounded_rectangle((270, 1120, 810, 1600), radius=65,
+                                   fill=(95, 119, 142, 255),
+                                   outline=(230, 240, 250, 255), width=12)
+            draw.rounded_rectangle((340, 1190, 740, 1530), radius=42,
+                                   fill=(28, 49, 71, 255),
+                                   outline=(120, 205, 245, 255), width=9)
+            draw.ellipse((420, 1260, 660, 1500), fill=(55, 83, 111, 255),
+                         outline=(230, 190, 110, 255), width=12)
+            draw.ellipse((485, 1325, 595, 1435), fill=(8, 20, 36, 255),
+                         outline=(185, 220, 240, 255), width=8)
+            for angle in range(0, 360, 45):
+                bx = 540 + int(185 * math.cos(math.radians(angle)))
+                by = 1360 + int(150 * math.sin(math.radians(angle)))
+                draw.ellipse((bx-13, by-13, bx+13, by+13),
+                             fill=(245, 195, 95, 255),
+                             outline=(255, 245, 220, 255), width=4)
+            draw.line((270, 1260, 125, 1160), fill=(105, 195, 235, 255), width=34)
+            draw.line((810, 1450, 960, 1570), fill=(105, 195, 235, 255), width=34)
+            draw.line((520, 1120, 520, 990), fill=(230, 195, 120, 255), width=18)
+            draw.line((600, 1120, 600, 990), fill=(230, 195, 120, 255), width=18)
+        elif any(term in detail_terms for term in (
+            "mission control", "flight controller", "ground team", "control room"
+        )):
+            # Control-room beats get their own console composition rather than EVA art.
+            draw.rectangle((80, 1040, 1000, 1740), fill=(5, 16, 34, 245),
+                           outline=(90, 185, 235, 255), width=8)
+            for x in (125, 420, 715):
+                draw.rounded_rectangle((x, 1110, x+245, 1450), radius=22,
+                                       fill=(3, 13, 28, 255),
+                                       outline=(100, 200, 245, 255), width=7)
+                draw.line((x+25, 1375, x+70, 1300, x+115, 1330,
+                           x+170, 1210, x+220, 1250),
+                          fill=(80, 225, 255, 255), width=7)
+                draw.line((x+26, 1400, x+220, 1400),
+                          fill=(90, 145, 190, 220), width=3)
+            draw.line((115, 1510, 965, 1510), fill=(95, 180, 225, 255), width=18)
+            draw.ellipse((485, 1550, 595, 1660), fill=(8, 28, 52, 255),
+                         outline=(145, 200, 235, 255), width=5)
+        # The disclosure badge is composited by Remotion, not baked into the art.
 
     elif "satellite" in lower or "orbit" in lower or "earth" in lower:
         # Earth, orbital path and a recognisable satellite silhouette.
@@ -1634,10 +1699,6 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         for x, y in points:
             draw.ellipse((x-16, y-16, x+16, y+16), fill=(255, 205, 95, 255),
                          outline=(255, 255, 255, 255), width=3)
-        draw.rounded_rectangle((180, 300, 900, 360), radius=20,
-                               fill=(9, 37, 72, 255), outline=(85, 185, 240, 255), width=3)
-        draw.text((215, 315), "OBSERVATIONS  /  MODEL  /  TEST", font=font(24, True),
-                  fill=(180, 225, 255, 255))
 
     elif any(term in lower for term in ("cosmic", "web", "galaxy", "universe", "cluster")):
         # Cosmic-web motif: glowing galaxy nodes joined by large-scale filaments.
@@ -1695,60 +1756,22 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             x, y = random.randrange(170, 910), random.randrange(430, 1010)
             draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
 
-    # Keep the mission reconstruction full-bleed; use only a compact lower label.
-    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
-        draw.rounded_rectangle((52, 1600, 1028, 1785), radius=30,
-                               fill=(3, 12, 30, 178), outline=(45, 150, 220, 205), width=3)
-        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-                  font=font(29, True), fill=(100, 215, 255, 255))
-        draw.text((86, 1630), f"MISSION VISUALIZATION  •  {scene_no:02}/07",
-                  font=font(23, True), fill=(150, 220, 255, 255))
-        draw.text((86, 1682), "ILLUSTRATIVE RECONSTRUCTION  •  NOT ARCHIVAL FOOTAGE",
-                  font=font(21, True), fill=(240, 245, 250, 255))
-    else:
-        # Standard fallback panel for non-mission science topics.
-        draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
-                               fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
-        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-                  font=font(29, True), fill=(100, 215, 255, 255))
-        draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
-                  font=font(25, True), fill=(115, 210, 255, 255))
+    # All branding, headlines, captions and disclosure labels are composed once by
+    # Remotion. Keep generated artwork text-free to prevent duplicate typography.
 
-        words = query.split()
-        heading_font = font(47, True)
-        lines: list[str] = []
-        current = ""
-        for word in words:
-            candidate = (current + " " + word).strip()
-            if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
-                current = candidate
-            else:
-                if current:
-                    lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
-        y = 1385
-        for line in lines[:2]:
-            draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
-            y += 62
-        draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-                  font=font(18, True), fill=(150, 190, 220, 255))
 
     image.convert("RGB").save(path, quality=94)
     if is_iss_spacewalk_topic(_CURRENT_TOPIC):
         add_credit(
             "Original ISS explanatory reconstruction", path.name, "Beyond Tomorrow renderer",
             "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-            "ISS extravehicular-activity reconstruction showing the station truss, solar arrays, an EVA astronaut and the external fluid-line service point. The image itself is visibly labelled 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL FOOTAGE'. It is not archival footage and it is not a NASA photograph; it is original explanatory artwork used only after source and AI image providers fail.",
+            "Original ISS repair reconstruction showing the station truss, solar arrays, and topic-specific external hardware. Remotion labels it 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL'. It is not archival footage or a NASA photograph; it is original explanatory artwork used only after relevant source and AI visuals fail.",
         )
     else:
         add_credit(
             "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
             "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-            "Original, visibly labelled topic-specific explanatory graphic; not archival footage or a NASA photograph. Used only after source and AI image providers fail.",
+            "Original topic-specific text-free explanatory graphic. Remotion labels it as an illustrative graphic; it is not archival footage or a NASA photograph. Used only after relevant source and AI visuals fail.",
         )
     print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
@@ -2826,8 +2849,10 @@ def iss_spacewalk_context_visual_brief(shot: dict) -> str:
         "CONTEXTUAL ARCHIVE B-ROLL ONLY: illustrate " + subject + ". "
         "The footage may show a different astronaut, mission, date, or piece of equipment. "
         "Do not claim it depicts the named crew member, the December 2026 event, or the exact repair. "
-        "Accept only footage that visibly shows the described ISS/spaceflight activity; reject launches, "
-        "generic space backgrounds, unrelated spacecraft, studio presenters, and unrelated locations."
+        "Accept only footage that visibly shows the described ISS/spaceflight activity in every sampled frame. "
+        "Reject underwater Neutral Buoyancy Laboratory or pool training, indoor EVA simulators, "
+        "studio presenters, talking heads, announcers, title-card intros/outros, generic space backgrounds, "
+        "unrelated spacecraft, and unrelated locations. Underwater spacesuit practice is not an actual EVA."
     )
 
 
@@ -3072,6 +3097,13 @@ def local_source_visual_gate(
             flush=True,
         )
         return False
+    if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+        print(
+            f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
+            "multi-frame semantic video review is unavailable; refusing to approve motion footage by metadata alone.",
+            flush=True,
+        )
+        return False
     relevance = local_source_relevance_score(credit, shot)
     quality = local_visual_quality_score(frames)
     accepted = relevance >= 2 and quality >= 0.42
@@ -3085,35 +3117,96 @@ def local_source_visual_gate(
 
 
 
+
+def is_disallowed_iss_training_asset(path: Path, shot: dict) -> bool:
+    """Reject known non-EVA training and presenter sources for an active ISS spacewalk story."""
+    if not is_iss_spacewalk_topic(_CURRENT_TOPIC) or path.suffix.lower() not in {
+        ".mp4", ".mov", ".m4v"
+    }:
+        return False
+    credit = next((item for item in CREDITS if item.get("filename") == path.name), {})
+    metadata = " ".join(
+        str(credit.get(key, "")) for key in
+        ("type", "source", "creator", "source_url", "notes")
+    ).lower()
+    disallowed = (
+        "neutral buoyancy laboratory",
+        "underwater training",
+        "underwater eva training",
+        "underwater spacesuit training",
+        "training pool",
+        "pool training",
+        "studio presenter",
+        "studio host",
+        "talking head",
+        "host introduction",
+    )
+    return any(term in metadata for term in disallowed)
+
+
+def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> dict[str, Any]:
+    """Require one strict relevance verdict for every sampled moving-video frame."""
+    if isinstance(raw, str):
+        raw = json.loads(raw.strip() or "null")
+    if not isinstance(raw, list) or len(raw) != expected_frames:
+        raise ValueError(
+            f"Visual QA must return {expected_frames} separate frame verdicts; "
+            f"received {len(raw) if isinstance(raw, list) else type(raw).__name__}."
+        )
+    if not all(isinstance(item, dict) for item in raw):
+        raise ValueError("Visual QA must return a JSON object for every sampled frame.")
+    return normalize_visual_qa_verdict(raw)
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
-    """Use Gemini vision to reject footage whose actual frames do not match the narrated beat."""
+    """Review the portrait-visible crop at four points; every moving frame must match."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
+    frames: list[Image.Image] = []
+    is_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
     try:
-        frames: list[Image.Image] = []
-        if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+        if is_video:
+            if is_disallowed_iss_training_asset(path, shot):
+                print(
+                    f"VISUAL QA REJECT scene {scene_no} shot {shot_no}: "
+                    "source metadata identifies underwater EVA training or a studio presenter.",
+                    flush=True,
+                )
+                return False
             duration = media_duration(path)
-            for fraction in (0.30, 0.72):
+            # Four evenly distributed samples catch intros, presenters, training footage,
+            # scene changes and irrelevant tails that a two-frame check can miss.
+            for fraction in (0.12, 0.36, 0.62, 0.88):
                 timestamp = max(0.1, min(duration - 0.1, duration * fraction))
                 result = subprocess.run(
                     ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss",
                      f"{timestamp:.2f}", "-i", str(path), "-frames:v", "1",
-                     "-vf", "scale=854:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+                     "-vf",
+                     "scale=1080:1920:force_original_aspect_ratio=increase,"
+                     "crop=1080:1920,setsar=1,scale=360:640",
+                     "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
                     capture_output=True, timeout=25, check=True,
                 )
                 frames.append(Image.open(io.BytesIO(result.stdout)).convert("RGB"))
         else:
             with Image.open(path) as source:
-                frames.append(source.convert("RGB").copy())
+                portrait = ImageOps.fit(
+                    source.convert("RGB"), (360, 640),
+                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+                )
+                frames.append(portrait.copy())
 
         if not frames:
             return False
-        tile_w, tile_h = 640, 640
+        tile_w, tile_h = 360, 640
         board = Image.new("RGB", (tile_w * len(frames), tile_h), (8, 12, 24))
         for index, frame in enumerate(frames):
-            fitted = ImageOps.fit(frame, (tile_w, tile_h), method=Image.Resampling.LANCZOS)
+            fitted = ImageOps.fit(
+                frame, (tile_w, tile_h), method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.5),
+            )
             board.paste(fitted, (index * tile_w, 0))
         image_buffer = io.BytesIO()
-        board.save(image_buffer, format="JPEG", quality=82, optimize=True)
+        board.save(image_buffer, format="JPEG", quality=86, optimize=True)
 
         if not AI_KEY:
             _VISION_DISABLED_REASON = "Gemini API key is unavailable."
@@ -3126,24 +3219,30 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                 http_options=types.HttpOptions(timeout=15_000),
             )
         prompt = (
-            "You are a strict visual fact-checker and visual-quality editor for a premium science "
-            "documentary. Inspect the supplied actual frame(s). Compare what is visibly depicted with "
-            "the shot-specific visual brief; treat the rest of the narration as context, not a checklist. "
-            "VISUAL ROLE: " + str(shot.get("visual_role", "primary")) + ". If the role is contextual_archive, "
-            "do not reject solely because the frame shows a different astronaut, date, mission or equipment; "
-            "accept only when the visible activity clearly illustrates the physical subject in the brief, "
-            "and never imply it is the exact named person or event. Reject generic space backgrounds, generic technology "
-            "footage, unrelated objects, and loose thematic matches. Also score presentation quality: "
-            "sharpness, resolution, composition, subject visibility, visual depth, interesting colour "
-            "or lighting, and whether the frame would look compelling on a phone screen. A scientifically "
-            "important but muddy, tiny, low-resolution or visually dull frame should receive a low "
-            "visual_quality score. Do not confuse decorative attractiveness with factual accuracy. "
-            "Return ONE JSON object only with keys relevant (boolean), score (0 to 1), visual_quality "
-            "(0 to 1), depicted, reason, and quality_reason. Require a direct visual match and "
-            "visual_quality >= 0.58.\n"
+            "You are a strict visual fact-checker and premium documentary footage editor. "
+            "The supplied image is a LEFT-TO-RIGHT contact strip of the exact portrait crop viewers "
+            "will see. It contains " + str(len(frames)) + " sampled frame(s). Inspect EVERY panel "
+            "individually and return a JSON ARRAY with exactly one verdict object per panel, in order. "
+            "Do not collapse the answer into one overall object. Each object must contain relevant "
+            "(boolean), score (0 to 1), visual_quality (0 to 1), depicted, reason and quality_reason. "
+            "A clip passes only when EVERY sampled frame is a direct visual match; any unrelated frame "
+            "must receive relevant=false. Reject footage whose actual subject/activity changes into an "
+            "unrelated segment. Reject underwater Neutral Buoyancy Laboratory or pool training when "
+            "the narration describes an actual spacewalk; an astronaut in a pool is not outside the ISS. "
+            "Reject studio presenters, talking heads, hosts, title-card intros/outros, indoor spacesuit "
+            "practice, unrelated control rooms and generic stock footage. Reject a studio introduction "
+            "even if later frames show an EVA. For contextual_archive footage, another astronaut or date "
+            "is acceptable only when EVERY frame visibly shows the stated ISS EVA activity; do not infer "
+            "the named crew or the current repair. If a source is clearly animated, describe it as an "
+            "animation, not archival live-action. Also score phone-screen visual quality: strong subject "
+            "visibility, sharpness, resolution, composition, depth, lighting and colour. Reject text-heavy "
+            "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
+            "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
+            "relevance and visual_quality >= 0.58 in every frame.\n"
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
-            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}"
+            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
+            f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
         for attempt in range(2):
@@ -3156,7 +3255,12 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                     ],
                     config={"response_mime_type": "application/json", "temperature": 0},
                 )
-                verdict = normalize_visual_qa_verdict(response.text or "{}")
+                if is_video:
+                    verdict = normalize_multiframe_visual_qa_verdict(
+                        response.text or "null", len(frames)
+                    )
+                else:
+                    verdict = normalize_visual_qa_verdict(response.text or "{}")
                 break
             except Exception as attempt_error:
                 detail = str(attempt_error).lower()
@@ -3188,7 +3292,8 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
         print(
             f"VISUAL QA scene {scene_no} shot {shot_no}: "
-            f"{'PASS' if relevant else 'REJECT'} relevance={score:.2f}; quality={quality:.2f}; "
+            f"{'PASS' if relevant else 'REJECT'} "
+            f"samples={len(frames)} relevance={score:.2f}; quality={quality:.2f}; "
             f"depicted={str(verdict.get('depicted', 'unknown'))[:100]}; "
             f"reason={str(verdict.get('reason', ''))[:130]}; "
             f"quality_reason={str(verdict.get('quality_reason', ''))[:110]}",
@@ -4757,6 +4862,24 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
     return tracks
 
 
+def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: str) -> str:
+    """Label archived, animated and generated visuals accurately without baking text into art."""
+    metadata = " ".join(
+        str(credit.get(key, "")) for key in ("type", "source", "creator", "notes")
+    ).lower()
+    filename = visual.name.lower()
+    if "animation" in filename or "animation" in metadata:
+        return "NASA ANIMATION" if "nasa" in metadata or "spacewalk" in filename else "ANIMATION"
+    if visual_role == "contextual_archive":
+        return "HISTORICAL ARCHIVE • CONTEXT ONLY"
+    if "reconstruction" in metadata or filename.startswith("original_scene_"):
+        return "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL"
+    if any(term in metadata for term in ("ai-generated", "generated visualization", "flux image")):
+        return "AI VISUALIZATION"
+    return ""
+
+
+
 async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | None = None) -> Path:
     """Collect original source assets and voice tracks for the Remotion editorial timeline."""
     if voice is None:
@@ -4780,6 +4903,9 @@ async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | Non
             "visual_prompt": str(shot.get("visual_prompt", "")),
             "visual_role": str(shot_context.get("visual_role", shot.get("visual_role", "primary"))),
             "source_label": str(credit.get("source", "Original explanatory visual")),
+            "visual_label": visual_label_for_asset(
+                visual, credit, str(shot_context.get("visual_role", shot.get("visual_role", "primary")))
+            ),
             "creator": str(credit.get("creator", "")),
         })
         print(
