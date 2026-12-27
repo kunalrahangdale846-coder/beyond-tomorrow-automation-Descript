@@ -17,6 +17,7 @@ on:
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   actions: write
