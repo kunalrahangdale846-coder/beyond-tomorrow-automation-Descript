@@ -1479,8 +1479,9 @@ class VisualSearchTests(unittest.TestCase):
                 self.calls.append(model)
                 if model == "gemini-primary":
                     raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
-                return Mock(text=self._strict_video_verdict())
+                return Mock(text=verdict_json)
 
+        verdict_json = self._strict_video_verdict()
         fake_models = FakeModels()
         client = Mock(models=fake_models)
         frame_bytes = self._mock_video_frame_jpeg()
@@ -1520,8 +1521,9 @@ class VisualSearchTests(unittest.TestCase):
                 self.calls.append(kwargs["model"])
                 if kwargs["model"] == "gemini-primary":
                     raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
-                return Mock(text=self._strict_video_verdict(relevant=False))
+                return Mock(text=verdict_json)
 
+        verdict_json = self._strict_video_verdict(relevant=False)
         fake_models = FakeModels()
         frame_bytes = self._mock_video_frame_jpeg()
         with (
