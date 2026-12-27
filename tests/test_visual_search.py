@@ -236,7 +236,10 @@ class VisualSearchTests(unittest.TestCase):
                 self.assertIn("not archival footage", notes)
                 self.assertIn("station truss", notes)
                 self.assertIn("solar arrays", notes)
-                self.assertIn("topic-specific external hardware", notes)
+                self.assertIn("iss extravehicular-activity reconstruction", notes)
+                self.assertIn("external fluid-line service point", notes)
+                self.assertIn("illustrative reconstruction", notes)
+                self.assertIn("not a nasa photograph", notes)
 
     def test_local_source_gate_rejects_unrelated_asset_metadata(self):
         credit = {
