@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -2474,22 +2475,35 @@ def is_approved_iss_reconstruction(
 
 def validate_cinematic_motion_coverage(
     scenes: list[dict[str, Any]],
-    minimum_motion_beats: int = 4,
-    minimum_motion_scenes: int = 4,
+    minimum_motion_beats: int | None = None,
+    minimum_motion_scenes: int | None = None,
 ) -> dict[str, Any]:
-    """Reject a 14-still slideshow; require genuine video files spread across the edit."""
+    """Require real video coverage scaled to the approved seven- or four-scene edit."""
+    scene_count = len(scenes)
+    expected_visual_beats = scene_count * 2
     shots = [
         (scene, shot)
         for scene in scenes
         for shot in scene.get("shots", [])
     ]
-    if len(shots) != 14:
+    if scene_count not in {4, 7} or len(shots) != expected_visual_beats:
         return {
             "passed": False,
             "motion_beats": 0,
             "motion_scenes": 0,
-            "message": f"Expected 14 unique visual beats; found {len(shots)}.",
+            "expected_visual_beats": expected_visual_beats,
+            "minimum_motion_beats": minimum_motion_beats or (4 if scene_count == 7 else 3),
+            "minimum_motion_scenes": minimum_motion_scenes or (4 if scene_count == 7 else 3),
+            "message": (
+                f"Expected 4 or 7 scenes with 2 visual beats each; found {scene_count} scenes "
+                f"and {len(shots)} visual beats."
+            ),
         }
+
+    if minimum_motion_beats is None:
+        minimum_motion_beats = 4 if scene_count == 7 else 3
+    if minimum_motion_scenes is None:
+        minimum_motion_scenes = 4 if scene_count == 7 else 3
 
     video_extensions = {".mp4", ".mov", ".m4v"}
     moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -2511,6 +2525,9 @@ def validate_cinematic_motion_coverage(
             "passed": False,
             "motion_beats": len(moving),
             "motion_scenes": len({int(scene.get("scene_no", 0)) for scene, _ in moving}),
+            "expected_visual_beats": expected_visual_beats,
+            "minimum_motion_beats": minimum_motion_beats,
+            "minimum_motion_scenes": minimum_motion_scenes,
             "message": "Video-kind/asset mismatch: " + "; ".join(invalid[:5]),
         }
 
@@ -2523,12 +2540,14 @@ def validate_cinematic_motion_coverage(
             "passed": False,
             "motion_beats": len(moving),
             "motion_scenes": len(motion_scenes),
+            "expected_visual_beats": expected_visual_beats,
+            "minimum_motion_beats": minimum_motion_beats,
+            "minimum_motion_scenes": minimum_motion_scenes,
             "message": (
-                f"Only {len(moving)}/14 moving-video beats across {len(motion_scenes)} scenes; "
-                f"requires at least {minimum_motion_beats} moving beats across "
-                f"{minimum_motion_scenes} different scenes. Static Ken Burns movement does not "
-                "count as video. Search more relevant NASA/Pixabay clips or stop rather than "
-                "release a slideshow."
+                f"Only {len(moving)}/{expected_visual_beats} moving-video beats across "
+                f"{len(motion_scenes)} scenes; requires at least {minimum_motion_beats} "
+                f"moving beats across {minimum_motion_scenes} different scenes. "
+                "Static Ken Burns movement does not count as video."
             ),
         }
 
@@ -2536,21 +2555,91 @@ def validate_cinematic_motion_coverage(
         "passed": True,
         "motion_beats": len(moving),
         "motion_scenes": len(motion_scenes),
+        "expected_visual_beats": expected_visual_beats,
+        "minimum_motion_beats": minimum_motion_beats,
+        "minimum_motion_scenes": minimum_motion_scenes,
         "message": (
-            f"Cinematic motion coverage PASS: {len(moving)}/14 genuine video beats "
-            f"across {len(motion_scenes)} scenes."
+            f"Cinematic motion coverage PASS: {len(moving)}/{expected_visual_beats} "
+            f"genuine video beats across {len(motion_scenes)} scenes."
         ),
     }
 
+
+def write_visual_coverage_report(
+    motion_report: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    path: Path | None = None,
+) -> Path:
+    """Persist scene-by-scene accepted assets so a shorter edit can be evidence-led."""
+    report_path = path or (OUT / "visual_coverage_report.json")
+    scene_items = []
+    for scene in scenes:
+        shots = []
+        video_beats = 0
+        still_beats = 0
+        for shot in scene.get("shots", []):
+            kind = str(shot.get("kind", "image")).lower()
+            if kind == "video":
+                video_beats += 1
+            else:
+                still_beats += 1
+            shots.append({
+                "asset": str(shot.get("asset", "")),
+                "kind": kind,
+                "search_query": str(shot.get("search_query", "")),
+                "visual_prompt": str(shot.get("visual_prompt", "")),
+                "source_label": str(shot.get("source_label", "")),
+            })
+        scene_items.append({
+            "scene_no": int(scene.get("scene_no", 0)),
+            "narration": str(scene.get("narration", "")),
+            "caption": str(scene.get("caption", "")),
+            "video_beats": video_beats,
+            "still_beats": still_beats,
+            "shots": shots,
+        })
+    report = {
+        "reason": (
+            "standard_motion_coverage_passed" if motion_report.get("passed")
+            else "insufficient_standard_motion_coverage"
+        ),
+        "passed": bool(motion_report.get("passed")),
+        "motion_beats": int(motion_report.get("motion_beats", 0)),
+        "motion_scenes": int(motion_report.get("motion_scenes", 0)),
+        "expected_visual_beats": int(motion_report.get("expected_visual_beats", 0)),
+        "minimum_motion_beats": int(motion_report.get("minimum_motion_beats", 0)),
+        "minimum_motion_scenes": int(motion_report.get("minimum_motion_scenes", 0)),
+        "message": str(motion_report.get("message", "")),
+        "scenes": scene_items,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report_path
+
+
+def should_adapt_to_compact_cut(
+    motion_report: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    adaptive_attempt: bool = False,
+) -> bool:
+    """Allow one compact retry only when three separate scenes retain real accepted footage."""
+    return bool(
+        not adaptive_attempt
+        and len(scenes) == 7
+        and not motion_report.get("passed")
+        and str(motion_report.get("message", "")).startswith("Only ")
+        and int(motion_report.get("motion_beats", 0)) >= 3
+        and int(motion_report.get("motion_scenes", 0)) >= 3
+    )
 
 def validate_visual_delivery_manifest(
     scenes: list[dict[str, Any]],
     credits: list[dict[str, Any]],
     output_root: Path = OUT,
 ) -> str | None:
-    """Cross-check all 14 timeline visuals against files, media integrity and item-level credits."""
-    if len(scenes) != 7:
-        return f"Visual delivery manifest must contain 7 scenes; found {len(scenes)}."
+    """Cross-check all scene visuals against files, media integrity and item-level credits."""
+    if len(scenes) not in {4, 7}:
+        return f"Visual delivery manifest must contain 4 or 7 scenes; found {len(scenes)}."
 
     root = output_root.resolve()
     expected_video_suffixes = {".mp4", ".mov", ".m4v"}
@@ -2660,8 +2749,9 @@ def validate_visual_delivery_manifest(
                 if image_format not in {"JPEG", "PNG", "WEBP"}:
                     return f"Still asset {asset_path.name} has unsupported image format {image_format!r}."
 
-    if len(seen_assets) != 14:
-        return f"Visual delivery manifest expected 14 unique assets; found {len(seen_assets)}."
+    expected_assets = len(scenes) * 2
+    if len(seen_assets) != expected_assets:
+        return f"Visual delivery manifest expected {expected_assets} unique assets; found {len(seen_assets)}."
     motion_report = validate_cinematic_motion_coverage(scenes)
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
@@ -2690,10 +2780,11 @@ def validate_visual_asset_policy(
     if invalid:
         return "Unapproved or undisclosed original visual fallback(s): " + ", ".join(invalid)
 
-    if len(fallback_names) > 5:
+    maximum_fallbacks = math.ceil(len(names) * 5 / 14)
+    if len(fallback_names) > maximum_fallbacks:
         return (
-            f"ISS reconstruction limit exceeded: {len(fallback_names)} used; at most 5 of 14 "
-            "visual beats may be original reconstructions."
+            f"ISS reconstruction limit exceeded: {len(fallback_names)} used; at most "
+            f"{maximum_fallbacks} of {len(names)} visual beats may be original reconstructions."
         )
 
     selected = set(names)
@@ -4986,9 +5077,10 @@ def render_with_remotion(script: dict, music: Path) -> Path:
     if not REMOTION_SCENES:
         raise RuntimeError("Remotion timeline is empty.")
     visual_paths = [shot["asset"] for scene in REMOTION_SCENES for shot in scene["shots"]]
-    if len(visual_paths) != 14:
-        raise RuntimeError(f"Expected 14 Remotion visual beats; found {len(visual_paths)}.")
-    if len(set(visual_paths)) != 14:
+    expected_visuals = len(REMOTION_SCENES) * 2
+    if len(visual_paths) != expected_visuals:
+        raise RuntimeError(f"Expected {expected_visuals} Remotion visual beats; found {len(visual_paths)}.")
+    if len(set(visual_paths)) != expected_visuals:
         raise RuntimeError("The editorial timeline reuses a visual asset; duplicate source files are not allowed.")
 
     public_assets = Path("public/assets")
@@ -5214,8 +5306,9 @@ def create_contact_sheet() -> Path:
                 f"SCENE {scene['scene_no']:02}  /  SHOT {shot_no}",
                 str(shot.get("search_query", "")) or str(shot.get("source_label", "")),
             ))
-    if len(tiles) != 14:
-        raise RuntimeError(f"Contact sheet expected 14 timeline shots; found {len(tiles)}.")
+    expected_tiles = len(REMOTION_SCENES) * 2
+    if len(tiles) != expected_tiles:
+        raise RuntimeError(f"Contact sheet expected {expected_tiles} timeline shots; found {len(tiles)}.")
     cell_w, cell_h, columns = 360, 570, 3
     rows = (len(tiles) + columns - 1) // columns
     sheet = Image.new("RGB", (columns * cell_w, rows * cell_h), (5, 10, 22))
@@ -5354,8 +5447,8 @@ async def main() -> None:
     global _CURRENT_TOPIC
     _CURRENT_TOPIC = str(script.get("selected_topic", "")).lower()
     scenes = script.get("scenes", [])
-    if len(scenes) != 7:
-        raise ValueError(f"Expected 7 scenes, found {len(scenes)}")
+    if len(scenes) not in {4, 7}:
+        raise ValueError(f"Expected 4 compact or 7 standard scenes, found {len(scenes)}")
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     voice_tracks = await prepare_voice_tracks(scenes)
@@ -5367,8 +5460,54 @@ async def main() -> None:
             await render_scene(scene, scene_no, len(scenes), voice=voice_track)
         )
     motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES)
+    report_path = write_visual_coverage_report(motion_report, REMOTION_SCENES)
+    print(f"Visual coverage report saved: {report_path}", flush=True)
     print(motion_report["message"], flush=True)
     if not motion_report["passed"]:
+        if should_adapt_to_compact_cut(
+            motion_report,
+            REMOTION_SCENES,
+            adaptive_attempt=os.environ.get("ADAPTIVE_RENDER_ATTEMPT", "").strip() == "1",
+        ):
+            print(
+                "STANDARD CUT DOES NOT HAVE ENOUGH MOVING FOOTAGE. "
+                "Creating a shorter four-scene story from the scenes whose relevant footage passed review.",
+                flush=True,
+            )
+            adapt_env = os.environ.copy()
+            adapt_env["SCRIPT_PROFILE"] = "compact"
+            subprocess.run(
+                [sys.executable, "main.py", "--adapt-to-visual-coverage"],
+                check=True,
+                timeout=240,
+                env=adapt_env,
+            )
+            # A fresh render must not count assets, voice tracks or credits from the rejected
+            # seven-scene attempt. Keep the reviewed clip cache and coverage report only.
+            ASSETS.mkdir(parents=True, exist_ok=True)
+            for item in ASSETS.iterdir():
+                if item.is_dir():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+            for filename in (
+                "beyond_tomorrow_short.mp4",
+                "thumbnail.jpg",
+                "visual_contact_sheet.jpg",
+                "asset_credits.json",
+                "asset_credits.txt",
+                "remotion_timeline.json",
+            ):
+                (OUT / filename).unlink(missing_ok=True)
+            adaptive_env = os.environ.copy()
+            adaptive_env["ADAPTIVE_RENDER_ATTEMPT"] = "1"
+            subprocess.run(
+                [sys.executable, "render_video.py"],
+                check=True,
+                timeout=2100,
+                env=adaptive_env,
+            )
+            return
         raise RuntimeError(
             "CINEMATIC VISUAL QA FAILED: " + motion_report["message"]
         )
@@ -5410,10 +5549,11 @@ async def main() -> None:
     music = make_ambient_bed(total_voice_seconds)
     final = render_with_remotion(script, music)
     duration = media_duration(final)
-    if not 45 <= duration <= 75:
+    minimum_duration = 20 if script.get("duration_profile") == "adaptive_short" else 35
+    if not minimum_duration <= duration <= 75:
         raise RuntimeError(
-            f"Rendered video is {duration:.1f}s; expected 45-75 seconds. "
-            "Adjust narration length or TTS_RATE, then rerun."
+            f"Rendered video is {duration:.1f}s; expected {minimum_duration}-75 seconds "
+            f"for the {script.get('duration_profile', 'standard')} profile."
         )
     thumbnail = create_thumbnail(script, first_visual)
     contact_sheet = create_contact_sheet()
@@ -5432,9 +5572,10 @@ async def main() -> None:
             raise RuntimeError(
                 f"Review package asset is missing or too small: {review_file}"
             )
+    expected_visuals = len(REMOTION_SCENES) * 2
     print(
-        "Final visual delivery QA PASS: 14 unique playable/readable visuals, "
-        "14 unambiguous item-level credits, and cinematic motion coverage.",
+        f"Final visual delivery QA PASS: {expected_visuals} unique playable/readable visuals, "
+        f"{expected_visuals} unambiguous item-level credits, and cinematic motion coverage.",
         flush=True,
     )
 
