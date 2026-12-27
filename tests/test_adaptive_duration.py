@@ -49,6 +49,71 @@ class AdaptiveDurationTests(unittest.TestCase):
         )
         self.assertTrue(all(len(scene["shots"]) == 2 for scene in selected))
 
+
+    @staticmethod
+    def _source_image_record(filename):
+        return {
+            "asset": f"assets/{filename}",
+            "kind": "image",
+            "search_query": "ISS astronaut spacewalk station exterior",
+            "visual_prompt": "Authentic ISS astronaut spacewalk",
+            "source_label": "NASA Image and Video Library",
+            "credit": {
+                "type": "NASA image",
+                "filename": filename,
+                "source": "NASA Image and Video Library",
+                "creator": "NASA/JSC",
+                "license": "NASA media; public domain",
+                "source_url": f"https://images.nasa.gov/details/{filename}",
+                "notes": "NASA source image; verified still.",
+            },
+        }
+
+    def test_ultra_short_selects_one_video_scene_and_one_two_still_scene(self):
+        script = self._script()
+        coverage_scenes = []
+        for index in range(1, 8):
+            if index == 2:
+                shots = [
+                    {"asset": "assets/approved_video.mp4", "kind": "video", "search_query": "ISS astronaut spacewalk"},
+                    self._source_image_record("approved_image_2.jpg"),
+                ]
+            elif index == 4:
+                shots = [
+                    self._source_image_record("approved_image_4a.jpg"),
+                    self._source_image_record("approved_image_4b.jpg"),
+                ]
+            else:
+                shots = [
+                    {"asset": f"assets/other_{index}_a.jpg", "kind": "image"},
+                    {"asset": f"assets/other_{index}_b.jpg", "kind": "image"},
+                ]
+            coverage_scenes.append({
+                "scene_no": index,
+                "video_beats": 1 if index == 2 else 0,
+                "still_beats": 1 if index in {2, 4} else 2,
+                "shots": shots,
+            })
+        selected = main.select_ultra_short_story_scenes(
+            script,
+            {"motion_beats": 1, "motion_scenes": 1, "scenes": coverage_scenes},
+        )
+        self.assertEqual([scene["_source_scene_no"] for scene in selected], [2, 4])
+        self.assertTrue(all(len(scene["shots"]) == 2 for scene in selected))
+        self.assertEqual(
+            sum(scene["_coverage_video_beats"] for scene in selected),
+            1,
+        )
+
+    def test_ultra_short_refuses_uncredited_or_generated_stills(self):
+        shot = self._source_image_record("generated.jpg")
+        shot["credit"].update({
+            "type": "AI-generated image",
+            "source": "Cloudflare Workers AI",
+            "source_url": "https://example.com/generated",
+        })
+        self.assertFalse(main.is_independent_source_image(shot))
+
     def test_compact_selection_refuses_to_fall_back_to_a_still_only_slideshow(self):
         with self.assertRaisesRegex(RuntimeError, "at least 3 accepted video beats"):
             main.select_compact_story_scenes(
