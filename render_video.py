@@ -1,4 +1,4 @@
-"""Create a 9:16 science explainer with documentary visuals, fallbacks and Edge TTS."""
+"""Create a 9:16 science explainer with documentary visuals, fallbacks and Edge TTSdummy"""
 from __future__ import annotations
 
 import asyncio
@@ -4944,7 +4944,7 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
         print(
             "VOICE PROVIDER MIX DETECTED: "
             + ", ".join(sorted(providers))
-            + ". Regenerating all seven scenes with Microsoft Edge TTS for consistency.",
+            + ". Regenerating all narration scenes with Microsoft Edge TTS for consistency.",
             flush=True,
         )
         stale_names = {
@@ -5473,7 +5473,7 @@ def write_credits() -> None:
 
 async def main() -> None:
     print("BEYOND TOMORROW: Remotion editorial engine | 1080x1920 | layered motion typography | source-led visuals", flush=True)
-    print("Visual policy: fourteen scene-specific visual beats, original-ratio science plates, no repeated files, no blurred duplicate backgrounds.", flush=True)
+    print("Visual policy: two scene-specific visual beats per scene, original-ratio science plates, no repeated files, no blurred duplicate backgrounds.", flush=True)
     print("Network and media operations use bounded deadlines; the workflow preflights the fallback art and thumbnail.", flush=True)
     print("Cinematic visual policy: reject unrelated assets and do not release a slideshow when minimum moving-footage coverage is missed.", flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -5670,3 +5670,4 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
+.
