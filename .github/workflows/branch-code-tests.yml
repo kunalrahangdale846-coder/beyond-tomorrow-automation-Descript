@@ -1,0 +1,51 @@
+name: Beyond Tomorrow - Branch Code and Regression Tests
+
+on:
+  push:
+    branches:
+      - feature/canva-brand-system
+    paths:
+      - 'main.py'
+      - 'render_video.py'
+      - 'topic_selector.py'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/branch-code-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beyond-tomorrow-branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-regression:
+    name: Python syntax and full regression suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir -r requirements.txt
+
+      - name: Compile Python modules
+        run: |
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py scripts/canva_preflight.py
+
+      - name: Run all deterministic and failure-path tests
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: python -m unittest discover -s tests -v
