@@ -574,6 +574,48 @@ class VisualSearchTests(unittest.TestCase):
             render_video.should_adapt_to_compact_cut(report, scenes, adaptive_attempt=True)
         )
 
+
+    def test_ultra_short_motion_policy_accepts_one_real_clip_in_two_scenes(self):
+        scenes = self._motion_scenes({1}, scene_count=2)
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["motion_beats"], 1)
+        self.assertEqual(report["motion_scenes"], 1)
+
+    def test_ultra_short_retry_requires_one_motion_scene_and_three_real_stills(self):
+        scenes = self._motion_scenes({1})
+        credits = []
+        for scene_no, scene in enumerate(scenes, 1):
+            for shot_no, shot in enumerate(scene["shots"], 1):
+                if shot["kind"] == "image":
+                    filename = Path(shot["asset"]).name
+                    shot["asset"] = f"assets/{filename}"
+                    credits.append({
+                        "type": "NASA image",
+                        "filename": filename,
+                        "source": "NASA Image and Video Library",
+                        "creator": "NASA/JSC",
+                        "license": "NASA media; public domain",
+                        "source_url": f"https://images.nasa.gov/details/{filename}",
+                        "notes": "NASA source image.",
+                    })
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertFalse(report["passed"])
+        self.assertTrue(
+            render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
+        )
+        self.assertFalse(
+            render_video.should_adapt_to_ultra_short_cut(
+                report, scenes, credits, adaptive_attempt=True
+            )
+        )
+        # Two stills only cannot be promoted as an ultra-short visual package.
+        self.assertFalse(
+            render_video.should_adapt_to_ultra_short_cut(
+                report, scenes, credits[:2]
+            )
+        )
+
     def test_cinematic_motion_policy_rejects_video_file_mislabeled_as_still(self):
         scenes = self._motion_scenes({1, 3, 5, 7})
         scenes[0]["shots"][1]["asset"] = "assets/hidden_video.mp4"
