@@ -2851,8 +2851,10 @@ def iss_spacewalk_context_visual_brief(shot: dict) -> str:
         "CONTEXTUAL ARCHIVE B-ROLL ONLY: illustrate " + subject + ". "
         "The footage may show a different astronaut, mission, date, or piece of equipment. "
         "Do not claim it depicts the named crew member, the December 2026 event, or the exact repair. "
-        "Accept only footage that visibly shows the described ISS/spaceflight activity; reject launches, "
-        "generic space backgrounds, unrelated spacecraft, studio presenters, and unrelated locations."
+        "Accept only footage that visibly shows the described ISS/spaceflight activity in every sampled frame. "
+        "Reject underwater Neutral Buoyancy Laboratory or pool training, indoor EVA simulators, "
+        "studio presenters, talking heads, announcers, title-card intros/outros, generic space backgrounds, "
+        "unrelated spacecraft, and unrelated locations. Underwater spacesuit practice is not an actual EVA."
     )
 
 
