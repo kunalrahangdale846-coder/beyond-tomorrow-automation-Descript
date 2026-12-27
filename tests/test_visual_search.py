@@ -33,6 +33,9 @@ from render_video import (
     local_source_visual_gate,
     local_visual_quality_score,
     normalize_visual_qa_verdict,
+    normalize_multiframe_visual_qa_verdict,
+    is_disallowed_iss_training_asset,
+    visual_label_for_asset,
     openverse_tag_match_score,
     pixabay_tag_match_score,
     visual_query_variants,
@@ -93,6 +96,29 @@ class VisualSearchTests(unittest.TestCase):
         ])
         self.assertFalse(verdict["relevant"])
         self.assertEqual(verdict["score"], 0.20)
+
+    def test_multiframe_visual_qa_requires_one_object_for_every_frame(self):
+        with self.assertRaisesRegex(ValueError, "4 separate frame verdicts"):
+            normalize_multiframe_visual_qa_verdict([
+                {"relevant": True, "score": 0.92, "visual_quality": 0.9},
+            ], expected_frames=4)
+        with self.assertRaisesRegex(ValueError, "every sampled frame"):
+            normalize_multiframe_visual_qa_verdict([
+                {"relevant": True, "score": 0.92, "visual_quality": 0.9},
+                "not-a-verdict",
+                {"relevant": True, "score": 0.91, "visual_quality": 0.9},
+                {"relevant": True, "score": 0.91, "visual_quality": 0.9},
+            ], expected_frames=4)
+
+    def test_multiframe_visual_qa_rejects_a_clip_if_any_sample_is_irrelevant(self):
+        verdict = normalize_multiframe_visual_qa_verdict([
+            {"relevant": True, "score": 0.94, "visual_quality": 0.92, "depicted": "ISS EVA"},
+            {"relevant": True, "score": 0.91, "visual_quality": 0.90, "depicted": "ISS EVA"},
+            {"relevant": False, "score": 0.12, "visual_quality": 0.88, "depicted": "studio host"},
+            {"relevant": True, "score": 0.93, "visual_quality": 0.91, "depicted": "ISS EVA"},
+        ], expected_frames=4)
+        self.assertFalse(verdict["relevant"])
+        self.assertEqual(verdict["score"], 0.12)
 
     def test_curiosity_topic_uses_curated_mars_media(self):
         self.assertTrue(is_curiosity_topic(
@@ -299,13 +325,13 @@ class VisualSearchTests(unittest.TestCase):
             2,
         )
 
-    def test_local_source_gate_accepts_verified_pixabay_video_when_gemini_is_offline(self):
+    def test_local_source_gate_rejects_video_when_semantic_review_is_offline(self):
         credit = self._pixabay_video_credit()
         with patch("render_video.CREDITS", [credit]), patch(
             "render_video._VISION_DISABLED_REASON", "Gemini review unavailable"
         ), patch("render_video.local_source_relevance_score", return_value=4), patch(
             "render_video.local_visual_quality_score", return_value=0.83
-        ):
+        ) as quality:
             accepted = local_source_visual_gate(
                 Path(credit["filename"]),
                 {"search_query": "ISS astronaut solar array"},
@@ -313,7 +339,8 @@ class VisualSearchTests(unittest.TestCase):
                 1,
                 1,
             )
-        self.assertTrue(accepted)
+        self.assertFalse(accepted)
+        quality.assert_not_called()
 
     def test_local_source_gate_rejects_pixabay_search_page_even_when_quality_is_high(self):
         credit = self._pixabay_video_credit(
@@ -728,6 +755,16 @@ class VisualSearchTests(unittest.TestCase):
         download.assert_not_called()
 
 
+    def test_contextual_spacewalk_brief_explicitly_rejects_training_and_presenters(self):
+        brief = iss_spacewalk_context_visual_brief({
+            "search_query": "ISS astronaut outside during pump connector repair",
+            "visual_prompt": "Actual EVA outside the station",
+            "narration": "The astronaut is outside the ISS.",
+        }).lower()
+        self.assertIn("underwater neutral buoyancy laboratory", brief)
+        self.assertIn("studio presenters", brief)
+        self.assertIn("an astronaut in a pool is not outside the iss", brief)
+
     def test_contextual_spacewalk_brief_does_not_claim_named_person_or_exact_event(self):
         shot = {
             "search_query": "NASA Anil Menon spacewalk pump repair",
@@ -946,6 +983,7 @@ class VisualSearchTests(unittest.TestCase):
         self.assertLessEqual(offset + 6.05, 621.0)
         self.assertEqual(offset, iss_archive_segment_start("spacewalk41_action_cam", 3, 2))
         short_offset = iss_archive_segment_start("iss48_adapter", 7, 2)
+        self.assertGreaterEqual(short_offset, 6.0)
         self.assertLessEqual(short_offset + 6.05, 42.0)
 
     def test_remote_video_duration_rejects_untrusted_host_before_ffprobe(self):
@@ -1204,6 +1242,62 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(qa.call_args.args[1]["visual_role"], "contextual_archive")
         nasa_image.assert_not_called()
 
+    def test_visual_qa_rejects_underwater_training_source_metadata(self):
+        clip = Path("nasa_scene_02_shot_01.mp4")
+        credit = {
+            "filename": clip.name,
+            "type": "NASA video",
+            "source": "NASA Image and Video Library",
+            "creator": "NASA",
+            "source_url": "https://images.nasa.gov/details/example",
+            "license": "NASA media usage guidelines",
+            "notes": "Astronaut in a spacesuit undergoing underwater training in the Neutral Buoyancy Laboratory pool.",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk pump repairs"), patch(
+            "render_video.CREDITS", [credit]
+        ):
+            self.assertTrue(is_disallowed_iss_training_asset(
+                clip, {"narration": "The astronaut is outside the ISS during an EVA."}
+            ))
+
+    def test_visual_qa_rejects_studio_presenter_source_metadata(self):
+        clip = Path("nasa_scene_04_shot_01.mp4")
+        credit = {
+            "filename": clip.name,
+            "type": "NASA video",
+            "source": "NASA Image and Video Library",
+            "creator": "NASA",
+            "source_url": "https://images.nasa.gov/details/example",
+            "license": "NASA media usage guidelines",
+            "notes": "A studio presenter introduces the Space to Ground segment before archival footage.",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk pump repairs"), patch(
+            "render_video.CREDITS", [credit]
+        ):
+            self.assertTrue(is_disallowed_iss_training_asset(
+                clip, {"narration": "An astronaut works outside the ISS."}
+            ))
+
+    def test_visual_labels_distinguish_live_archive_animation_and_reconstruction(self):
+        animation = visual_label_for_asset(
+            Path("iss_archive_spacewalk90_animation_scene_07_shot_02.mp4"),
+            {"type": "Wikimedia Commons NASA ISS archival video", "source": "Wikimedia Commons"},
+            "contextual_archive",
+        )
+        archive = visual_label_for_asset(
+            Path("iss_archive_spacewalk41_action_cam_scene_03_shot_01.mp4"),
+            {"type": "Wikimedia Commons NASA ISS archival video", "source": "Wikimedia Commons"},
+            "contextual_archive",
+        )
+        reconstruction = visual_label_for_asset(
+            Path("original_scene_01_shot_01.jpg"),
+            {"type": "Original ISS explanatory reconstruction", "source": "Beyond Tomorrow renderer"},
+            "primary",
+        )
+        self.assertEqual(animation, "NASA ANIMATION")
+        self.assertEqual(archive, "HISTORICAL ARCHIVE • CONTEXT ONLY")
+        self.assertEqual(reconstruction, "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL")
+
     def test_visual_quota_failure_uses_local_source_gate_without_retries(self):
         credit = {
             "type": "Wikimedia Commons NASA ISS archival video",
@@ -1241,8 +1335,8 @@ class VisualSearchTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(client.models.calls, 1)
 
-    def test_video_frame_sampling_preserves_480p_short_edge_for_local_qa(self):
-        noise = Image.effect_noise((854, 480), 100).convert("RGB")
+    def test_video_frame_sampling_uses_four_portrait_crops_and_fails_closed_offline(self):
+        noise = Image.effect_noise((360, 640), 100).convert("RGB")
         buffer = io.BytesIO()
         noise.save(buffer, format="JPEG", quality=90)
         process_result = Mock(stdout=buffer.getvalue())
@@ -1268,8 +1362,12 @@ class VisualSearchTests(unittest.TestCase):
             patch("render_video.CREDITS", [credit]),
         ):
             accepted = visual_matches_narration(Path("candidate.mp4"), shot, 1, 1)
-        self.assertTrue(accepted)
-        self.assertIn("scale=854:-2", ffmpeg.call_args.args[0])
+        self.assertFalse(accepted)
+        self.assertEqual(ffmpeg.call_count, 4)
+        for call in ffmpeg.call_args_list:
+            command = call.args[0]
+            self.assertIn("scale=1080:1920:force_original_aspect_ratio=increase", command)
+            self.assertIn("crop=1080:1920", command)
 
 if __name__ == "__main__":
     unittest.main()
