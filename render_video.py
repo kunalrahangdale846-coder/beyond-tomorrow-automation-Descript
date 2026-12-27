@@ -93,6 +93,7 @@ _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
 _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
+_VISION_DISABLED_MODELS: dict[str, str] = {}
 _CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 REMOTION_SCENES: list[dict[str, Any]] = []
@@ -3350,6 +3351,21 @@ def is_disallowed_iss_training_asset(path: Path, shot: dict) -> bool:
     return any(term in metadata for term in disallowed)
 
 
+def configured_visual_qa_models() -> list[str]:
+    """Return unique Gemini vision models in configured fallback order."""
+    primary = os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite").strip()
+    fallbacks = os.environ.get(
+        "VISUAL_QA_FALLBACK_MODELS",
+        "gemini-3.8-flash,gemini-3.5-flash-lite",
+    )
+    candidates = [primary, *(item.strip() for item in fallbacks.split(","))]
+    result: list[str] = []
+    for model_name in candidates:
+        if model_name and model_name not in result:
+            result.append(model_name)
+    return result
+
+
 def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> dict[str, Any]:
     """Require one strict relevance verdict for every sampled moving-video frame."""
     if isinstance(raw, str):
@@ -3444,55 +3460,85 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "visibility, sharpness, resolution, composition, depth, lighting and colour. Reject text-heavy "
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
-            "relevance and visual_quality >= 0.58 in every frame.\n"
-            f"NARRATION: {shot.get('narration', '')}\n"
-            f"SHOT QUERY: {shot.get('search_query', '')}\n"
-            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
+            "relevance and visual_quality >= 0.58 in every frame.\\n"
+            f"NARRATION: {shot.get('narration', '')}\\n"
+            f"SHOT QUERY: {shot.get('search_query', '')}\\n"
+            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\\n"
             f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
-        for attempt in range(2):
-            try:
-                response = _VISION_CLIENT.models.generate_content(
-                    model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
-                    contents=[
-                        prompt,
-                        types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
-                    ],
-                    config={"response_mime_type": "application/json", "temperature": 0},
-                )
-                if is_video:
-                    verdict = normalize_multiframe_visual_qa_verdict(
-                        response.text or "null", len(frames)
+        model_errors: list[str] = []
+        model_names = configured_visual_qa_models()
+        for model_name in model_names:
+            if model_name in _VISION_DISABLED_MODELS:
+                continue
+            for attempt in range(2):
+                try:
+                    response = _VISION_CLIENT.models.generate_content(
+                        model=model_name,
+                        contents=[
+                            prompt,
+                            types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
+                        ],
+                        config={"response_mime_type": "application/json", "temperature": 0},
                     )
-                else:
-                    verdict = normalize_visual_qa_verdict(response.text or "{}")
-                break
-            except Exception as attempt_error:
-                detail = str(attempt_error).lower()
-                exhausted_quota = any(term in detail for term in (
-                    "daily quota", "daily limit", "check your plan and billing",
-                    "used up your daily free allocation", "resource_exhausted",
-                    "quota exceeded", "requests per day",
-                ))
-                transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
-                    term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
-                )
-                malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
-                timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
-                if attempt == 0 and not exhausted_quota and (timed_out or transient or malformed):
-                    delay = 2 if timed_out else 1
+                    if is_video:
+                        verdict = normalize_multiframe_visual_qa_verdict(
+                            response.text or "null", len(frames)
+                        )
+                    else:
+                        verdict = normalize_visual_qa_verdict(response.text or "{}")
+                    break
+                except Exception as attempt_error:
+                    detail = str(attempt_error).lower()
+                    exhausted_quota = any(term in detail for term in (
+                        "daily quota", "daily limit", "check your plan and billing",
+                        "used up your daily free allocation", "resource_exhausted",
+                        "quota exceeded", "requests per day", "you exceeded your current quota",
+                    ))
+                    transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
+                        term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
+                    )
+                    malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
+                    timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
+                    model_unavailable = any(term in detail for term in (
+                        "404", "not found", "unsupported model", "model is not available",
+                        "permission_denied", "permission denied",
+                    ))
+                    if attempt == 0 and not exhausted_quota and not model_unavailable and (
+                        timed_out or transient or malformed
+                    ):
+                        delay = 2 if timed_out else 1
+                        print(
+                            f"Visual QA model {model_name} transient/format error; "
+                            f"retry {attempt + 1}/2 in {delay}s: {str(attempt_error)[:180]}",
+                            flush=True,
+                        )
+                        time.sleep(delay)
+                        continue
+
+                    _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
+                    model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
                     print(
-                        f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
-                        f"{str(attempt_error)[:220]}",
+                        f"VISUAL QA MODEL DISABLED for this run: {model_name}; "
+                        f"trying the next configured model. Reason: {str(attempt_error)[:180]}",
                         flush=True,
                     )
-                    time.sleep(delay)
-                    continue
-                raise
+                    break
+            if verdict is not None:
+                print(f"VISUAL QA MODEL SELECTED: {model_name}", flush=True)
+                break
 
         if verdict is None:
-            raise RuntimeError("Visual QA did not return a usable verdict.")
+            skipped = [
+                f"{name}: {_VISION_DISABLED_MODELS[name]}"
+                for name in model_names if name in _VISION_DISABLED_MODELS
+            ]
+            details = model_errors or skipped
+            raise AIProviderUnavailable(
+                "All configured Gemini visual-QA models are unavailable for this run. "
+                + ("; ".join(details)[:600] if details else "No visual-QA model was configured.")
+            )
         score = float(verdict.get("score", 0))
         quality = float(verdict.get("visual_quality", 0.70))
         relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
