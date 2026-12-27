@@ -431,18 +431,35 @@ jobs:
                   raise SystemExit(f'Scene {index} must have 2 explanatory visuals')
 
           assets_dir = Path('output/assets')
-          video_assets = [p for p in assets_dir.iterdir()
-                          if p.is_file() and p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
-                          and not p.name.startswith(('caption_', 'voice_'))]
-          still_assets = [p for p in assets_dir.iterdir()
-                          if p.is_file() and p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}
-                          and not p.name.startswith(('caption_', 'preview_frame_'))]
-          visual_assets = video_assets + still_assets
-          if len(visual_assets) != expected_visuals:
-              raise SystemExit(f'Expected {expected_visuals} scene visuals (2 per scene), found {len(visual_assets)} '
-                               f'({len(video_assets)} videos + {len(still_assets)} stills)')
-          print(f'Visual inventory: {len(video_assets)} video clips + '
-                f'{len(still_assets)} still images/illustrations = {expected_visuals} assets.')
+          # Count only media actually selected into the Remotion delivery timeline.
+          # The renderer intentionally keeps rejected candidates and intermediate
+          # downloads for diagnostics; those are not additional delivered visuals.
+          timeline_path = Path('output/remotion_timeline.json')
+          if not timeline_path.is_file():
+              raise SystemExit('Remotion timeline manifest is missing.')
+          timeline = json.loads(timeline_path.read_text(encoding='utf-8'))
+          timeline_scenes = timeline.get('scenes', [])
+          timeline_visuals = [
+              shot.get('asset') for scene in timeline_scenes for shot in scene.get('shots', [])
+          ]
+          if len(timeline_scenes) != len(scenes) or len(timeline_visuals) != expected_visuals:
+              raise SystemExit(
+                  f'Remotion timeline must contain {len(scenes)} scenes and {expected_visuals} visual beats.'
+              )
+          if any(not isinstance(name, str) or not name.startswith('assets/') for name in timeline_visuals):
+              raise SystemExit('Remotion timeline contains an invalid visual asset path.')
+          if len(set(timeline_visuals)) != expected_visuals:
+              raise SystemExit('Remotion timeline contains repeated visual files.')
+          visual_assets = [Path('output') / name for name in timeline_visuals]
+          missing_visuals = [str(path) for path in visual_assets if not path.is_file()]
+          if missing_visuals:
+              raise SystemExit('Remotion timeline references missing visual files: ' + ', '.join(missing_visuals))
+          video_assets = [p for p in visual_assets if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}]
+          still_assets = [p for p in visual_assets if p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}]
+          if len(video_assets) + len(still_assets) != expected_visuals:
+              raise SystemExit('Remotion timeline includes an unsupported visual file type.')
+          print(f'Delivered visual inventory: {len(video_assets)} video clips + '
+                f'{len(still_assets)} still images/illustrations = {expected_visuals} timeline assets.')
           topic = str(script.get('selected_topic', '')).lower()
           if 'little red dot' in topic or 'qso1' in topic:
               curated = list(assets_dir.glob('nasa_curated_scene_*'))
