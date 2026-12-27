@@ -2441,7 +2441,12 @@ def is_iss_spacewalk_topic(topic: str) -> bool:
     is_repair_context = any(term in value for term in (
         "thermal", "pump", "cooling", "repair", "repairs", "maintenance"
     ))
-    return bool(is_spacewalk and (is_station or is_repair_context))
+    # Preserve mission-specific spacewalk headlines even when the station
+    # name is omitted, and also recognize ISS repair headlines without EVA terms.
+    return bool(
+        (is_spacewalk and (is_station or is_repair_context))
+        or (is_station and is_repair_context)
+    )
 
 
 def is_approved_iss_reconstruction(

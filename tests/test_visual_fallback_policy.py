@@ -104,6 +104,27 @@ class VisualFallbackPolicyTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertTrue(result.startswith("ISS visual fallback policy PASS:"))
 
+    def test_allows_reconstruction_for_iss_pump_repair_topic_without_spacewalk_keyword(self):
+        topic = "International Space Station thermal cooling pump repairs"
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            with patch("render_video.ASSETS", assets), patch(
+                "render_video._CURRENT_TOPIC", topic
+            ), patch("render_video.CREDITS", []) as credits:
+                visual = create_fallback_visual(
+                    {
+                        "search_query": "ISS external thermal cooling pump repair",
+                        "visual_prompt": "Illustrative ISS external pump repair reconstruction",
+                        "narration": "The crew services the station's external cooling pump.",
+                    },
+                    1,
+                    2,
+                )
+                self.assertTrue(visual.is_file())
+                self.assertTrue(
+                    is_approved_iss_reconstruction(visual.name, topic, credits)
+                )
+
     def test_rejects_original_fallback_for_non_iss_topic(self):
         result = validate_visual_asset_policy(
             self.names, "NASA Webb telescope discovers a distant galaxy", self.credits
