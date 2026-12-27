@@ -10,6 +10,114 @@ import main
 
 
 class OptionalGeminiFallbackTests(unittest.TestCase):
+    def test_latest_nasa_completion_headline_overrides_preparation_topic(self):
+        decision = {
+            "topic": "Astronauts Prep for Spacewalk to Continue Thermal Repairs",
+            "supporting_headlines": [
+                {
+                    "title": "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+                    "publisher": "NASA",
+                    "url": (
+                        "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+                        "spacewalkers-successfully-install-spare-pump-module/"
+                    ),
+                },
+            ],
+        }
+        self.assertTrue(
+            main.selection_confirms_dec27_pump_installation(
+                decision,
+                decision["supporting_headlines"],
+            )
+        )
+
+    def test_preparation_headline_without_nasa_completion_evidence_does_not_override(self):
+        supporting = [
+            {
+                "title": "Astronauts Prep for Spacewalk to Continue Thermal Repairs",
+                "publisher": "NASA",
+                "url": (
+                    "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+                    "astronauts-prep-for-spacewalk-to-continue-thermal-repairs/"
+                ),
+            },
+            {
+                "title": "Astronauts to take second spacewalk to replace ISS cooling pump",
+                "publisher": "Phys.org",
+                "url": "https://phys.org/news/2026-12-astronauts-spacewalk-iss-cooling.html",
+            },
+        ]
+        self.assertFalse(
+            main.selection_confirms_dec27_pump_installation({}, supporting)
+        )
+
+    def test_main_supersedes_preparation_label_when_nasa_reports_pump_installation(self):
+        preparation_topic = "Astronauts Prep for Spacewalk to Continue Thermal Repairs"
+        supporting = [
+            {
+                "title": "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+                "publisher": "NASA",
+                "url": (
+                    "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+                    "spacewalkers-successfully-install-spare-pump-module/"
+                ),
+                "published": "2026-12-27T18:56:46+00:00",
+            },
+            {
+                "title": "Astronauts to take second spacewalk to replace ISS cooling pump",
+                "publisher": "Phys.org",
+                "url": "https://phys.org/news/2026-12-astronauts-spacewalk-iss-cooling.html",
+                "published": "2026-12-26T20:52:03+00:00",
+            },
+        ]
+        decision = {
+            "topic": preparation_topic,
+            "selected_at": "2026-12-27T21:19:40+00:00",
+            "selection_method": "deterministic headline clustering and evidence scoring",
+            "trend_score": 0.7942,
+            "headline_count": 10,
+            "publisher_count": 3,
+            "reason": "Preparation headline cluster includes NASA's later completion report.",
+            "supporting_headlines": supporting,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            with (
+                patch.object(main, "API_KEY", ""),
+                patch.object(main, "REQUESTED_TOPIC", ""),
+                patch.object(main, "OUT", output_dir),
+                patch.object(main, "TOPIC_HISTORY_FILE", output_dir / "topic_history.json"),
+                patch.object(main, "discover_trending_topic", return_value=(
+                    preparation_topic, supporting, decision
+                )),
+                patch.object(main, "record_topic_history"),
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+            ):
+                main.main()
+            script = json.loads((output_dir / "script.json").read_text(encoding="utf-8"))
+            metadata = json.loads((output_dir / "video_metadata.json").read_text(encoding="utf-8"))
+            selection = json.loads((output_dir / "topic_selection.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            script["generation_model"],
+            "NASA-primary-source Dec-27 completed-installation editorial fallback",
+        )
+        self.assertEqual(
+            script["selected_topic"],
+            "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+        )
+        self.assertEqual(
+            selection["editorial_topic"],
+            "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+        )
+        self.assertEqual(
+            selection["discovery_topic"],
+            preparation_topic,
+        )
+        narration = " ".join(scene["narration"] for scene in script["scenes"]).lower()
+        self.assertIn("four fluid lines still need connecting", narration)
+        self.assertIn("ISS Spare Pump Installed", metadata["title"])
+
     def test_completed_dec_27_iss_pump_story_uses_current_installation_fallback(self):
         topic = "Astronauts Complete Second Spacewalk for Pump Module Replacement"
         script = main._build_iss_second_spacewalk_installation_fallback(topic)
