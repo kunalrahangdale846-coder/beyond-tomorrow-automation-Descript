@@ -184,6 +184,8 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
     def setUp(self):
         render_video._AI_DISABLED_REASON = ""
         render_video._VISION_DISABLED_REASON = ""
+        render_video._VISION_DISABLED_MODELS.clear()
+        render_video._VISION_CLIENT = None
 
     def test_gemini_image_timeout_disables_further_image_generation_calls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(render_video, "ASSETS", Path(directory)), patch.object(
