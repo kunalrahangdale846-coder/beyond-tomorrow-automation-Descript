@@ -2487,24 +2487,24 @@ def validate_cinematic_motion_coverage(
         for scene in scenes
         for shot in scene.get("shots", [])
     ]
-    if scene_count not in {4, 7} or len(shots) != expected_visual_beats:
+    if scene_count not in {2, 4, 7} or len(shots) != expected_visual_beats:
         return {
             "passed": False,
             "motion_beats": 0,
             "motion_scenes": 0,
             "expected_visual_beats": expected_visual_beats,
-            "minimum_motion_beats": minimum_motion_beats or (4 if scene_count == 7 else 3),
-            "minimum_motion_scenes": minimum_motion_scenes or (4 if scene_count == 7 else 3),
+            "minimum_motion_beats": minimum_motion_beats or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
+            "minimum_motion_scenes": minimum_motion_scenes or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
             "message": (
-                f"Expected 4 or 7 scenes with 2 visual beats each; found {scene_count} scenes "
+                f"Expected 2, 4 or 7 scenes with 2 visual beats each; found {scene_count} scenes "
                 f"and {len(shots)} visual beats."
             ),
         }
 
     if minimum_motion_beats is None:
-        minimum_motion_beats = 4 if scene_count == 7 else 3
+        minimum_motion_beats = {2: 1, 4: 3, 7: 4}[scene_count]
     if minimum_motion_scenes is None:
-        minimum_motion_scenes = 4 if scene_count == 7 else 3
+        minimum_motion_scenes = {2: 1, 4: 3, 7: 4}[scene_count]
 
     video_extensions = {".mp4", ".mov", ".m4v"}
     moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -2639,14 +2639,88 @@ def should_adapt_to_compact_cut(
         and int(motion_report.get("motion_scenes", 0)) >= 3
     )
 
+def _is_independent_source_image_credit(credit: dict[str, Any]) -> bool:
+    """Identify a genuinely sourced still; never count generated art as photographic evidence."""
+    kind = str(credit.get("type", "")).lower()
+    source = str(credit.get("source", "")).lower()
+    creator = str(credit.get("creator", "")).strip()
+    license_text = str(credit.get("license", "")).strip()
+    url = str(credit.get("source_url", "")).strip().lower()
+    if not (creator and license_text and url.startswith("https://")):
+        return False
+    if any(token in " ".join((kind, source)) for token in (
+        "ai-generated", "generated image", "original explanatory",
+        "original renderer", "illustrative reconstruction",
+    )):
+        return False
+    if "nasa image" in kind and source == "nasa image and video library":
+        return url.startswith("https://images.nasa.gov/details/")
+    if "wikimedia commons" in kind and source == "wikimedia commons":
+        return url.startswith("https://commons.wikimedia.org/wiki/file:")
+    if "openverse" in kind or "openverse" in source:
+        return url.startswith("https://")
+    if "pixabay" in kind or "pixabay" in source:
+        return (
+            "pixabay.com/" in url
+            and any(token in url for token in ("/photos/", "/images/"))
+            and creator.lower() not in {"unknown", "pixabay contributor"}
+        )
+    return False
+
+
+def should_adapt_to_ultra_short_cut(
+    motion_report: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    adaptive_attempt: bool = False,
+) -> bool:
+    """Allow a two-scene cut only with 1 real clip and 3 independent, credited stills."""
+    if (
+        adaptive_attempt
+        or len(scenes) != 7
+        or motion_report.get("passed")
+        or not str(motion_report.get("message", "")).startswith("Only ")
+        or int(motion_report.get("motion_beats", 0)) < 1
+    ):
+        return False
+
+    by_filename = {
+        str(item.get("filename", "")): item
+        for item in credits
+        if isinstance(item, dict) and item.get("filename")
+    }
+    video_scene_found = False
+    still_only_scene_found = False
+    independent_still_total = 0
+    for scene in scenes:
+        shots = scene.get("shots", [])
+        if len(shots) != 2:
+            continue
+        video_count = sum(str(shot.get("kind", "")).lower() == "video" for shot in shots)
+        independent_stills = [
+            shot for shot in shots
+            if str(shot.get("kind", "")).lower() == "image"
+            and _is_independent_source_image_credit(
+                by_filename.get(Path(str(shot.get("asset", ""))).name, {})
+            )
+        ]
+        independent_still_total += len(independent_stills)
+        if video_count >= 1 and len(independent_stills) >= 1:
+            video_scene_found = True
+        if video_count == 0 and len(independent_stills) == 2:
+            still_only_scene_found = True
+    return video_scene_found and still_only_scene_found and independent_still_total >= 3
+
+
+
 def validate_visual_delivery_manifest(
     scenes: list[dict[str, Any]],
     credits: list[dict[str, Any]],
     output_root: Path = OUT,
 ) -> str | None:
     """Cross-check all scene visuals against files, media integrity and item-level credits."""
-    if len(scenes) not in {4, 7}:
-        return f"Visual delivery manifest must contain 4 or 7 scenes; found {len(scenes)}."
+    if len(scenes) not in {2, 4, 7}:
+        return f"Visual delivery manifest must contain 2, 4 or 7 scenes; found {len(scenes)}."
 
     root = output_root.resolve()
     expected_video_suffixes = {".mp4", ".mov", ".m4v"}
@@ -5509,24 +5583,26 @@ async def main() -> None:
                         f"Adaptive source scene {source_scene_no} shot {shot_no} has no item-level credit."
                     )
                 _ADAPTIVE_VISUAL_REUSE[(new_scene_no, shot_no)] = shot_record
-        if len(_ADAPTIVE_VISUAL_REUSE) != 8:
+        expected_reused_assets = len(script.get("scenes", [])) * 2
+        if len(_ADAPTIVE_VISUAL_REUSE) != expected_reused_assets:
             raise RuntimeError(
-                f"Adaptive cut expected 8 preserved reviewed visuals; found {len(_ADAPTIVE_VISUAL_REUSE)}."
+                f"Adaptive cut expected {expected_reused_assets} preserved reviewed visuals; "
+                f"found {len(_ADAPTIVE_VISUAL_REUSE)}."
             )
         print(
             f"Adaptive visual reuse ready: {len(_ADAPTIVE_VISUAL_REUSE)} exact previously reviewed assets.",
             flush=True,
         )
     scenes = script.get("scenes", [])
-    if len(scenes) not in {4, 7}:
-        raise ValueError(f"Expected 4 compact or 7 standard scenes, found {len(scenes)}")
+    if len(scenes) not in {2, 4, 7}:
+        raise ValueError(f"Expected 2 ultra-short, 4 compact or 7 standard scenes, found {len(scenes)}")
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     voice_tracks = await prepare_voice_tracks(scenes)
     for scene_no, (scene, voice_track) in enumerate(zip(scenes, voice_tracks), 1):
         if len(scene.get("shots", [])) != 2:
             raise ValueError(f"Scene {scene_no} must contain exactly 2 explanatory visuals")
-        print(f"\n===== RENDERING SCENE {scene_no}/7 =====", flush=True)
+        print(f"\n===== RENDERING SCENE {scene_no}/{len(scenes)} =====", flush=True)
         final_scenes.append(
             await render_scene(scene, scene_no, len(scenes), voice=voice_track)
         )
@@ -5535,18 +5611,32 @@ async def main() -> None:
     print(f"Visual coverage report saved: {report_path}", flush=True)
     print(motion_report["message"], flush=True)
     if not motion_report["passed"]:
-        if should_adapt_to_compact_cut(
+        adaptive_attempt = os.environ.get("ADAPTIVE_RENDER_ATTEMPT", "").strip() == "1"
+        compact_retry = should_adapt_to_compact_cut(
             motion_report,
             REMOTION_SCENES,
-            adaptive_attempt=os.environ.get("ADAPTIVE_RENDER_ATTEMPT", "").strip() == "1",
-        ):
+            adaptive_attempt=adaptive_attempt,
+        )
+        ultra_short_retry = (
+            not compact_retry
+            and should_adapt_to_ultra_short_cut(
+                motion_report,
+                REMOTION_SCENES,
+                CREDITS,
+                adaptive_attempt=adaptive_attempt,
+            )
+        )
+        if compact_retry or ultra_short_retry:
+            target_profile = "compact" if compact_retry else "ultra_short"
+            target_scenes = 4 if compact_retry else 2
             print(
-                "STANDARD CUT DOES NOT HAVE ENOUGH MOVING FOOTAGE. "
-                "Creating a shorter four-scene story from the scenes whose relevant footage passed review.",
+                f"STANDARD CUT DOES NOT HAVE ENOUGH MOVING FOOTAGE. "
+                f"Creating a {target_scenes}-scene {target_profile} story from the already reviewed "
+                "live-action footage and independently credited stills.",
                 flush=True,
             )
             adapt_env = os.environ.copy()
-            adapt_env["SCRIPT_PROFILE"] = "compact"
+            adapt_env["SCRIPT_PROFILE"] = target_profile
             subprocess.run(
                 [sys.executable, "main.py", "--adapt-to-visual-coverage"],
                 check=True,
@@ -5632,11 +5722,13 @@ async def main() -> None:
     music = make_ambient_bed(total_voice_seconds)
     final = render_with_remotion(script, music)
     duration = media_duration(final)
-    minimum_duration = 20 if script.get("duration_profile") == "adaptive_short" else 35
-    if not minimum_duration <= duration <= 75:
+    duration_profile = script.get("duration_profile", "standard")
+    minimum_duration = 12 if duration_profile == "ultra_short" else (20 if duration_profile == "adaptive_short" else 35)
+    maximum_duration = 35 if duration_profile == "ultra_short" else 75
+    if not minimum_duration <= duration <= maximum_duration:
         raise RuntimeError(
-            f"Rendered video is {duration:.1f}s; expected {minimum_duration}-75 seconds "
-            f"for the {script.get('duration_profile', 'standard')} profile."
+            f"Rendered video is {duration:.1f}s; expected {minimum_duration}-{maximum_duration} seconds "
+            f"for the {duration_profile} profile."
         )
     thumbnail = create_thumbnail(script, first_visual)
     contact_sheet = create_contact_sheet()
