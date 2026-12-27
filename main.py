@@ -256,6 +256,275 @@ def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
     return bool(is_spacewalk and (is_station or is_repair_context))
 
 
+def is_iss_completed_pump_replacement_topic(topic: str) -> bool:
+    """Detect the post-Dec-27 second-spacewalk outcome, not the Dec-24 first-EVA story."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
+    has_iss_pump_context = (
+        ("iss" in value or "space station" in value or "international space station" in value)
+        and any(term in value for term in ("pump", "cooling", "thermal"))
+        and ("spacewalk" in value or "eva" in value)
+    )
+    completed_second_eva = (
+        "second spacewalk" in value
+        and any(term in value for term in ("complete", "completed", "successfully", "install", "installed"))
+    )
+    completed_replacement_headline = (
+        "successfully install spare pump" in value
+        or "spare pump module" in value and any(
+            term in value for term in ("install", "installed", "replacement complete")
+        )
+    )
+    return bool(has_iss_pump_context and (completed_second_eva or completed_replacement_headline))
+
+
+def validate_current_iss_pump_status(topic: str, data: dict[str, Any]) -> None:
+    """Fail closed if a post-installation topic is paired with the stale Dec-24 repair state."""
+    if not is_iss_completed_pump_replacement_topic(topic):
+        return
+    narration = " ".join(
+        str(scene.get("narration", ""))
+        for scene in data.get("scenes", [])
+        if isinstance(scene, dict)
+    )
+    factual_text = " ".join([
+        str(data.get("title", "")),
+        str(data.get("hook", "")),
+        str(data.get("description", "")),
+        narration,
+    ]).lower()
+    stale_claims = (
+        "spare pump has not been installed",
+        "spare pump was not installed",
+        "the pump has not been installed",
+        "the repair is not done",
+        "prepare the next spacewalk",
+        "plans another spacewalk no earlier than december twenty seventh",
+        "no earlier than december twenty seventh",
+        "stuck connector changed the plan",
+    )
+    stale = [phrase for phrase in stale_claims if phrase in factual_text]
+    if stale:
+        raise ValueError(
+            "Selected topic is the completed second spacewalk, but the generated script "
+            "contains stale Dec-24 repair-state claims: " + ", ".join(stale)
+        )
+    if not any(term in factual_text for term in ("installed the spare", "spare pump is bolted", "bolted it down")):
+        raise ValueError(
+            "Selected topic says the second spacewalk installed the spare pump, but the script "
+            "does not state that the spare module was installed."
+        )
+    if "four fluid lines" not in factual_text:
+        raise ValueError(
+            "The script must explain that four fluid lines remain for the planned follow-up spacewalk."
+        )
+    source_urls = " ".join(
+        str(source.get("url", ""))
+        for source in data.get("research_sources", [])
+        if isinstance(source, dict)
+    )
+    required_source = (
+        "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+        "spacewalkers-successfully-install-spare-pump-module/"
+    )
+    if required_source not in source_urls:
+        raise ValueError(
+            "The completed-pump script is missing NASA's Dec-27 primary source confirming "
+            "the spare pump installation."
+        )
+
+
+def _build_iss_second_spacewalk_installation_fallback(topic: str) -> dict[str, Any]:
+    """Current, NASA-source-led storyboard for the Dec-27 spare-pump installation."""
+    sources = [
+        {
+            "title": "NASA — Spacewalkers Successfully Install Spare Pump Module",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission status report",
+            "url": (
+                "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+                "spacewalkers-successfully-install-spare-pump-module/"
+            ),
+            "abstract": (
+                "NASA reports that Anil Menon and Joshua Kutryk completed U.S. spacewalk 103 after "
+                "six hours and nine minutes. They removed the stuck spool positioning device, "
+                "disconnected the remaining two of four fluid lines and two of five electrical "
+                "connections, removed and stowed the failed pump, then installed and bolted the spare "
+                "pump module in its place and connected five electrical cables. Ground controllers "
+                "performed a successful brief motor spin-up test. Four fluid lines still need to be "
+                "connected during a planned third spacewalk, U.S. spacewalk 104, no earlier than "
+                "Tuesday, Dec. 29, 2026. The Dec. 27 EVA installed the spare module but did not finish "
+                "the complete cooling-loop restoration."
+            ),
+        },
+        {
+            "title": "NASA — Second Spacewalk Begins to Replace Failed Pump Module",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission update",
+            "url": (
+                "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+                "second-spacewalk-begins-to-replace-failed-pump-module/"
+            ),
+            "abstract": (
+                "NASA's Dec. 27 pre-spacewalk update identifies U.S. spacewalk 103 and describes "
+                "the planned continuation of the failed pump-module replacement by Anil Menon and "
+                "Joshua Kutryk. The crew was to disconnect the remaining fluid lines and power, remove "
+                "the failed pump and, if time allowed, install the spare. This was a pre-event plan; "
+                "the later Dec. 27 completion report is authoritative for the outcome."
+            ),
+        },
+        {
+            "title": "NASA — Astronauts Complete First Spacewalk for Thermal Repairs",
+            "year": "2026",
+            "authors": "Mark A. Garcia / NASA",
+            "type": "NASA primary-source mission report",
+            "url": (
+                "https://www.nasa.gov/blogs/spacestation/2026/12/24/"
+                "astronauts-complete-first-spacewalk-for-thermal-repairs/"
+            ),
+            "abstract": (
+                "NASA's Dec. 24 first spacewalk report explains why a follow-up EVA was needed: "
+                "two of four quick-disconnect fluid lines were removed, but a stuck spool-positioning "
+                "device prevented removal of the remaining lines. The spare pump was not installed "
+                "during this first EVA. This is historical context only; it must not be presented as "
+                "the status after the Dec. 27 second spacewalk."
+            ),
+        },
+        {
+            "title": "NASA — NASA Go for U.S. Spacewalk 103 to Replace Pump Module",
+            "year": "2026",
+            "authors": "NASA International Space Station Blog",
+            "type": "NASA primary-source mission update",
+            "url": (
+                "https://www.nasa.gov/blogs/spacestation/2026/12/26/"
+                "nasa-go-for-us-spacewalk-103-to-replace-pump-module/"
+            ),
+            "abstract": (
+                "NASA's Dec. 26 update describes the plan for U.S. spacewalk 103 after engineers "
+                "developed a procedure to free the stuck spool-positioning device. It is pre-event "
+                "planning context; the Dec. 27 report confirms the actual installation outcome."
+            ),
+        },
+    ]
+    narrations = [
+        "A replacement pump is bolted to the ISS, but the cooling-loop repair is not finished.",
+        "On December twenty-seventh, Anil Menon and Joshua Kutryk spent six hours and nine minutes outside.",
+        "They freed the stuck spool-positioning device that had blocked the remaining fluid lines.",
+        "Then they disconnected the final two of four fluid lines and two of five electrical connections.",
+        "They removed the failed pump, installed the spare, bolted it down, and connected five cables.",
+        "Ground controllers briefly spun up its motors successfully, but four fluid lines still need connecting.",
+        "NASA plans a third spacewalk no earlier than December twenty-ninth to finish the installation and move the failed pump.",
+    ]
+    captions = [
+        "PUMP IN PLACE", "A SIX-HOUR EVA", "THE STUCK DEVICE",
+        "FOUR LINES, STILL", "SPARE MODULE INSTALLED", "A TEST — NOT FINISHED",
+        "ONE MORE SPACEWALK",
+    ]
+    deliveries = ["curious", "urgent", "explanatory", "emphatic", "wonder", "reflective", "warm"]
+    directions = [
+        "Open on NASA's Dec. 27 image of Anil Menon riding Canadarm2 after stowing the failed pump; distinguish the real event photo from contextual archive footage.",
+        "Show a real exterior ISS EVA with astronauts and Earth in frame; archival shots are context only, not claimed as Dec. 27 footage unless source-verified.",
+        "Show the bail handle and spool-positioning device on a pump quick-disconnect; use a clearly identified explanatory reconstruction if no authentic close-up exists.",
+        "Show four external cooling-loop fluid-line connectors and the electrical interface on the pump module; do not use generic pipes or unrelated industrial valves.",
+        "Show the spare pump module on the ISS port-side truss, with bolts, electrical cables and Canadarm2; do not substitute fuel-pump or terrestrial machinery imagery.",
+        "Show visible NASA flight controllers at mission-control consoles during ISS operations; reject map-only tracking displays as evidence of reviewing repair photos or a motor test.",
+        "End on the ISS truss and external cooling-loop pump area, clearly framing the Dec. 29 EVA as planned follow-up, not footage of a future event.",
+    ]
+    shot_queries = [
+        [
+            "Anil Menon Canadarm2 stowed failed pump module ISS",
+            "ISS spare pump module installed port truss astronaut EVA",
+        ],
+        [
+            "Anil Menon Joshua Kutryk ISS spacewalk Earth",
+            "International Space Station astronaut EVA Canadarm2 truss",
+        ],
+        [
+            "ISS pump module spool positioning device bail handle",
+            "astronaut EVA quick disconnect cooling line connector ISS",
+        ],
+        [
+            "ISS pump module four ammonia fluid line connectors",
+            "ISS pump module electrical connections cooling loop EVA",
+        ],
+        [
+            "ISS spare pump module installed port side truss bolts",
+            "Anil Menon Canadarm2 failed pump stowed ISS",
+        ],
+        [
+            "NASA ISS flight controllers mission control consoles",
+            "NASA Johnson Space Center ISS operations controllers consoles",
+        ],
+        [
+            "ISS external cooling loop pump module port truss",
+            "ISS astronaut spacewalk station truss Earth horizon",
+        ],
+    ]
+    source_for_scene = [0, 0, 2, 0, 0, 0, 0]
+    scenes: list[dict[str, Any]] = []
+    for scene_index, narration in enumerate(narrations):
+        source = sources[source_for_scene[scene_index]]
+        shots = []
+        for shot_index, query in enumerate(shot_queries[scene_index]):
+            shot_prompt = (
+                f"Documentary visual of {query}; { 'wide establishing composition' if shot_index == 0 else 'tight mechanical or human-action detail' }. "
+                "Portrait 9:16, crisp subject detail, realistic lighting, cinematic depth, natural movement, no text, watermarks or decorative labels. "
+                "Use actual NASA Dec. 27 event imagery only when the source identifies it as such. Otherwise use clearly contextual historical archive footage "
+                "or a visibly labelled explanatory reconstruction; never imply archival B-roll depicts this exact EVA."
+            )
+            if scene_index == 5:
+                shot_prompt += (
+                    " For mission-control footage, the sampled frames must visibly show human flight controllers at active consoles. "
+                    "Reject world maps, orbit plots, tracking maps, generic telemetry screens or a virtual-tour slide without operators."
+                )
+            shots.append({
+                "search_query": query,
+                "visual_prompt": shot_prompt,
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[scene_index],
+            "caption": captions[scene_index],
+            "visual_direction": directions[scene_index],
+            "fact_note": (
+                f"{source['abstract']} Source: {source['url']} "
+                "The Dec. 27 outcome supersedes the Dec. 24 pre-repair status. "
+                "The spare pump is installed and its motors passed a brief spin-up test, "
+                "but four fluid lines remain for the planned U.S. spacewalk 104. "
+                "Historical images and footage are contextual only, not proof of the named Dec. 27 actions."
+            ),
+            "shots": shots,
+        })
+    data = {
+        "title": "ISS Pump Replaced in Space — But One Step Remains",
+        "hook": "The spare pump is bolted in place—but the cooling-loop repair still needs one more spacewalk.",
+        "description": (
+            "NASA astronauts Anil Menon and Joshua Kutryk installed the spare pump module during their "
+            "December 27 spacewalk. The module was bolted into place and its motors passed a brief spin-up "
+            "test, but four fluid lines still need to be connected. NASA says a third spacewalk is planned "
+            "no earlier than December 29, 2026, to finish the installation and move the failed pump."
+        ),
+        "tags": [
+            "NASA", "ISS", "International Space Station", "spacewalk 103", "Anil Menon",
+            "Joshua Kutryk", "pump module", "cooling loop", "space station repair", "EVA",
+        ],
+        "scenes": scenes,
+        "generation_model": "NASA-primary-source Dec-27 completed-installation editorial fallback",
+        "research_sources": [{key: value for key, value in item.items() if key != "abstract"} for item in sources],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    validate_current_iss_pump_status(topic, data)
+    print(
+        f"NASA Dec-27 completed-installation fallback validated: {count} words, "
+        f"{len(sources)} primary sources; four follow-up fluid lines explicitly retained.",
+        flush=True,
+    )
+    return data
+
+
+
 def _build_iss_spacewalk_thermal_fallback(topic: str) -> dict[str, Any]:
     """NASA-sourced storyboard for the Dec. 24, 2026 ISS external cooling-loop repair EVA."""
     sources = [
@@ -939,6 +1208,8 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         str(source.get("title", "")) + " " + str(source.get("abstract", "")[:500])
         for source in sources[:3]
     )).lower()
+    if is_iss_completed_pump_replacement_topic(topic):
+        return _build_iss_second_spacewalk_installation_fallback(topic)
     if "little red dot" in searchable_topic or "qso1" in searchable_topic:
         return _build_little_red_dots_fallback(topic)
     if "hubble" in searchable_topic and any(
@@ -1721,6 +1992,14 @@ def main() -> None:
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
         data = _build_little_red_dots_fallback(topic)
         model = data["generation_model"]
+    elif is_iss_completed_pump_replacement_topic(topic):
+        print(
+            "Using NASA's latest Dec. 27 second-spacewalk installation report; "
+            "the script will preserve the four remaining fluid-line tasks.",
+            flush=True,
+        )
+        data = _build_iss_second_spacewalk_installation_fallback(topic)
+        model = data["generation_model"]
     elif is_iss_spacewalk_thermal_topic(topic):
         print(
             "Using NASA primary-source spacewalk storyboard; Google grounding is not required "
@@ -1866,6 +2145,7 @@ def main() -> None:
                 )
                 data = build_fallback_script(topic, sources)
                 model = data["generation_model"]
+    validate_current_iss_pump_status(topic, data)
     data["selected_topic"] = topic
     data["trend_headlines"] = trend_headlines
     data["topic_selection"] = topic_selection
