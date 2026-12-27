@@ -5480,17 +5480,17 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
     shade_draw = ImageDraw.Draw(shade)
     for x in range(0, 900, 4):
         alpha = int(205 * (1 - x / 900) + 18)
-        shade_draw.rectangle((x, 0, x+4, height), fill=(2, 8, 22, alpha))
+        shade_draw.rectangle((x, 0, x+4, height), fill=(7, 20, 38, alpha))
     background = Image.alpha_composite(background, shade)
     draw = ImageDraw.Draw(background)
 
     draw.rounded_rectangle(
         (58, 48, 535, 116), radius=18,
-        fill=(3, 16, 36, 225), outline=(75, 190, 250, 245), width=2,
+        fill=(16, 31, 60, 232), outline=(37, 99, 235, 245), width=2,
     )
     draw.text(
         (82, 67), "BEYOND TOMORROW  /  SCIENCE",
-        font=font(25, True), fill=(115, 220, 255, 255),
+        font=font(25, True), fill=(255, 255, 255, 255),
     )
 
     script_title = (script.get("title") or "THE SCIENCE OF TOMORROW").lower()
@@ -5527,12 +5527,13 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
         )
         y += int(title_face_size * 1.22)
 
-    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(16, 31, 60, 235), outline=(139, 92, 246, 220), width=2)
     draw.text(
         (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
-        font=font(20, True), fill=(150, 225, 255, 255),
+        font=font(20, True), fill=(255, 255, 255, 255),
     )
-    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
+    draw.line((72, 690, 270, 690), fill=(37, 99, 235, 255), width=5)
+    draw.line((270, 690, 420, 690), fill=(139, 92, 246, 255), width=5)
 
     path = OUT / "thumbnail.jpg"
     background.convert("RGB").save(path, quality=94, optimize=True)
