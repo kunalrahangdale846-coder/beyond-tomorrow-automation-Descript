@@ -1505,8 +1505,6 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                      fill=(90, 180, 255, 255), outline=(220, 245, 255, 255), width=3)
         draw.arc((cx-300, cy-300, cx+300, cy+300), 200, 335,
                  fill=(105, 220, 255, 220), width=6)
-        draw.text((cx-205, cy+280), "BINARY STAR SYSTEM", font=font(25, True),
-                  fill=(165, 220, 255, 255))
 
     elif any(term in lower for term in ("planetary", "ejection", "rogue planet")):
         # Planetary ejection: a planet leaves its original system on an escape path.
@@ -1574,8 +1572,6 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
                   fill=(255, 185, 85, 255), width=18)
         draw.ellipse((module_x-28, module_y-28, module_x+28, module_y+28),
                      fill=(245, 195, 100, 255), outline=(255, 245, 205, 255), width=6)
-        draw.text((module_x-130, module_y+135), "FLUID-LINE SERVICE POINT",
-                  font=font(22, True), fill=(180, 225, 255, 255))
         detail_terms = " ".join([
             str(shot.get("search_query", "")),
             str(shot.get("visual_prompt", "")),
@@ -1705,10 +1701,6 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         for x, y in points:
             draw.ellipse((x-16, y-16, x+16, y+16), fill=(255, 205, 95, 255),
                          outline=(255, 255, 255, 255), width=3)
-        draw.rounded_rectangle((180, 300, 900, 360), radius=20,
-                               fill=(9, 37, 72, 255), outline=(85, 185, 240, 255), width=3)
-        draw.text((215, 315), "OBSERVATIONS  /  MODEL  /  TEST", font=font(24, True),
-                  fill=(180, 225, 255, 255))
 
     elif any(term in lower for term in ("cosmic", "web", "galaxy", "universe", "cluster")):
         # Cosmic-web motif: glowing galaxy nodes joined by large-scale filaments.
@@ -1766,60 +1758,22 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
             x, y = random.randrange(170, 910), random.randrange(430, 1010)
             draw.ellipse((x-3, y-3, x+3, y+3), fill=(190, 220, 255, 210))
 
-    # Keep the mission reconstruction full-bleed; use only a compact lower label.
-    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
-        draw.rounded_rectangle((52, 1600, 1028, 1785), radius=30,
-                               fill=(3, 12, 30, 178), outline=(45, 150, 220, 205), width=3)
-        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-                  font=font(29, True), fill=(100, 215, 255, 255))
-        draw.text((86, 1630), f"MISSION VISUALIZATION  •  {scene_no:02}/07",
-                  font=font(23, True), fill=(150, 220, 255, 255))
-        draw.text((86, 1682), "ILLUSTRATIVE RECONSTRUCTION  •  NOT ARCHIVAL FOOTAGE",
-                  font=font(21, True), fill=(240, 245, 250, 255))
-    else:
-        # Standard fallback panel for non-mission science topics.
-        draw.rounded_rectangle((45, 1260, 1035, 1780), radius=38,
-                               fill=(3, 12, 30, 222), outline=(45, 150, 220, 220), width=3)
-        draw.rounded_rectangle((58, 70, 610, 148), radius=22, fill=(5, 24, 48, 225))
-        draw.text((86, 91), "BEYOND TOMORROW  /  SCIENCE",
-                  font=font(29, True), fill=(100, 215, 255, 255))
-        draw.text((75, 1300), f"SCIENCE VISUALIZATION  •  {scene_no:02}/07",
-                  font=font(25, True), fill=(115, 210, 255, 255))
+    # All branding, headlines, captions and disclosure labels are composed once by
+    # Remotion. Keep generated artwork text-free to prevent duplicate typography.
 
-        words = query.split()
-        heading_font = font(47, True)
-        lines: list[str] = []
-        current = ""
-        for word in words:
-            candidate = (current + " " + word).strip()
-            if draw.textbbox((0, 0), candidate, font=heading_font)[2] <= 900:
-                current = candidate
-            else:
-                if current:
-                    lines.append(current)
-                current = word
-        if current:
-            lines.append(current)
-        y = 1385
-        for line in lines[:2]:
-            draw.text((75, y), line, font=heading_font, fill=(250, 252, 255, 255))
-            y += 62
-        draw.text((76, 1650), "ILLUSTRATIVE GRAPHIC  •  NOT ARCHIVAL FOOTAGE",
-                  font=font(18, True), fill=(150, 190, 220, 255))
 
     image.convert("RGB").save(path, quality=94)
     if is_iss_spacewalk_topic(_CURRENT_TOPIC):
         add_credit(
             "Original ISS explanatory reconstruction", path.name, "Beyond Tomorrow renderer",
             "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-            "ISS extravehicular-activity reconstruction showing the station truss, solar arrays, an EVA astronaut and the external fluid-line service point. The image itself is visibly labelled 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL FOOTAGE'. It is not archival footage and it is not a NASA photograph; it is original explanatory artwork used only after source and AI image providers fail.",
+            "Original ISS repair reconstruction showing the station truss, solar arrays, and topic-specific external hardware. Remotion labels it 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL'. It is not archival footage or a NASA photograph; it is original explanatory artwork used only after relevant source and AI visuals fail.",
         )
     else:
         add_credit(
             "Original programmatic science infographic", path.name, "Beyond Tomorrow renderer",
             "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-            "Original, visibly labelled topic-specific explanatory graphic; not archival footage or a NASA photograph. Used only after source and AI image providers fail.",
+            "Original topic-specific text-free explanatory graphic. Remotion labels it as an illustrative graphic; it is not archival footage or a NASA photograph. Used only after relevant source and AI visuals fail.",
         )
     print(f"FALLBACK INFOGRAPHIC READY: {path}", flush=True)
     return path
