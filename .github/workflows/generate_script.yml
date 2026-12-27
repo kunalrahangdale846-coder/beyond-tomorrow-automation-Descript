@@ -324,7 +324,7 @@ jobs:
                   raise
               except Exception as exc:
                   raise SystemExit(f'Review image {image_name} is corrupt: {exc}') from exc
-          print('Thumbnail and 14-shot visual contact sheet: readable and correctly sized: PASS')
+          print('Thumbnail and scene contact sheet: readable and correctly sized: PASS')
 
           probe = subprocess.run(
               ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
