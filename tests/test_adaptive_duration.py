@@ -105,6 +105,15 @@ class AdaptiveDurationTests(unittest.TestCase):
             1,
         )
 
+    def test_ultra_short_fallback_keeps_complete_sentences_when_they_fit(self):
+        scene = {
+            "narration": "The station crew replaced a cooling pump. The system then returned to normal operation."
+        }
+        self.assertEqual(
+            main.concise_source_narration(scene),
+            scene["narration"],
+        )
+
     def test_ultra_short_refuses_uncredited_or_generated_stills(self):
         shot = self._source_image_record("generated.jpg")
         shot["credit"].update({
