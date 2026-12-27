@@ -69,8 +69,10 @@ def is_gemini_authentication_error(error: Exception) -> bool:
 SCRIPT_PROFILE = os.environ.get("SCRIPT_PROFILE", "standard").strip().lower()
 if SCRIPT_PROFILE == "compact":
     MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 42, 72, 4
+    SCENE_MIN_WORDS, SCENE_MAX_WORDS = 9, 18
 else:
     MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 95, 110, 7
+    SCENE_MIN_WORDS, SCENE_MAX_WORDS = 12, 17
 
 
 def make_genai_client() -> genai.Client:
@@ -1072,7 +1074,7 @@ STORY RULES:
 - Each factual scene must include a fact_note and the relevant source title/URL.
 - Do not invent statistics, dates, scientists, experiments or quotations.
 - Total spoken narration must be {MIN_WORDS}-{MAX_WORDS} words.
-- Each of the {EXPECTED_SCENES} scenes must contain approximately {max(8, MIN_WORDS // EXPECTED_SCENES)}-{max(14, MAX_WORDS // EXPECTED_SCENES + 1)} spoken words.
+- Each of the {EXPECTED_SCENES} scenes must contain approximately {SCENE_MIN_WORDS}-{SCENE_MAX_WORDS} spoken words.
 - Count narration words carefully before returning JSON.
 - Never pad the narration to reach an arbitrary length; every sentence must advance the story.
 - Captions must be 2-5 short words, not full sentences.
@@ -1425,10 +1427,9 @@ APPROVED SOURCE SCENES:
                         source_scene = selected[index]
                         revised_scene = dict(item)
                         revised_scene["shots"] = source_scene["shots"]
-                        revised_scene["fact_note"] = (
-                            str(revised_scene.get("fact_note", "")).strip()
-                            or str(source_scene.get("fact_note", "")).strip()
-                        )
+                        # Keep the already researched claim/source note unchanged;
+                        # the shorter narration must not introduce a new factual basis.
+                        revised_scene["fact_note"] = str(source_scene.get("fact_note", "")).strip()
                         rewritten.append(revised_scene)
                     data = {
                         **original,
