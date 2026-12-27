@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from topic_selector import (
+    DIRECT_SCIENCE_FEEDS,
     TOPIC_SELECTOR_VERSION,
     build_fallback_candidates,
     load_topic_history,
@@ -46,6 +47,21 @@ class TopicScoringTests(unittest.TestCase):
             article(2, "Astronomers explain how Webb measured a black hole in a red galaxy", "Nature News", 28, "general_science"),
             article(3, "New quantum computer sets an unrelated laboratory benchmark", "Science Daily", 12, "physics_quantum"),
         ]
+
+    def test_nasa_space_station_primary_feed_is_included(self) -> None:
+        feeds = {
+            (name, url, publisher, category)
+            for name, url, publisher, category in DIRECT_SCIENCE_FEEDS
+        }
+        self.assertIn(
+            (
+                "nasa_space_station",
+                "https://www.nasa.gov/blogs/spacestation/feed/",
+                "NASA",
+                "space_astronomy",
+            ),
+            feeds,
+        )
 
     def test_independent_recent_coverage_is_ranked(self) -> None:
         candidates = [{
