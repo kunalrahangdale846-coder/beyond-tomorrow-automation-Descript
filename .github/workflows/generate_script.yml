@@ -440,7 +440,7 @@ jobs:
               raise SystemExit(f'Expected {expected_visuals} scene visuals (2 per scene), found {len(visual_assets)} '
                                f'({len(video_assets)} videos + {len(still_assets)} stills)')
           print(f'Visual inventory: {len(video_assets)} video clips + '
-                f'{len(still_assets)} still images/illustrations = 14 assets.')
+                f'{len(still_assets)} still images/illustrations = {expected_visuals} assets.')
           topic = str(script.get('selected_topic', '')).lower()
           if 'little red dot' in topic or 'qso1' in topic:
               curated = list(assets_dir.glob('nasa_curated_scene_*'))
@@ -499,7 +499,7 @@ jobs:
           actual_subtitle_names = sorted(p.name for p in assets_dir.glob('subtitles_*.srt'))
           if actual_subtitle_names != expected_subtitle_names:
               raise SystemExit(
-                  'Expected exactly seven numbered narration subtitle sidecars; '
+                  'Expected exactly {len(scenes)} numbered narration subtitle sidecars; '
                   f'found {actual_subtitle_names}.'
               )
           for index, subtitle_name in enumerate(expected_subtitle_names):
@@ -527,7 +527,7 @@ jobs:
               raise SystemExit(
                   f'Remotion timeline must contain {len(scenes)} scenes and {expected_visuals} visual beats.'
               )
-          if len(set(timeline_visuals)) != 14:
+          if len(set(timeline_visuals)) != expected_visuals:
               raise SystemExit('Remotion timeline contains repeated visual files.')
           inventory_names = {
               p.relative_to(Path('output')).as_posix() for p in visual_assets
@@ -603,7 +603,7 @@ jobs:
               actual_voice_provider = 'Microsoft Edge TTS quota fallback'
           else:
               raise SystemExit(
-                  'Production narrator gate failed: all seven scenes must use one consistent voice provider; '
+                  'Production narrator gate failed: all {len(scenes)} scenes must use one consistent voice provider; '
                   f'Deepgram={len(deepgram_voice_credits)}, Edge TTS={len(edge_voice_credits)}.'
               )
           caption_timing_count = len(whisper_credits) + len(edge_subtitle_credits) + len(local_subtitle_credits)
