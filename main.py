@@ -1479,12 +1479,18 @@ APPROVED SOURCE SCENES:
     metadata_path = OUT / "video_metadata.json"
     if metadata_path.is_file():
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        old_description = str(metadata.get("description", ""))
+        reference_suffix = ""
+        reference_marker = "\n\nResearch references:"
+        if reference_marker in old_description:
+            reference_suffix = reference_marker + old_description.split(reference_marker, 1)[1]
         metadata.update({
             "title": data["title"],
-            "description": data["description"],
+            "description": data["description"] + reference_suffix,
             "tags": data["tags"],
             "target_duration_seconds": 40,
             "duration_profile": "adaptive_short",
+            "adapted_from_scenes": data["adapted_from_scenes"],
         })
         metadata_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
     print(
