@@ -66,7 +66,13 @@ def is_gemini_authentication_error(error: Exception) -> bool:
     ))
 
 
-MIN_WORDS, MAX_WORDS = 95, 110
+SCRIPT_PROFILE = os.environ.get("SCRIPT_PROFILE", "standard").strip().lower()
+if SCRIPT_PROFILE == "compact":
+    MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 42, 72, 4
+    SCENE_MIN_WORDS, SCENE_MAX_WORDS = 9, 18
+else:
+    MIN_WORDS, MAX_WORDS, EXPECTED_SCENES = 95, 110, 7
+    SCENE_MIN_WORDS, SCENE_MAX_WORDS = 12, 17
 
 
 def make_genai_client() -> genai.Client:
@@ -560,8 +566,8 @@ def validate_script(data: dict[str, Any]) -> int:
         if key not in data:
             raise ValueError(f"Script is missing required field: {key}")
     scenes = data["scenes"]
-    if not isinstance(scenes, list) or len(scenes) != 7:
-        raise ValueError("The storyboard must contain exactly 7 scenes")
+    if not isinstance(scenes, list) or len(scenes) != EXPECTED_SCENES:
+        raise ValueError(f"The {SCRIPT_PROFILE} storyboard must contain exactly {EXPECTED_SCENES} scenes")
     for scene_no, scene in enumerate(scenes, 1):
         for key in ("narration", "caption", "visual_direction", "fact_note"):
             if not isinstance(scene.get(key), str) or not scene[key].strip():
@@ -1052,8 +1058,8 @@ You are the science documentary writer and storyboard director for Beyond Tomorr
 Create one original, accurate, highly engaging vertical science documentary short.
 
 TOPIC: {topic}
-TARGET LENGTH: 95-110 spoken words, approximately 60-72 seconds with natural phrase pauses.
-STRUCTURE: exactly 7 scenes, exactly 2 distinct shots in every scene.
+TARGET LENGTH: {MIN_WORDS}-{MAX_WORDS} spoken words.
+STRUCTURE: exactly {EXPECTED_SCENES} scenes, exactly 2 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
 
 RESEARCH PACK (use this as the factual basis; do not invent papers or findings):
@@ -1067,8 +1073,8 @@ STORY RULES:
 - Do not state a paper proves more than its abstract supports.
 - Each factual scene must include a fact_note and the relevant source title/URL.
 - Do not invent statistics, dates, scientists, experiments or quotations.
-- Total spoken narration must be 95-110 words.
-- Each of the 7 scenes must contain approximately 12-17 spoken words.
+- Total spoken narration must be {MIN_WORDS}-{MAX_WORDS} words.
+- Each of the {EXPECTED_SCENES} scenes must contain approximately {SCENE_MIN_WORDS}-{SCENE_MAX_WORDS} spoken words.
 - Count narration words carefully before returning JSON.
 - Never pad the narration to reach an arbitrary length; every sentence must advance the story.
 - Captions must be 2-5 short words, not full sentences.
@@ -1167,10 +1173,10 @@ Rewrite the following science documentary script.
 TOPIC: {topic}
 
 STRICT REQUIREMENTS:
-- Exactly 7 scenes.
+- Exactly {EXPECTED_SCENES} scenes.
 - Exactly 2 distinct shots per scene.
-- Total narration: 95-110 words.
-- Each scene: approximately 12-17 spoken words.
+- Total narration: {MIN_WORDS}-{MAX_WORDS} words.
+- Each scene: concise spoken narration matched to the selected duration profile.
 - Preserve the required JSON schema.
 - Every scene needs narration, delivery, caption, visual_direction,
   fact_note and two shots.
@@ -1273,6 +1279,226 @@ VALIDATION PROBLEM:
 
     finally:
         client.close()
+
+
+def select_compact_story_scenes(
+    script: dict[str, Any],
+    coverage: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Choose a compact story around scenes where reviewed live footage actually survived QA."""
+    original_scenes = script.get("scenes", [])
+    coverage_scenes = {
+        int(item.get("scene_no", 0)): item
+        for item in coverage.get("scenes", [])
+        if isinstance(item, dict)
+    }
+    ranked_motion = sorted(
+        (
+            (int(item.get("scene_no", 0)), item)
+            for item in coverage_scenes.values()
+            if int(item.get("video_beats", 0)) > 0
+        ),
+        key=lambda pair: (
+            int(pair[1].get("video_beats", 0)),
+            int(pair[1].get("still_beats", 0)),
+        ),
+        reverse=True,
+    )
+    if int(coverage.get("motion_beats", 0)) < 3 or len(ranked_motion) < 3:
+        raise RuntimeError(
+            "Not enough relevant live-action footage for a safe compact cut: "
+            "at least 3 accepted video beats across 3 different scenes are required."
+        )
+
+    chosen = [scene_no for scene_no, _ in ranked_motion[:3]]
+    closing_scene = len(original_scenes)
+    if closing_scene not in chosen:
+        chosen.append(closing_scene)
+    if len(chosen) < 4:
+        for index in range(1, len(original_scenes) + 1):
+            if index not in chosen:
+                chosen.append(index)
+                if len(chosen) == 4:
+                    break
+    chosen = sorted(chosen[:4])
+    if len(chosen) != 4:
+        raise RuntimeError("Could not build a four-scene compact story from the reviewed footage.")
+
+    selected: list[dict[str, Any]] = []
+    for scene_no in chosen:
+        if not 1 <= scene_no <= len(original_scenes):
+            raise RuntimeError(f"Visual coverage report references missing scene {scene_no}.")
+        scene = dict(original_scenes[scene_no - 1])
+        if len(scene.get("shots", [])) != 2:
+            raise RuntimeError(f"Selected scene {scene_no} does not contain two reviewed visual beats.")
+        coverage_item = coverage_scenes.get(scene_no, {})
+        scene["_coverage_video_beats"] = int(coverage_item.get("video_beats", 0))
+        scene["_source_scene_no"] = scene_no
+        selected.append(scene)
+    if sum(int(item.get("_coverage_video_beats", 0)) for item in selected) < 3:
+        raise RuntimeError("Selected compact scenes do not retain three accepted moving-video beats.")
+    return selected
+
+
+def adapt_script_for_visual_coverage() -> None:
+    """Rewrite the seven-scene draft as a four-scene Short after motion coverage is measured."""
+    script_path = OUT / "script.json"
+    report_path = OUT / "visual_coverage_report.json"
+    if not script_path.is_file() or not report_path.is_file():
+        raise RuntimeError("Adaptive cut requires both output/script.json and the visual coverage report.")
+    original = json.loads(script_path.read_text(encoding="utf-8"))
+    coverage = json.loads(report_path.read_text(encoding="utf-8"))
+    if coverage.get("reason") != "insufficient_standard_motion_coverage":
+        raise RuntimeError("Adaptive cut was not requested for a standard motion-coverage shortfall.")
+    selected = select_compact_story_scenes(original, coverage)
+    scene_brief = [
+        {
+            "source_scene": scene.get("_source_scene_no"),
+            "narration": scene.get("narration", ""),
+            "caption": scene.get("caption", ""),
+            "visual_direction": scene.get("visual_direction", ""),
+            "fact_note": scene.get("fact_note", ""),
+            "shots": scene.get("shots", []),
+            "accepted_video_beats": scene.get("_coverage_video_beats", 0),
+        }
+        for scene in selected
+    ]
+
+    data: dict[str, Any] | None = None
+    if API_KEY:
+        client = make_genai_client()
+        try:
+            prompt = f"""
+You are editing an already researched science documentary because the full-length cut did not have enough
+verified relevant moving footage. Create a genuinely shorter, coherent version instead of padding it with
+unrelated footage or making a slideshow.
+
+TOPIC: {original.get("selected_topic", "")}
+TARGET: 42-72 spoken words, exactly 4 scenes, approximately 30-45 seconds after natural narration pauses.
+VISUAL EVIDENCE: The source scenes below are the only visual beats approved by the initial strict review.
+Use exactly the same two shot objects from each corresponding source scene. Do not invent new footage,
+new visual searches, or unsupported actions. Preserve their shot prompts and search queries exactly.
+At least three of the four retained scenes must each contain an accepted live-action video beat.
+STORY: Keep a sharp hook, explain the central event/mechanism, retain the most important evidence or
+consequence, and finish with a meaningful takeaway. Remove details that do not fit the shorter cut.
+FACTS: Use only the source narration and fact notes below. Do not add dates, names, measurements, or claims.
+Write natural, expressive spoken sentences with varied rhythm. Keep each scene concise and directly matched
+to its two supplied visuals.
+
+Return JSON only:
+{{
+  "title": "Short curiosity-driven title under 80 characters",
+  "hook": "One short opening hook",
+  "description": "Accurate two-sentence description",
+  "tags": ["science"],
+  "scenes": [
+    {{
+      "narration": "Concise spoken narration",
+      "delivery": "curious",
+      "caption": "TWO TO FIVE WORDS",
+      "visual_direction": "What the supplied visuals show",
+      "fact_note": "Preserved source-linked factual claim",
+      "shots": [{{"visual_prompt":"unchanged supplied prompt","search_query":"unchanged supplied query"}}, {{"visual_prompt":"unchanged supplied prompt","search_query":"unchanged supplied query"}}]
+    }}
+  ]
+}}
+
+RESEARCH SOURCE TITLES AND URLS:
+{json.dumps(original.get("research_sources", []), ensure_ascii=False)}
+
+APPROVED SOURCE SCENES:
+{json.dumps(scene_brief, ensure_ascii=False)}
+"""
+            for model in SCRIPT_MODELS[:2]:
+                try:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config={"response_mime_type": "application/json"},
+                    )
+                    if not response or not response.text:
+                        continue
+                    candidate = extract_json(response.text)
+                    candidate_scenes = candidate.get("scenes", [])
+                    if not isinstance(candidate_scenes, list) or len(candidate_scenes) != 4:
+                        continue
+                    rewritten: list[dict[str, Any]] = []
+                    for index, item in enumerate(candidate_scenes):
+                        source_scene = selected[index]
+                        revised_scene = dict(item)
+                        revised_scene["shots"] = source_scene["shots"]
+                        # Keep the already researched claim/source note unchanged;
+                        # the shorter narration must not introduce a new factual basis.
+                        revised_scene["fact_note"] = str(source_scene.get("fact_note", "")).strip()
+                        rewritten.append(revised_scene)
+                    data = {
+                        **original,
+                        "title": str(candidate.get("title", original.get("title", "")))[:79],
+                        "hook": str(candidate.get("hook", original.get("hook", ""))),
+                        "description": str(candidate.get("description", original.get("description", ""))),
+                        "tags": candidate.get("tags", original.get("tags", [])),
+                        "scenes": rewritten,
+                        "generation_model": f"{model} (visual-coverage adaptive edit)",
+                    }
+                    validate_script(data)
+                    print(f"Compact script rewritten with {model}.", flush=True)
+                    break
+                except Exception as exc:
+                    print(
+                        f"Compact script rewrite unavailable with {model}: {type(exc).__name__}: {str(exc)[:180]}",
+                        flush=True,
+                    )
+        finally:
+            client.close()
+
+    if data is None:
+        # Deterministic, fact-preserving fallback: retain only the four best-supported scene beats.
+        fallback_scenes = []
+        for scene in selected:
+            compact_scene = {
+                key: value for key, value in scene.items()
+                if not key.startswith("_coverage_") and key != "_source_scene_no"
+            }
+            fallback_scenes.append(compact_scene)
+        data = {
+            **original,
+            "scenes": fallback_scenes,
+            "generation_model": "deterministic visual-coverage compact edit",
+        }
+        validate_script(data)
+
+    data["duration_profile"] = "adaptive_short"
+    data["target_duration_seconds"] = 40
+    data["adaptation_reason"] = (
+        f"Standard cut had {coverage.get('motion_beats', 0)} accepted moving beats across "
+        f"{coverage.get('motion_scenes', 0)} scenes; compact cut retains 3+ live-action beats "
+        "across 3+ scenes and only scene-specific reviewed visuals."
+    )
+    data["adapted_from_scenes"] = [int(scene.get("_source_scene_no", 0)) for scene in selected]
+    data["narration_word_count"] = validate_script(data)
+    script_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    metadata_path = OUT / "video_metadata.json"
+    if metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        old_description = str(metadata.get("description", ""))
+        reference_suffix = ""
+        reference_marker = "\n\nResearch references:"
+        if reference_marker in old_description:
+            reference_suffix = reference_marker + old_description.split(reference_marker, 1)[1]
+        metadata.update({
+            "title": data["title"],
+            "description": data["description"] + reference_suffix,
+            "tags": data["tags"],
+            "target_duration_seconds": 40,
+            "duration_profile": "adaptive_short",
+            "adapted_from_scenes": data["adapted_from_scenes"],
+        })
+        metadata_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(
+        f"ADAPTIVE SCRIPT READY: 4 scenes, {data['narration_word_count']} words, "
+        "target 30-45 seconds; narration and storyboard rewritten for accepted visual coverage.",
+        flush=True,
+    )
 
 
 
@@ -1533,4 +1759,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--adapt-to-visual-coverage":
+        adapt_script_for_visual_coverage()
+    else:
+        main()

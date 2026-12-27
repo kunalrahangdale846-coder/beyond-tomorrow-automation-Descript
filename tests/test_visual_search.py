@@ -496,9 +496,9 @@ class VisualSearchTests(unittest.TestCase):
         discard.assert_called_once_with(rejected)
 
     @staticmethod
-    def _motion_scenes(video_scene_numbers):
+    def _motion_scenes(video_scene_numbers, scene_count=7):
         scenes = []
-        for scene_no in range(1, 8):
+        for scene_no in range(1, scene_count + 1):
             shots = []
             for shot_no in range(1, 3):
                 is_video = scene_no in video_scene_numbers and shot_no == 1
@@ -534,6 +534,30 @@ class VisualSearchTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 2)
+
+    def test_compact_cut_accepts_three_moving_beats_across_three_of_four_scenes(self):
+        scenes = self._motion_scenes({1, 2, 4}, scene_count=4)
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["expected_visual_beats"], 8)
+        self.assertEqual(report["motion_beats"], 3)
+        self.assertEqual(report["motion_scenes"], 3)
+
+    def test_compact_cut_rejects_two_clips_or_motion_concentrated_in_two_scenes(self):
+        scenes = self._motion_scenes({1, 2}, scene_count=4)
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["motion_beats"], 2)
+        self.assertIn("requires at least 3 moving beats across 3 different scenes", report["message"])
+
+    def test_standard_cut_can_retry_compact_only_when_three_scenes_have_accepted_motion(self):
+        scenes = self._motion_scenes({1, 3, 5})
+        report = validate_cinematic_motion_coverage(scenes)
+        self.assertFalse(report["passed"])
+        self.assertTrue(render_video.should_adapt_to_compact_cut(report, scenes))
+        self.assertFalse(
+            render_video.should_adapt_to_compact_cut(report, scenes, adaptive_attempt=True)
+        )
 
     def test_cinematic_motion_policy_rejects_video_file_mislabeled_as_still(self):
         scenes = self._motion_scenes({1, 3, 5, 7})

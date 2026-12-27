@@ -22,12 +22,14 @@ def make_credit(filename, *, source_url=None, source="NASA Image and Video Libra
 
 
 class VisualDeliveryManifestTests(unittest.TestCase):
-    def _build_package(self, root, video_scenes={1, 3, 5, 7}):
+    def _build_package(self, root, video_scenes=None, scene_count=7):
+        if video_scenes is None:
+            video_scenes = {1, 3, 5, 7}
         assets = root / "assets"
         assets.mkdir(parents=True, exist_ok=True)
         scenes = []
         credits = []
-        for scene_no in range(1, 8):
+        for scene_no in range(1, scene_count + 1):
             shots = []
             for shot_no in range(1, 3):
                 is_video = scene_no in video_scenes and shot_no == 1
@@ -53,6 +55,16 @@ class VisualDeliveryManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scenes, credits, _ = self._build_package(root)
+            with patch("render_video.media_duration", return_value=5.5):
+                result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
+        self.assertIsNone(result)
+
+    def test_compact_four_scene_manifest_accepts_three_well_distributed_video_beats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes, credits, _ = self._build_package(
+                root, video_scenes={1, 2, 4}, scene_count=4
+            )
             with patch("render_video.media_duration", return_value=5.5):
                 result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
         self.assertIsNone(result)
