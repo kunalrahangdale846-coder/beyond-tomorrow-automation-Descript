@@ -5527,12 +5527,18 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
         )
         y += int(title_face_size * 1.22)
 
-    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    # A reusable channel signature; avoid hard-coding a runtime that may be shorter
+    # when the evidence supports an ultra-short cut.
+    draw.rounded_rectangle(
+        (72, 610, 700, 666), radius=16,
+        fill=(4, 31, 58, 225), outline=(45, 91, 145, 210), width=1,
+    )
     draw.text(
-        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
+        (95, 625), "SCIENCE  •  EXPLAINED WITH EVIDENCE",
         font=font(20, True), fill=(150, 225, 255, 255),
     )
-    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
+    draw.line((72, 690, 370, 690), fill=(70, 195, 255, 230), width=5)
+    draw.line((370, 690, 470, 690), fill=(139, 92, 246, 230), width=5)
 
     path = OUT / "thumbnail.jpg"
     background.convert("RGB").save(path, quality=94, optimize=True)
