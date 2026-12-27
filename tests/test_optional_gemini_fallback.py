@@ -68,7 +68,7 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertIn("four fluid lines still need connecting", " ".join(
             scene["narration"] for scene in script["scenes"]
         ).lower())
-        self.assertIn("ISS Pump Replaced in Space", metadata["title"])
+        self.assertIn("ISS Spare Pump Installed", metadata["title"])
 
 
     def test_generate_script_reports_missing_key_as_recoverable_runtime_error(self):
