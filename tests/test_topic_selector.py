@@ -53,14 +53,14 @@ class TopicScoringTests(unittest.TestCase):
             (name, url, publisher, category)
             for name, url, publisher, category in DIRECT_SCIENCE_FEEDS
         }
-        self.assertIn(
+        self.assertEqual(
+            DIRECT_SCIENCE_FEEDS[0],
             (
                 "nasa_space_station",
                 "https://www.nasa.gov/blogs/spacestation/feed/",
                 "NASA",
                 "space_astronomy",
             ),
-            feeds,
         )
 
     def test_independent_recent_coverage_is_ranked(self) -> None:
