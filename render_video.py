@@ -3460,10 +3460,10 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "visibility, sharpness, resolution, composition, depth, lighting and colour. Reject text-heavy "
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
-            "relevance and visual_quality >= 0.58 in every frame.\\n"
-            f"NARRATION: {shot.get('narration', '')}\\n"
-            f"SHOT QUERY: {shot.get('search_query', '')}\\n"
-            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\\n"
+            "relevance and visual_quality >= 0.58 in every frame.\n"
+            f"NARRATION: {shot.get('narration', '')}\n"
+            f"SHOT QUERY: {shot.get('search_query', '')}\n"
+            f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
             f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
