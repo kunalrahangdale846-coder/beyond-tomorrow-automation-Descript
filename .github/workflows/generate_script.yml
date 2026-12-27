@@ -334,11 +334,13 @@ jobs:
           duration = float(probe.stdout.strip())
           script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
           duration_profile = script.get('duration_profile', 'standard')
-          minimum_duration = 20 if duration_profile == 'adaptive_short' else 35
+          minimum_duration = 12 if duration_profile == 'ultra_short' else (20 if duration_profile == 'adaptive_short' else 35)
+          maximum_duration = 35 if duration_profile == 'ultra_short' else 75
           print(f'Video duration: {duration:.2f} seconds ({duration_profile} profile)')
-          if not minimum_duration <= duration <= 75:
+          if not minimum_duration <= duration <= maximum_duration:
               raise SystemExit(
-                  f'Expected {minimum_duration}-75 seconds for {duration_profile}; rendered {duration:.2f}s'
+                  f'Expected {minimum_duration}-{maximum_duration} seconds for {duration_profile}; '
+                  f'rendered {duration:.2f}s'
               )
 
           stream_probe = subprocess.run(
@@ -414,8 +416,8 @@ jobs:
           print(f'Research citations: {len(source_urls)} linked sources: PASS')
 
           scenes = script.get('scenes', [])
-          if len(scenes) not in {4, 7}:
-              raise SystemExit(f'Expected 4 adaptive or 7 standard scenes; found {len(scenes)}')
+          if len(scenes) not in {2, 4, 7}:
+              raise SystemExit(f'Expected 2 ultra-short, 4 adaptive or 7 standard scenes; found {len(scenes)}')
           expected_visuals = len(scenes) * 2
           for index, scene in enumerate(scenes, 1):
               if not scene.get('narration') or not scene.get('caption'):
@@ -450,11 +452,12 @@ jobs:
                   p for p in curated_and_derived
                   if p.suffix.lower() in {'.mp4', '.mov', '.m4v'}
               ]
-              minimum_curated_assets = 6 if len(scenes) == 4 else 10
-              if len(curated_and_derived) < minimum_curated_assets or len(curated_videos) < 3:
+              minimum_curated_assets = {2: 4, 4: 6}.get(len(scenes), 10)
+              minimum_curated_videos = 1 if len(scenes) == 2 else 3
+              if len(curated_and_derived) < minimum_curated_assets or len(curated_videos) < minimum_curated_videos:
                   raise SystemExit(
                       f'QSO1 film requires at least {minimum_curated_assets} NASA source-linked assets and '
-                      f'3 genuine NASA/ESA moving clips for the {len(scenes)}-scene cut; '
+                      f'{minimum_curated_videos} genuine NASA/ESA moving clips for the {len(scenes)}-scene cut; '
                       f'found {len(curated_and_derived)} assets and {len(curated_videos)} videos.'
                   )
               print(
