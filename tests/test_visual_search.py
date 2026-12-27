@@ -34,6 +34,7 @@ from render_video import (
     local_visual_quality_score,
     normalize_visual_qa_verdict,
     normalize_multiframe_visual_qa_verdict,
+    configured_visual_qa_models,
     is_disallowed_iss_training_asset,
     visual_label_for_asset,
     openverse_tag_match_score,
@@ -1445,6 +1446,155 @@ class VisualSearchTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(client.models.calls, 1)
 
+
+    def _mock_video_frame_jpeg(self):
+        buffer = io.BytesIO()
+        frame = Image.effect_noise((360, 640), 80).convert("RGB")
+        ImageDraw.Draw(frame).ellipse((90, 170, 270, 430), fill=(235, 190, 80))
+        frame.save(buffer, format="JPEG")
+        return buffer.getvalue()
+
+    def _strict_video_verdict(self, *, relevant=True):
+        return json.dumps([
+            {
+                "relevant": relevant,
+                "score": 0.94 if relevant else 0.2,
+                "visual_quality": 0.9,
+                "depicted": "astronaut performing an exterior ISS repair" if relevant else "unrelated studio presenter",
+                "reason": "direct visual match" if relevant else "unrelated content",
+                "quality_reason": "clear detailed portrait footage",
+            }
+            for _ in range(4)
+        ])
+
+    def test_visual_qa_falls_back_to_another_gemini_model_after_primary_quota(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                model = kwargs["model"]
+                self.calls.append(model)
+                if model == "gemini-primary":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+                return Mock(text=self._strict_video_verdict())
+
+        fake_models = FakeModels()
+        client = Mock(models=fake_models)
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", client),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+            self.assertIn("gemini-primary", render_video._VISION_DISABLED_MODELS)
+        self.assertTrue(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+
+    def test_visual_qa_fallback_still_rejects_a_clip_with_an_irrelevant_frame(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                self.calls.append(kwargs["model"])
+                if kwargs["model"] == "gemini-primary":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+                return Mock(text=self._strict_video_verdict(relevant=False))
+
+        fake_models = FakeModels()
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", Mock(models=fake_models)),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback,gemini-last",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+        self.assertFalse(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+
+    def test_visual_qa_fails_closed_when_every_configured_model_is_exhausted(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                self.calls.append(kwargs["model"])
+                raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+
+        fake_models = FakeModels()
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", Mock(models=fake_models)),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+        self.assertFalse(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+        self.assertIn("All configured Gemini visual-QA models are unavailable", render_video._VISION_DISABLED_REASON)
+
+    def test_visual_qa_model_configuration_is_ordered_and_deduplicated(self):
+        with patch.dict(os.environ, {
+            "VISUAL_QA_MODEL": "gemini-primary",
+            "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback,gemini-primary,,gemini-last",
+        }):
+            self.assertEqual(
+                configured_visual_qa_models(),
+                ["gemini-primary", "gemini-fallback", "gemini-last"],
+            )
 
     def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
         credit = {
