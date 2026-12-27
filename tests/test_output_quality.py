@@ -69,6 +69,17 @@ class VisualDeliveryManifestTests(unittest.TestCase):
                 result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
         self.assertIsNone(result)
 
+
+    def test_ultra_short_two_scene_manifest_accepts_one_video_and_three_stills(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes, credits, _ = self._build_package(
+                root, video_scenes={1}, scene_count=2
+            )
+            with patch("render_video.media_duration", return_value=5.5):
+                result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
+        self.assertIsNone(result)
+
     def test_rejects_missing_item_level_credit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
