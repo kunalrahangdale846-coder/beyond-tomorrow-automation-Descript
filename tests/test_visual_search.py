@@ -1036,7 +1036,10 @@ class VisualSearchTests(unittest.TestCase):
             self.assertIn("libx264", command)
             self.assertIn("-user_agent", command)
             self.assertIn("-referer", command)
-            self.assertIn("overlay=(W-w)/2:(H-h)/2", command[command.index("-filter_complex") + 1])
+            portrait_filter = command[command.index("-filter_complex") + 1]
+            self.assertIn("crop=1080:1920", portrait_filter)
+            self.assertIn("setsar=1", portrait_filter)
+            self.assertNotIn("boxblur", portrait_filter)
 
     def test_remote_video_excerpt_clamps_seek_to_end_of_short_source(self):
         with tempfile.TemporaryDirectory() as directory:
