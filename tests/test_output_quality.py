@@ -22,6 +22,20 @@ def make_credit(filename, *, source_url=None, source="NASA Image and Video Libra
 
 
 class VisualDeliveryManifestTests(unittest.TestCase):
+    def test_thumbnail_is_generated_at_youtube_16_9_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "topic_visual.png"
+            Image.effect_noise((900, 600), 70).convert("RGB").save(source)
+            output = root / "output"
+            with patch.object(render_video, "OUT", output):
+                thumbnail = render_video.create_thumbnail(
+                    {"title": "A surprising discovery in deep space"}, source
+                )
+            with Image.open(thumbnail) as rendered:
+                self.assertEqual(rendered.size, (1280, 720))
+                self.assertGreater(thumbnail.stat().st_size, 10_000)
+
     def _build_package(self, root, video_scenes=None, scene_count=7):
         if video_scenes is None:
             video_scenes = {1, 3, 5, 7}

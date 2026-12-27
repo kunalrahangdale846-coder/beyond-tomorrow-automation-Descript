@@ -8,6 +8,7 @@ const clamp = {extrapolateLeft: "clamp", extrapolateRight: "clamp"};
 const smooth = {...clamp, easing: Easing.inOut(Easing.cubic)};
 const navy = "#050a16";
 const cyan = "#70d7ee";
+const violet = "#8b5cf6";
 const white = "#f5f8fc";
 
 const ContextualArchiveLabel = ({label}) => {
@@ -143,7 +144,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
         backgroundColor: "rgba(210,230,245,.18)",
       }}>
         <div style={{width: String(progress * 100) + "%", height: 2,
-          backgroundColor: cyan, boxShadow: "0 0 12px rgba(112,215,238,.5)"}}/>
+          background: "linear-gradient(90deg, " + cyan + " 0%, " + violet + " 100%)", boxShadow: "0 0 12px rgba(112,215,238,.5)"}}/>
       </div>
       {first ? (
         <div style={{

@@ -1,0 +1,39 @@
+{
+  "name": "Beyond Tomorrow",
+  "positioning": "Cinematic, evidence-led science and technology documentaries for curious general audiences.",
+  "palette": {
+    "midnight_navy": "#050A16",
+    "deep_blue": "#101F3C",
+    "electric_blue": "#2563EB",
+    "ice_cyan": "#70D7EE",
+    "cosmic_violet": "#8B5CF6",
+    "white": "#F5F8FC"
+  },
+  "typography": {
+    "headline": "League Spartan or a similarly bold condensed sans-serif",
+    "body": "Inter or a clean neutral sans-serif",
+    "rules": "Use short headlines, strong contrast, no more than two font families."
+  },
+  "formats": {
+    "shorts": {
+      "width": 1080,
+      "height": 1920,
+      "format": "MP4 H.264, 30 FPS"
+    },
+    "thumbnail": {
+      "width": 1280,
+      "height": 720,
+      "format": "JPG or PNG"
+    }
+  },
+  "visual_rules": [
+    "Use topic-specific real footage and imagery as the main visual; branding must never obscure the subject.",
+    "Keep Shorts captions as timed, floating text with a restrained shadow; never use a large opaque caption panel.",
+    "Use the cyan-to-violet accent sparingly for progress lines, dividers and small graphic details.",
+    "Keep the channel wordmark small and consistent.",
+    "Use a short, curiosity-driven thumbnail headline with no more than three lines.",
+    "Do not use unrelated premium stock footage just because it is available."
+  ],
+  "outro": "BEYOND TOMORROW — Explore what comes next.",
+  "licensing": "Record source, creator, asset URL and licence for every third-party visual. Canva premium content must remain part of a finished design and must not be redistributed as standalone assets."
+}

@@ -98,6 +98,10 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 The production workflow must generate seven consistent narration tracks, seven short timed subtitle files, and a reviewed visual package. The actual narrator provider is checked in artifact QA; all seven scenes must use Deepgram Aura-2 or all seven must use the Edge TTS quota fallback, with seven matching timed subtitle files. The generated artifact remains review-only until a human has watched it end-to-end.
 
 
+## Canva hybrid brand system
+
+The channel identity is defined in [branding/brand_kit.json](branding/brand_kit.json), with reusable Canva template and export guidance in [branding/CANVA_TEMPLATE_GUIDE.md](branding/CANVA_TEMPLATE_GUIDE.md). GitHub Actions remains the source-led video renderer and can produce videos without a Canva session. Canva is an optional editable finishing workspace for approved reusable brand assets and thumbnail treatments; imported assets must retain source/licence records. The renderer uses the Beyond Tomorrow cyan-to-violet accent and creates a topic-specific 1280×720 thumbnail automatically.
+
 ## New editing engine
 
 The main edit now runs in Remotion 4 using a React-based timeline composition. FFmpeg remains for media preparation, audio utilities and diagnostics. The composition uses animated scene typography, two distinct source shots per scene, caption cues and layered soundtrack. Remotion's free licence is for individuals and teams of up to three; review the current licence for your use case before commercial production.
