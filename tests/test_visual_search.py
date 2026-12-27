@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import tempfile
 import unittest
@@ -47,6 +48,11 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def setUp(self):
+        render_video._VISION_DISABLED_REASON = ""
+        render_video._VISION_DISABLED_MODELS.clear()
+        render_video._VISION_CLIENT = None
+
     def test_black_hole_search_expands_to_cinematic_subject_terms(self):
         variants = visual_query_variants({
             "search_query": "Black hole accretion disk and event horizon"
@@ -1439,6 +1445,10 @@ class VisualSearchTests(unittest.TestCase):
                 patch("render_video.CREDITS", [credit]),
                 patch("render_video.local_source_relevance_score", return_value=4),
                 patch("render_video.local_visual_quality_score", return_value=0.84),
+                patch.dict(os.environ, {
+                    "VISUAL_QA_MODEL": "gemini-primary",
+                    "VISUAL_QA_FALLBACK_MODELS": "",
+                }),
             ):
                 accepted = visual_matches_narration(
                     image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
