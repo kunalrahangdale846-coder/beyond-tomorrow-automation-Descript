@@ -1,6 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from render_video import validate_visual_asset_policy
+from render_video import (
+    create_fallback_visual,
+    is_approved_iss_reconstruction,
+    validate_visual_asset_policy,
+)
 
 
 TOPIC = "Christmas Eve spacewalk disrupted by a finicky connector on the International Space Station"
@@ -58,6 +65,39 @@ class VisualFallbackPolicyTests(unittest.TestCase):
             [nasa_credit(name) for name in self.source_names]
             + [reconstruction_credit(name) for name in self.fallback_names]
         )
+
+
+    def test_generated_iss_reconstruction_uses_the_exact_approved_disclosure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets"
+            with patch("render_video.ASSETS", assets), patch(
+                "render_video._CURRENT_TOPIC", TOPIC
+            ), patch("render_video.CREDITS", []) as credits:
+                visual = create_fallback_visual(
+                    {
+                        "search_query": "ISS astronaut spacewalk external fluid line pump module",
+                        "visual_prompt": "Illustrative ISS astronaut EVA at external pump service point",
+                        "narration": "The astronaut works on the external cooling pump connection.",
+                    },
+                    2,
+                    1,
+                )
+                self.assertTrue(visual.is_file())
+                self.assertEqual(len(credits), 1)
+                self.assertTrue(
+                    is_approved_iss_reconstruction(visual.name, TOPIC, credits)
+                )
+                note = credits[0]["notes"].lower()
+                for required in (
+                    "iss extravehicular-activity reconstruction",
+                    "station truss",
+                    "solar arrays",
+                    "external fluid-line service point",
+                    "illustrative reconstruction",
+                    "not archival footage",
+                    "not a nasa photograph",
+                ):
+                    self.assertIn(required, note)
 
     def test_allows_five_disclosed_iss_reconstructions_with_nine_attributed_sources(self):
         result = validate_visual_asset_policy(self.names, TOPIC, self.credits)

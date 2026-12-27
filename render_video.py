@@ -1767,7 +1767,7 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
         add_credit(
             "Original ISS explanatory reconstruction", path.name, "Beyond Tomorrow renderer",
             "Beyond Tomorrow", "Original generated graphic", "Not applicable",
-            "Original ISS repair reconstruction showing the station truss, solar arrays, and topic-specific external hardware. Remotion labels it 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL'. It is not archival footage or a NASA photograph; it is original explanatory artwork used only after relevant source and AI visuals fail.",
+            "ISS extravehicular-activity reconstruction showing the station truss, solar arrays, astronaut EVA, and the external fluid-line service point. Remotion labels it 'ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL'. It is not archival footage and not a NASA photograph; it is original explanatory artwork used only after relevant source and AI visuals fail.",
         )
     else:
         add_credit(
