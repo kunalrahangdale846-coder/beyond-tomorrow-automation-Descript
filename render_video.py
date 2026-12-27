@@ -3143,6 +3143,13 @@ def local_source_visual_gate(
             flush=True,
         )
         return False
+    if path.suffix.lower() in {".mp4", ".mov", ".m4v"}:
+        print(
+            f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
+            "multi-frame semantic video review is unavailable; refusing to approve motion footage by metadata alone.",
+            flush=True,
+        )
+        return False
     relevance = local_source_relevance_score(credit, shot)
     quality = local_visual_quality_score(frames)
     accepted = relevance >= 2 and quality >= 0.42
@@ -3192,6 +3199,8 @@ def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> di
             f"Visual QA must return {expected_frames} separate frame verdicts; "
             f"received {len(raw) if isinstance(raw, list) else type(raw).__name__}."
         )
+    if not all(isinstance(item, dict) for item in raw):
+        raise ValueError("Visual QA must return a JSON object for every sampled frame.")
     return normalize_visual_qa_verdict(raw)
 
 
@@ -4905,7 +4914,7 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
         str(credit.get(key, "")) for key in ("type", "source", "creator", "notes")
     ).lower()
     filename = visual.name.lower()
-    if "animation" in filename or re.search(r"\\banimation\\b", metadata):
+    if "animation" in filename or "animation" in metadata:
         return "NASA ANIMATION" if "nasa" in metadata or "spacewalk" in filename else "ANIMATION"
     if visual_role == "contextual_archive":
         return "HISTORICAL ARCHIVE • CONTEXT ONLY"
