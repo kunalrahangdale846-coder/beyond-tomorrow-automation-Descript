@@ -497,7 +497,7 @@ def _build_iss_second_spacewalk_installation_fallback(topic: str) -> dict[str, A
             "shots": shots,
         })
     data = {
-        "title": "ISS Pump Replaced in Space — But One Step Remains",
+        "title": "ISS Spare Pump Installed — Four Lines Still Remain",
         "hook": "The spare pump is bolted in place—but the cooling-loop repair still needs one more spacewalk.",
         "description": (
             "NASA astronauts Anil Menon and Joshua Kutryk installed the spare pump module during their "
