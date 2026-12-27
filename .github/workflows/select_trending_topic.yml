@@ -12,6 +12,8 @@ on:
       - 'render_video.py'
       - 'requirements.txt'
       - 'tests/**'
+      - 'scripts/**'
+      - 'remotion/**'
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
