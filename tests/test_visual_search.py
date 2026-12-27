@@ -1594,9 +1594,12 @@ class VisualSearchTests(unittest.TestCase):
                 1,
                 1,
             )
+            self.assertIn(
+                "All configured Gemini visual-QA models are unavailable",
+                render_video._VISION_DISABLED_REASON,
+            )
         self.assertFalse(accepted)
         self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
-        self.assertIn("All configured Gemini visual-QA models are unavailable", render_video._VISION_DISABLED_REASON)
 
     def test_visual_qa_model_configuration_is_ordered_and_deduplicated(self):
         with patch.dict(os.environ, {
