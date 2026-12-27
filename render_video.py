@@ -3325,6 +3325,29 @@ def local_source_visual_gate(
 
 
 
+def is_mission_control_virtual_tour_mismatch(path: Path, shot: dict) -> bool:
+    """Reject broad MCC virtual-tour footage when the shot claims a specific live operation."""
+    credit = next(
+        (item for item in CREDITS if item.get("filename") == path.name),
+        {},
+    )
+    source_detail = " ".join(str(credit.get(key, "")) for key in (
+        "source", "creator", "notes", "source_url",
+    )).lower()
+    requested_detail = " ".join(str(shot.get(key, "")) for key in (
+        "narration", "search_query", "visual_prompt",
+    )).lower()
+    is_mcc_virtual_tour = (
+        "mission control" in source_detail
+        and any(term in source_detail for term in ("virtual tour", "capabilities", "facility tour"))
+    )
+    asks_for_specific_people_or_review = any(term in requested_detail for term in (
+        "flight controller", "flight controllers", "reviewing photos",
+        "reviewing spacewalk photos", "motor test", "pump test",
+    ))
+    return bool(is_mcc_virtual_tour and asks_for_specific_people_or_review)
+
+
 def is_disallowed_iss_training_asset(path: Path, shot: dict) -> bool:
     """Reject known non-EVA training and presenter sources for an active ISS spacewalk story."""
     if not is_iss_spacewalk_topic(_CURRENT_TOPIC) or path.suffix.lower() not in {
@@ -3386,6 +3409,13 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
     frames: list[Image.Image] = []
     is_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
     try:
+        if is_mission_control_virtual_tour_mismatch(path, shot):
+            print(
+                f"VISUAL QA REJECT scene {scene_no} shot {shot_no}: "
+                "generic Mission Control virtual-tour material cannot prove a specific ISS flight-controller operation.",
+                flush=True,
+            )
+            return False
         if is_video:
             if is_disallowed_iss_training_asset(path, shot):
                 print(
@@ -3453,7 +3483,13 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "the narration describes an actual spacewalk; an astronaut in a pool is not outside the ISS. "
             "Reject studio presenters, talking heads, hosts, title-card intros/outros, indoor spacesuit "
             "practice, unrelated control rooms and generic stock footage. Reject a studio introduction "
-            "even if later frames show an EVA. For contextual_archive footage, another astronaut or date "
+            "even if later frames show an EVA. When a shot says flight controllers, every panel must visibly show "
+            "human controllers at active consoles; reject world maps, orbital ground tracks, tracking diagrams, "
+            "virtual-tour slides and screens without visible operators. When narration mentions reviewing photos, "
+            "a world map or orbital tracking display is not a photo review and must be rejected. When narration "
+            "mentions a motor spin-up test, generic control-room imagery is not proof of the test; describe it only "
+            "as clearly labelled contextual B-roll unless the motor-test operation itself is visible. "
+            "For contextual_archive footage, another astronaut or date "
             "is acceptable only when EVERY frame visibly shows the stated ISS EVA activity; do not infer "
             "the named crew or the current repair. If a source is clearly animated, describe it as an "
             "animation, not archival live-action. Also score phone-screen visual quality: strong subject "
