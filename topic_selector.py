@@ -61,6 +61,7 @@ DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
     ("sciencedaily_science", "https://www.sciencedaily.com/rss/top/science.xml", "ScienceDaily", "general_science"),
     ("sciencedaily_environment", "https://www.sciencedaily.com/rss/top/environment.xml", "ScienceDaily", "climate_energy"),
     ("nasa_breaking_news", "https://www.nasa.gov/rss/dyn/breaking_news.rss", "NASA", "space_astronomy"),
+    ("nasa_space_station", "https://www.nasa.gov/blogs/spacestation/feed/", "NASA", "space_astronomy"),
 )
 
 GENERIC_TOPIC_TERMS = {
