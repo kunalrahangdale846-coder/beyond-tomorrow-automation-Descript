@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.3"
+TOPIC_SELECTOR_VERSION = "2.4"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -148,7 +148,19 @@ def informative_tokens(value: str) -> set[str]:
 
 
 def _publisher_key(value: str) -> str:
-    return normalize_text(value)
+    """Canonicalise publisher labels so feed/domain aliases are not counted twice."""
+    key = normalize_text(value)
+    # Google News may label the same NASA newsroom as either "NASA" or
+    # "NASA.gov"; direct RSS feeds also identify it as "NASA". Treat those
+    # aliases as one publisher, not separate independent sources.
+    if key in {
+        "nasa",
+        "nasa gov",
+        "national aeronautics and space administration",
+        "national aeronautics space administration",
+    }:
+        return "nasa"
+    return key
 
 
 def _publisher_is_promotional(publisher: str, topic: str) -> bool:
