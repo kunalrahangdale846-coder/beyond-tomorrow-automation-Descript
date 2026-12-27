@@ -63,6 +63,36 @@ class TopicScoringTests(unittest.TestCase):
             ),
         )
 
+    def test_nasa_dot_gov_alias_is_not_counted_as_a_second_publisher(self) -> None:
+        headlines = [
+            article(
+                0,
+                "NASA astronauts complete second spacewalk for pump module replacement",
+                "NASA",
+                2,
+            ),
+            article(
+                1,
+                "NASA.gov astronauts install spare pump during second ISS spacewalk",
+                "NASA.gov",
+                3,
+            ),
+            article(
+                2,
+                "Astronauts complete second spacewalk for ISS cooling pump replacement",
+                "Phys.org",
+                4,
+            ),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Astronauts complete second spacewalk for pump module replacement",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["publisher_count"], 2)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 2)
+        self.assertEqual(set(ranked[0]["independent_publishers"]), {"nasa", "phys org"})
+
     def test_independent_recent_coverage_is_ranked(self) -> None:
         candidates = [{
             "topic": "Webb telescope black hole in a red galaxy",
