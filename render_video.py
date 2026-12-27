@@ -96,6 +96,7 @@ _VISION_DISABLED_REASON = ""
 _CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 REMOTION_SCENES: list[dict[str, Any]] = []
+_ADAPTIVE_VISUAL_REUSE: dict[tuple[int, int], dict[str, Any]] = {}
 
 
 def run(command: list[str]) -> None:
@@ -2583,12 +2584,18 @@ def write_visual_coverage_report(
                 video_beats += 1
             else:
                 still_beats += 1
+            asset_name = Path(str(shot.get("asset", ""))).name
+            credit = next(
+                (dict(item) for item in CREDITS if str(item.get("filename", "")) == asset_name),
+                {},
+            )
             shots.append({
                 "asset": str(shot.get("asset", "")),
                 "kind": kind,
                 "search_query": str(shot.get("search_query", "")),
                 "visual_prompt": str(shot.get("visual_prompt", "")),
                 "source_label": str(shot.get("source_label", "")),
+                "credit": credit,
             })
         scene_items.append({
             "scene_no": int(scene.get("scene_no", 0)),
@@ -5010,7 +5017,39 @@ async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | Non
     shot_manifest: list[dict[str, str]] = []
     for shot_no, shot in enumerate(shots, 1):
         shot_context = dict(shot, narration=str(scene.get("narration", "")))
-        visual, kind = get_visual(shot_context, scene_no, shot_no)
+        reuse_record = _ADAPTIVE_VISUAL_REUSE.get((scene_no, shot_no))
+        if reuse_record is not None:
+            relative_asset = Path(str(reuse_record.get("asset", "")))
+            if (
+                relative_asset.is_absolute()
+                or ".." in relative_asset.parts
+                or not relative_asset.parts
+                or relative_asset.parts[0] != "assets"
+            ):
+                raise RuntimeError(
+                    f"Adaptive visual reuse contains an unsafe asset path: {relative_asset}"
+                )
+            if str(reuse_record.get("search_query", "")) != str(shot.get("search_query", "")):
+                raise RuntimeError(
+                    f"Adaptive visual reuse does not match the revised scene {scene_no} shot {shot_no} query."
+                )
+            visual = OUT / relative_asset
+            kind = str(reuse_record.get("kind", ""))
+            saved_credit = reuse_record.get("credit", {})
+            if not isinstance(saved_credit, dict) or not saved_credit:
+                raise RuntimeError(f"Adaptive visual {visual.name} has no original item-level credit.")
+            if not visual.is_file() or visual.stat().st_size < 10_000:
+                raise RuntimeError(f"Reviewed adaptive visual is missing: {visual}")
+            if not any(item.get("filename") == visual.name for item in CREDITS):
+                CREDITS.append(dict(saved_credit))
+                _CREDITED.add((str(saved_credit.get("type", "")), visual.name))
+            print(
+                f"ADAPTIVE VISUAL REUSED: scene={scene_no} shot={shot_no} "
+                f"kind={kind} asset={visual.name}",
+                flush=True,
+            )
+        else:
+            visual, kind = get_visual(shot_context, scene_no, shot_no)
         if not visual.is_file() or visual.stat().st_size < 10_000:
             raise RuntimeError(f"Scene {scene_no} shot {shot_no} produced no usable source visual.")
         credit = next((item for item in CREDITS if item.get("filename") == visual.name), {})
@@ -5444,8 +5483,38 @@ async def main() -> None:
     if not script_path.exists():
         raise FileNotFoundError("output/script.json missing. Run main.py first.")
     script = json.loads(script_path.read_text(encoding="utf-8"))
-    global _CURRENT_TOPIC
+    global _CURRENT_TOPIC, _ADAPTIVE_VISUAL_REUSE
     _CURRENT_TOPIC = str(script.get("selected_topic", "")).lower()
+    _ADAPTIVE_VISUAL_REUSE = {}
+    if script.get("duration_profile") == "adaptive_short":
+        coverage_path = OUT / "visual_coverage_report.json"
+        coverage = json.loads(coverage_path.read_text(encoding="utf-8"))
+        coverage_scenes = {
+            int(item.get("scene_no", 0)): item
+            for item in coverage.get("scenes", [])
+            if isinstance(item, dict)
+        }
+        source_scene_numbers = script.get("adapted_from_scenes", [])
+        for new_scene_no, source_scene_no in enumerate(source_scene_numbers, 1):
+            source_scene = coverage_scenes.get(int(source_scene_no))
+            if source_scene is None or len(source_scene.get("shots", [])) != 2:
+                raise RuntimeError(
+                    f"Adaptive cut cannot locate the reviewed source scene {source_scene_no}."
+                )
+            for shot_no, shot_record in enumerate(source_scene["shots"], 1):
+                if not shot_record.get("credit"):
+                    raise RuntimeError(
+                        f"Adaptive source scene {source_scene_no} shot {shot_no} has no item-level credit."
+                    )
+                _ADAPTIVE_VISUAL_REUSE[(new_scene_no, shot_no)] = shot_record
+        if len(_ADAPTIVE_VISUAL_REUSE) != 8:
+            raise RuntimeError(
+                f"Adaptive cut expected 8 preserved reviewed visuals; found {len(_ADAPTIVE_VISUAL_REUSE)}."
+            )
+        print(
+            f"Adaptive visual reuse ready: {len(_ADAPTIVE_VISUAL_REUSE)} exact previously reviewed assets.",
+            flush=True,
+        )
     scenes = script.get("scenes", [])
     if len(scenes) not in {4, 7}:
         raise ValueError(f"Expected 4 compact or 7 standard scenes, found {len(scenes)}")
@@ -5482,14 +5551,26 @@ async def main() -> None:
                 timeout=240,
                 env=adapt_env,
             )
-            # A fresh render must not count assets, voice tracks or credits from the rejected
-            # seven-scene attempt. Keep the reviewed clip cache and coverage report only.
+            # Keep only the exact eight assets already accepted by the first strict visual review.
+            # All voices, subtitles and rejected/unselected visuals are removed before rebuilding.
+            adaptive_script = json.loads((OUT / "script.json").read_text(encoding="utf-8"))
+            selected_sources = {int(value) for value in adaptive_script.get("adapted_from_scenes", [])}
+            source_report = json.loads((OUT / "visual_coverage_report.json").read_text(encoding="utf-8"))
+            keep_assets = {
+                str(shot.get("asset", ""))
+                for scene in source_report.get("scenes", [])
+                if int(scene.get("scene_no", 0)) in selected_sources
+                for shot in scene.get("shots", [])
+                if str(shot.get("asset", "")).startswith("assets/")
+            }
             ASSETS.mkdir(parents=True, exist_ok=True)
             for item in ASSETS.iterdir():
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
+                relative = f"assets/{item.name}"
+                if item.is_dir() or relative not in keep_assets:
+                    if item.is_dir():
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
             for filename in (
                 "beyond_tomorrow_short.mp4",
                 "thumbnail.jpg",
