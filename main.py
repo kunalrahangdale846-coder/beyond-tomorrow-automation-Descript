@@ -259,10 +259,20 @@ def is_iss_spacewalk_thermal_topic(topic: str) -> bool:
 def is_iss_completed_pump_replacement_topic(topic: str) -> bool:
     """Detect the post-Dec-27 second-spacewalk outcome, not the Dec-24 first-EVA story."""
     value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
-    has_iss_pump_context = (
+    has_explicit_station_pump_context = (
         ("iss" in value or "space station" in value or "international space station" in value)
         and any(term in value for term in ("pump", "cooling", "thermal"))
         and ("spacewalk" in value or "eva" in value)
+    )
+    # The trend selector can choose NASA's exact article headline, which says
+    # "Second Spacewalk for Pump Module Replacement" without spelling out ISS.
+    has_second_pump_spacewalk_context = (
+        "second spacewalk" in value
+        and "pump" in value
+        and any(term in value for term in ("replacement", "module", "cooling"))
+    )
+    has_iss_pump_context = (
+        has_explicit_station_pump_context or has_second_pump_spacewalk_context
     )
     completed_second_eva = (
         "second spacewalk" in value
