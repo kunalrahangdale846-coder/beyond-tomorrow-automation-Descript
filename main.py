@@ -1456,7 +1456,7 @@ def concise_source_narration(scene: dict[str, Any], maximum_words: int = 20) -> 
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
     sentences = [
         sentence.strip()
-        for sentence in re.split(r"(?<=[.!?])\\s+", narration)
+        for sentence in re.split(r"(?<=[.!?])\s+", narration)
         if sentence.strip()
     ]
     candidates = [sentence for sentence in sentences if len(sentence.split()) <= maximum_words]
@@ -1468,7 +1468,7 @@ def concise_source_narration(scene: dict[str, Any], maximum_words: int = 20) -> 
         if len(words) <= maximum_words:
             return first
         # Preserve the first complete clause rather than cutting at an arbitrary word boundary.
-        clauses = [part.strip() for part in re.split(r"[,;:]\\s*", first) if part.strip()]
+        clauses = [part.strip() for part in re.split(r"[,;:]\s*", first) if part.strip()]
         for clause in clauses:
             if len(clause.split()) >= 8 and len(clause.split()) <= maximum_words:
                 return clause.rstrip(".!?") + "."
