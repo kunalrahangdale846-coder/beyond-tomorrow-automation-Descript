@@ -3178,7 +3178,9 @@ def local_visual_quality_score(frames: list[Image.Image]) -> float:
         return 0.0
     scores = []
     for frame in frames:
-        if min(frame.size) < 480:
+        # visual_matches_narration standardizes stills and video samples to 360x640.
+        # A 480px minimum therefore rejected every normal QA sample during Gemini outages.
+        if min(frame.size) < 320:
             scores.append(0.0)
             continue
         gray = frame.convert("L").resize((160, 160), Image.Resampling.LANCZOS)
