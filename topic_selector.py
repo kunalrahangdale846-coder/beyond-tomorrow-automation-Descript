@@ -519,10 +519,16 @@ def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]
 def is_superseded_iss_pump_preparation_candidate(candidate: dict[str, Any]) -> bool:
     """Detect an old pre-EVA plan after the exact NASA completion report is available."""
     topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
+    evidence = " ".join(
+        str(item.get("title", "")) + " " + str(item.get("summary", ""))
+        for item in candidate.get("supporting_headlines", [])
+        if isinstance(item, dict)
+    ).lower()
+    event_context = topic + " " + evidence
     has_iss_pump_event = (
-        "spacewalk" in topic
-        and "pump" in topic
-        and any(term in topic for term in ("repair", "thermal", "replacement", "module"))
+        "spacewalk" in event_context
+        and "pump" in event_context
+        and any(term in event_context for term in ("repair", "thermal", "replacement", "module"))
     )
     preparation_stage = any(term in topic for term in (
         "prep", "prepare", "preparing", "plan", "plans", "scheduled", "schedule",
