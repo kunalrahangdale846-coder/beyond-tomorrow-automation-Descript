@@ -108,6 +108,85 @@ jobs:
           restore-keys: |
             bt-topic-history-${{ github.repository_id }}-
 
+      - name: Probe the authenticated Canva worker
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 1
+        env:
+          CANVA_CLIENT_ID: ${{ secrets.CANVA_CLIENT_ID }}
+          CANVA_CLIENT_SECRET: ${{ secrets.CANVA_CLIENT_SECRET }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+          from urllib.parse import urlsplit
+
+          names = ("CANVA_CLIENT_ID", "CANVA_CLIENT_SECRET",
+                   "CANVA_WORKER_SHARED_SECRET", "CANVA_WORKER_URL")
+          missing = [name for name in names if not os.environ.get(name, "").strip()]
+          if missing:
+              print("CANVA WORKER CONFIG: missing GitHub secrets: " + ", ".join(missing))
+              raise SystemExit(0)
+
+          base = os.environ["CANVA_WORKER_URL"].strip().rstrip("/")
+          shared = os.environ["CANVA_WORKER_SHARED_SECRET"].strip()
+          parsed = urlsplit(base)
+          if parsed.scheme != "https" or not parsed.netloc:
+              print("CANVA WORKER CONFIG: CANVA_WORKER_URL must be a valid HTTPS URL.")
+              raise SystemExit(0)
+
+          headers = {
+              "Accept": "application/json",
+              "User-Agent": "BeyondTomorrow-Canva-Worker-Check/1.0",
+              "Authorization": "Bearer " + shared,
+              "X-Canva-Worker-Secret": shared,
+              "X-Worker-Shared-Secret": shared,
+          }
+          paths = ("/health", "/", "/api/health", "/openapi.json")
+          for path in paths:
+              request = urllib.request.Request(base + path, headers=headers, method="GET")
+              try:
+                  with urllib.request.urlopen(request, timeout=7) as response:
+                      body = response.read(12000).decode("utf-8", errors="replace")
+                      content_type = response.headers.get("Content-Type", "")
+                      print(f"CANVA WORKER PROBE: GET {path} -> HTTP {response.status}; content-type={content_type}")
+              except urllib.error.HTTPError as exc:
+                  body = exc.read(12000).decode("utf-8", errors="replace")
+                  print(f"CANVA WORKER PROBE: GET {path} -> HTTP {exc.code}")
+              except Exception as exc:
+                  print(f"CANVA WORKER PROBE: GET {path} -> {type(exc).__name__}: {str(exc)[:180]}")
+                  continue
+
+              for secret_name in names:
+                  secret_value = os.environ.get(secret_name, "")
+                  if secret_value:
+                      body = body.replace(secret_value, "[REDACTED]")
+              body = re.sub(r"(?i)(access_token|refresh_token|client_secret|authorization)(\\s*[:=]\\s*)[^,\\s\\\"]+",
+                            r"\\1\\2[REDACTED]", body)
+              try:
+                  payload = json.loads(body)
+              except Exception:
+                  payload = None
+              if isinstance(payload, dict):
+                  print("CANVA WORKER RESPONSE KEYS: " + ", ".join(sorted(payload.keys())[:30]))
+                  for key in ("name", "service", "status", "version", "routes", "endpoints", "docs"):
+                      if key in payload:
+                          value = payload[key]
+                          if isinstance(value, (str, int, float, bool, list)):
+                              print(f"CANVA WORKER {key.upper()}: {str(value)[:500]}")
+              else:
+                  if body.strip():
+                      print("CANVA WORKER RESPONSE (sanitized): " + re.sub(r"\\s+", " ", body)[:300])
+              if path == "/health" and ("200" in body or '"ok"' in body.lower()):
+                  break
+
+          print("CANVA worker secrets are wired into this production job. The probe does not create or edit a Canva design.")
+          PY
+
       - name: Check Python syntax and research fallback
         run: |
           python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
