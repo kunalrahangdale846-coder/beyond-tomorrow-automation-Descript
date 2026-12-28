@@ -47,6 +47,21 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_hbm_search_expansion_preserves_stacked_dram_subject(self):
+        variants = visual_query_variants({
+            "search_query": "eight-layer HBM4E stacked DRAM memory package"
+        })
+        lowered = [value.lower() for value in variants]
+        self.assertTrue(any("hbm" in value or "dram" in value for value in lowered))
+        self.assertTrue(any("interposer" in value for value in lowered))
+
+    def test_hbm_cinematic_prompt_requires_a_physical_vertical_memory_stack(self):
+        prompt = cinematic_image_prompt("HBM4E high-bandwidth memory stack")
+        self.assertIn("vertical stack", prompt.lower())
+        self.assertIn("base die", prompt.lower())
+        self.assertIn("fine-pitch", prompt.lower())
+        self.assertIn("not substitute a generic server rack", prompt.lower())
+
     def test_cloudflare_image_fallback_budget_is_bounded_to_eight_attempts(self):
         self.assertEqual(render_video.CLOUDFLARE_IMAGE_MAX_PER_RUN, 8)
 

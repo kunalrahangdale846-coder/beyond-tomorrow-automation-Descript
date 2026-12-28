@@ -1279,6 +1279,16 @@ def cinematic_image_prompt(prompt: str) -> str:
             "use striking blue-white or amber plasma, high contrast and a clear central silhouette. "
             "Do not render a plain black circle, a generic nebula, a cartoon or a flat diagram. "
         )
+    elif any(term in lower for term in ("hbm4e", "high-bandwidth memory", "high bandwidth memory", "stacked dram", "dram die", "memory stack", "hbm package")):
+        subject_guidance = (
+            "For high-bandwidth memory, show a physically plausible vertical stack of several "
+            "ultra-thin rectangular silicon DRAM dies, each layer clearly separated, above a distinct "
+            "base die and mounted on a silicon interposer or package substrate with fine-pitch "
+            "connections. Make the stacked memory package the unmistakable focal subject. Use "
+            "realistic semiconductor materials, macro optical detail, natural cleanroom lighting and "
+            "credible scale. Do not substitute a generic server rack, flat CPU, green PCB, wafer-only "
+            "view, fantasy glowing circuit or labelled technical diagram. "
+        )
     elif any(term in lower for term in (
         "semiconductor", "silicon wafer", "chip packaging", "chiplet",
         "interposer", "microchip", "integrated circuit", "ai accelerator",
@@ -1864,6 +1874,17 @@ def visual_query_variants(shot: dict) -> list[str]:
         "semiconductor", "silicon wafer", "chip packaging", "chiplet",
         "interposer", "ai hardware", "integrated circuit", "microchip",
     )
+    hbm_terms = (
+        "hbm4e", "high bandwidth memory", "high-bandwidth memory",
+        "stacked dram", "dram dies", "memory stack", "hbm package",
+    )
+    if any(term in raw_lower for term in hbm_terms):
+        candidates.extend([
+            "HBM stacked DRAM memory chip package",
+            "vertical DRAM memory stack silicon interposer",
+            "high bandwidth memory semiconductor chip packaging",
+        ])
+
     if any(term in lower for term in semiconductor_terms) or is_semiconductor_topic(_CURRENT_TOPIC):
         candidates.extend([
             "semiconductor wafer fabrication cleanroom",

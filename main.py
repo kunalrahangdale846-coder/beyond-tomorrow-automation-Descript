@@ -1151,6 +1151,194 @@ def _build_europe_factory_robotics_fallback(
     return data
 
 
+
+def is_hbm4e_topic(topic: str) -> bool:
+    """Recognize the current HBM4E mass-production story without matching generic AI topics."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
+    has_hbm4e = "hbm4e" in value
+    has_mass_production = "mass production" in value or "mass producing" in value
+    has_high_bandwidth_memory = "high bandwidth memory" in value
+    return has_hbm4e or (has_mass_production and has_high_bandwidth_memory)
+
+
+def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
+    """Source-specific HBM4E fallback; clearly separate company claims from shipment status."""
+    sources = [
+        {
+            "title": "SK hynix — Completes Development and Begins Mass Production of HBM4E",
+            "year": "2026",
+            "authors": "SK hynix",
+            "type": "Company primary-source announcement",
+            "url": "https://news.skhynix.com/en/mass-production-hbm4e/",
+            "abstract": (
+                "SK hynix announced on December 27, 2026 that it had begun mass production of its "
+                "eight-high HBM4E product with 32 gigabytes of capacity. The configuration vertically "
+                "stacks eight 32-gigabit DRAM dies and uses a 12-nanometre base die and Advanced MR-MUF "
+                "packaging. SK hynix reports data rates above 16 gigabits per second per pin and more "
+                "than 20 percent better power efficiency than HBM4. These performance figures are "
+                "company-reported claims."
+            ),
+        },
+        {
+            "title": "Reuters — SK Hynix starts HBM4E chip production as Samsung rivalry intensifies",
+            "year": "2026",
+            "authors": "Hyunjoo Jin and Cynthia Kim / Reuters",
+            "type": "Independent news report",
+            "url": "https://www.reuters.com/world/asia-pacific/sk-hynix-starts-hbm4e-chip-production-samsung-rivalry-intensifies-2026-12-27/",
+            "abstract": (
+                "Reuters reported on December 27, 2026 that SK hynix had begun production of its "
+                "eight-layer HBM4E chips. The company did not specify when customer supply would begin. "
+                "Reuters cited analyst commentary that early output was likely intended for customer "
+                "qualification rather than immediate large-volume shipments."
+            ),
+        },
+        {
+            "title": "Yonhap — SK hynix begins mass production of HBM4E",
+            "year": "2026",
+            "authors": "Kim Eun-jung / Yonhap News Agency",
+            "type": "Independent news report",
+            "url": "https://en.yna.co.kr/view/AEN20261227000500320",
+            "abstract": (
+                "Yonhap reported on December 27, 2026 that SK hynix had begun mass producing an "
+                "eight-layer HBM4E chip with 32 gigabytes of capacity and data rates of at least "
+                "16 gigabits per second per pin. The company said it expected early production to "
+                "accelerate qualification with global customers."
+            ),
+        },
+    ]
+    narrations = [
+        "AI accelerators need powerful processors and memory that can feed them quickly with data.",
+        "High-bandwidth memory stacks DRAM dies vertically, keeping data close to the processor.",
+        "On December twenty-seventh, SK hynix said its next-generation HBM4E entered mass production.",
+        "The eight-layer version combines thirty-two gigabytes with a twelve-nanometre base die beneath it.",
+        "SK hynix reports more than sixteen gigabits per second per pin, with efficiency gains above twenty percent.",
+        "That is the company's claim; Reuters noted no customer shipment timetable had yet been announced.",
+        "The engineering challenge is moving huge AI workloads faster while using less energy. Follow Beyond Tomorrow.",
+    ]
+    captions = [
+        "AI'S MEMORY RACE", "STACKED FOR SPEED", "HBM4E IS HERE",
+        "EIGHT LAYERS", "SPEED AND EFFICIENCY", "PRODUCTION ISN'T SHIPMENTS",
+        "THE MEMORY CHALLENGE",
+    ]
+    deliveries = ["curious", "explanatory", "urgent", "wonder", "emphatic", "reflective", "warm"]
+    visual_specs = [
+        (
+            "Open on a clearly visible physical HBM memory package beside an AI accelerator package; macro camera move reveals the two distinct components.",
+            [
+                ("HBM memory stack beside AI accelerator chip package macro", "Photorealistic macro documentary reconstruction of a high-bandwidth memory stack mounted beside an AI accelerator package; show distinct physical silicon packages, substrate and fine connections, with one clear focal object and dramatic cleanroom lighting."),
+                ("High bandwidth memory semiconductor package close up", "Tight macro view of a real-looking stacked memory package beside an accelerator die; sharply defined silicon layers and believable scale, no server racks or generic CPU pins."),
+            ],
+            sources[0]["url"],
+        ),
+        (
+            "Show the physical HBM construction: several thin rectangular DRAM dies stacked vertically above a base die, with a precise lateral move across the layers.",
+            [
+                ("Vertically stacked DRAM dies high bandwidth memory package", "Photorealistic microscope-level reconstruction of multiple thin rectangular DRAM silicon dies stacked vertically into one HBM package; each layer visibly distinct, precise alignment, realistic semiconductor materials."),
+                ("HBM stacked memory die bonding cleanroom", "A precision semiconductor packaging workstation bonding stacked DRAM dies; macro lens, real tools secondary, the vertical memory stack remains unmistakable."),
+            ],
+            sources[0]["url"],
+        ),
+        (
+            "Move from a real reflective semiconductor wafer to a close shot of rectangular memory dies arranged across its surface.",
+            [
+                ("DRAM memory wafer inspection semiconductor cleanroom", "A real circular reflective silicon memory wafer with a precise grid of rectangular DRAM dies under a cleanroom inspection light; detailed wafer surface, documentary optics."),
+                ("Semiconductor memory die wafer macro inspection", "Extreme close-up of individual rectangular memory dies on a reflective silicon wafer, technician and inspection equipment only as secondary context."),
+            ],
+            sources[0]["url"],
+        ),
+        (
+            "Reveal the eight-layer package as a physical stack, then show the larger base die and substrate beneath it.",
+            [
+                ("Eight layer stacked DRAM memory chip package macro", "A physically plausible eight-layer high-bandwidth memory stack: eight ultra-thin rectangular silicon DRAM dies vertically stacked above a visibly separate base die and package substrate; no labels or numbers."),
+                ("3D stacked memory base die interposer packaging", "Macro documentary reconstruction of vertically stacked DRAM silicon dies joined to a base die and interposer, showing fine-pitch connections and realistic package scale."),
+            ],
+            sources[0]["url"],
+        ),
+        (
+            "Show the fine-pitch connections and a memory test station to make the speed and power-efficiency claims tangible without inventing numerical graphics.",
+            [
+                ("HBM memory package fine pitch micro bump connections macro", "Extreme macro of fine-pitch micro-bump connections between stacked DRAM dies and a silicon base die; realistic metallurgy, crisp focus and restrained highlights."),
+                ("Semiconductor memory chip validation probe station", "A real semiconductor memory package being electrically tested on precision probe equipment in a cleanroom; documentary close-up, no readable screens or company logos."),
+            ],
+            sources[0]["url"],
+        ),
+        (
+            "Show qualification testing: one package is placed into a precision test fixture while equipment verifies its operation.",
+            [
+                ("HBM memory chip customer qualification test fixture", "A high-bandwidth memory package mounted in a precise semiconductor qualification test fixture, cleanroom setting and real physical connections, no readable labels."),
+                ("DRAM package electrical validation semiconductor test bench", "Close documentary view of semiconductor engineers testing a memory package with an automated test station; memory chip remains the focal subject."),
+            ],
+            sources[1]["url"],
+        ),
+        (
+            "End on a premium hero macro of an assembled HBM stack beside the accelerator package; a gentle camera pull-back communicates the system-level role.",
+            [
+                ("HBM stacked DRAM memory package integrated AI accelerator hero", "Premium hero macro reconstruction of a high-bandwidth memory stack integrated beside an AI accelerator die on a silicon interposer; realistic physical package with sharply visible layers."),
+                ("AI accelerator HBM memory stack assembled semiconductor package", "Cinematic product-style documentary close-up of an assembled accelerator and HBM memory package, clear silicon stack, natural reflections, no logos or fantasy circuitry."),
+            ],
+            sources[0]["url"],
+        ),
+    ]
+    scenes: list[dict[str, Any]] = []
+    for index, narration in enumerate(narrations):
+        direction, shots_spec, _source_url = visual_specs[index]
+        source = sources[0] if index not in (5,) else sources[1]
+        shots = [
+            {
+                "search_query": query,
+                "visual_prompt": prompt + (
+                    " Portrait 9:16, cinematic macro science documentary, sharp real-world materials, "
+                    "clear focal subject, physically plausible, no text, labels, logos or watermark. "
+                    "Conceptual reconstruction, not a photograph of the exact commercial HBM4E product."
+                ),
+            }
+            for query, prompt in shots_spec
+        ]
+        note = (
+            f"Source: {source['title']} — {source['url']}. "
+            f"{source['abstract']} "
+            "The HBM4E performance figures are attributed to SK hynix; no customer shipment date is inferred."
+        )
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": direction,
+            "fact_note": note,
+            "shots": shots,
+        })
+
+    data = {
+        "title": "HBM4E: The Memory Powering the AI Race",
+        "hook": "AI accelerators need memory that can keep up.",
+        "description": (
+            "SK hynix announced on December 27, 2026 that it had begun mass production of its "
+            "eight-layer HBM4E high-bandwidth memory. The company reports improvements in speed and "
+            "power efficiency, while Reuters notes that a customer shipment timetable was not announced. "
+            "Performance figures are attributed to the company, not presented as independently measured."
+        ),
+        "tags": [
+            "HBM4E", "high bandwidth memory", "SK hynix", "AI chips",
+            "semiconductors", "DRAM", "chip packaging", "AI accelerators",
+            "computer hardware", "Beyond Tomorrow",
+        ],
+        "scenes": scenes,
+        "generation_model": "SK hynix and Reuters HBM4E source-specific editorial fallback",
+        "research_sources": [
+            {key: value for key, value in source.items() if key != "abstract"}
+            for source in sources
+        ],
+    }
+    count = validate_script(data)
+    data["narration_word_count"] = count
+    print(
+        f"HBM4E source-specific fallback validated: {count} words, "
+        f"{len(sources)} linked sources and 14 package-specific visual searches.",
+        flush=True,
+    )
+    return data
+
+
 def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str, Any]:
     """Create a subject-aware, cinematic storyboard when Gemini text generation is unavailable."""
     searchable_topic = (topic + " " + " ".join(
@@ -1167,6 +1355,8 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         term in searchable_topic for term in ("first image", "first light", "telescope")
     ):
         return _build_roman_first_images_fallback(topic)
+    if is_hbm4e_topic(topic):
+        return _build_hbm4e_fallback(topic)
     if is_factory_robotics_topic(topic):
         return _build_europe_factory_robotics_fallback(topic, sources)
 
@@ -1277,7 +1467,18 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
     topic_guardrail = ""
-    if is_factory_robotics_topic(topic):
+    if is_hbm4e_topic(topic):
+        topic_guardrail = """
+HBM4E / HIGH-BANDWIDTH MEMORY STORY LOCK:
+- Keep every scene specifically about stacked DRAM dies, HBM packages, silicon base dies,
+  interposers, wafer fabrication, memory packaging, electrical qualification or AI accelerators.
+- When describing HBM4E, state that SK hynix announced mass production on December 27, 2026.
+- Attribute the >16 Gbps-per-pin and >20% power-efficiency figures to SK hynix.
+- Distinguish mass production from customer qualification and broad shipment timing; do not invent
+  customer names, delivery dates, yields, market share or performance tests.
+- Do not substitute generic server racks, generic CPUs, graphics cards, green PCBs or robot footage.
+"""
+    elif is_factory_robotics_topic(topic):
         topic_guardrail = """
 FACTORY-ROBOTICS STORY LOCK:
 - Every scene must remain specifically about industrial robots, humanoid robots,

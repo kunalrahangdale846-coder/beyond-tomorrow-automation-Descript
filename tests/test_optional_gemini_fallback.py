@@ -10,6 +10,34 @@ import main
 
 
 class OptionalGeminiFallbackTests(unittest.TestCase):
+    def test_hbm4e_fallback_keeps_the_topic_specific_and_caveated(self):
+        topic = "Mass Production of High-Bandwidth Memory (HBM) Chips"
+        script = main.build_fallback_script(topic, [])
+        narration = " ".join(scene["narration"] for scene in script["scenes"])
+        queries = [
+            shot["search_query"]
+            for scene in script["scenes"]
+            for shot in scene["shots"]
+        ]
+
+        self.assertEqual(script["generation_model"],
+                         "SK hynix and Reuters HBM4E source-specific editorial fallback")
+        self.assertEqual(len(script["scenes"]), 7)
+        self.assertTrue(all(len(scene["shots"]) == 2 for scene in script["scenes"]))
+        self.assertGreaterEqual(script["narration_word_count"], main.MIN_WORDS)
+        self.assertLessEqual(script["narration_word_count"], main.MAX_WORDS)
+        self.assertEqual(len(set(queries)), 14)
+        self.assertIn("December twenty-seventh", narration)
+        self.assertIn("Reuters noted no customer shipment timetable", narration)
+        self.assertTrue(any("news/asia-pacific" in source["url"] or "reuters.com" in source["url"]
+                            for source in script["research_sources"]))
+        self.assertTrue(all("HBM4E" in scene["fact_note"] or "HBM" in scene["fact_note"]
+                            for scene in script["scenes"]))
+
+        prompt = main.make_prompt(topic, [])
+        self.assertIn("HBM4E / HIGH-BANDWIDTH MEMORY STORY LOCK", prompt)
+        self.assertIn("generic server racks", prompt)
+
     def test_generate_script_reports_missing_key_as_recoverable_runtime_error(self):
         with patch.object(main, "API_KEY", ""), patch.object(
             main, "make_genai_client", side_effect=AssertionError("Gemini client must not be created")
