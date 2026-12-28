@@ -1901,7 +1901,9 @@ APPROVED SOURCE SCENES:
                         # the shorter narration must not introduce a new factual basis.
                         revised_scene["fact_note"] = str(source_scene.get("fact_note", "")).strip()
                         rewritten.append(revised_scene)
-                    data = {
+                    # Validate a local candidate before replacing the deterministic fallback.
+                    # A malformed second model response must never leave invalid data behind.
+                    candidate_data = {
                         **original,
                         "title": str(candidate.get("title", original.get("title", "")))[:79],
                         "hook": str(candidate.get("hook", original.get("hook", ""))),
@@ -1910,7 +1912,8 @@ APPROVED SOURCE SCENES:
                         "scenes": rewritten,
                         "generation_model": f"{model} (visual-coverage adaptive edit)",
                     }
-                    validate_script(data)
+                    validate_script(candidate_data)
+                    data = candidate_data
                     print(f"Compact script rewritten with {model}.", flush=True)
                     break
                 except Exception as exc:
