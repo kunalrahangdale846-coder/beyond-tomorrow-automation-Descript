@@ -1830,6 +1830,7 @@ def visual_query_variants(shot: dict) -> list[str]:
     ]
     clean = " ".join(words[:7]) or "science documentary"
     lower = clean.lower()
+    raw_lower = raw.lower()
     candidates: list[str] = [clean]
     if any(term in lower for term in ("black hole", "black holes", "blackhole")):
         candidates.extend([
@@ -1883,7 +1884,10 @@ def visual_query_variants(shot: dict) -> list[str]:
         (("rocket launch",), "rocket launching spacecraft"),
     ]
     for triggers, alias in aliases:
-        if any(trigger in lower for trigger in triggers):
+        # Check aliases against the original phrase: generic stop words such as
+        # "camera" are removed from the compact query but still define a useful
+        # subject phrase like "camera sensor".
+        if any(trigger in raw_lower for trigger in triggers):
             candidates.append(alias)
 
     # Retain a compact noun-led subset as a final search, not headline filler.
