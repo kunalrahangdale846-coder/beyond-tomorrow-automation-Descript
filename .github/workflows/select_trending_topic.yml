@@ -24,8 +24,10 @@ permissions:
   contents: read
 
 concurrency:
+  # A newer production request should replace an older in-progress run rather
+  # than remain queued behind stale code or a stalled media-provider call.
   group: beyond-tomorrow-topic-selection-${{ github.repository }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   select-topic:
