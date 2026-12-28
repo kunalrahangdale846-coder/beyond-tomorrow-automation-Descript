@@ -47,6 +47,9 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_cloudflare_image_fallback_budget_is_bounded_to_eight_attempts(self):
+        self.assertEqual(render_video.CLOUDFLARE_IMAGE_MAX_PER_RUN, 8)
+
     def test_black_hole_search_expands_to_cinematic_subject_terms(self):
         variants = visual_query_variants({
             "search_query": "Black hole accretion disk and event horizon"

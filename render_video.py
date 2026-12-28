@@ -75,10 +75,12 @@ _CLOUDFLARE_MODEL_DISABLED_REASONS: dict[str, str] = {}
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "8"))))
 _CF_IMAGE_DISABLED_REASON = ""
-# Reserve the shared Cloudflare Workers AI free daily allocation for only a
-# couple of high-value hero visuals. Stock/source footage is always searched
-# first; a 429 disables Cloudflare for the rest of this run.
-CLOUDFLARE_IMAGE_MAX_PER_RUN = max(0, int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "2")))
+# Reserve a bounded part of the daily Workers AI allocation for scene-specific
+# rescue visuals. Licensed stock/source media is always searched first. Eight
+# attempts are a hard per-run ceiling; a provider 429 disables further attempts.
+CLOUDFLARE_IMAGE_MAX_PER_RUN = max(
+    0, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "8")))
+)
 _CF_IMAGE_GENERATION_ATTEMPTS = 0
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
