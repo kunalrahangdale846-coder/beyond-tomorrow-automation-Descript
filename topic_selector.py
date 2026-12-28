@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.6"
+TOPIC_SELECTOR_VERSION = "2.7"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -539,6 +539,31 @@ def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]
     return False
 
 
+def is_current_iss_pump_completion_candidate(candidate: dict[str, Any]) -> bool:
+    """Recognize NASA's confirmed second-spacewalk pump installation as the current story stage."""
+    topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
+    if "second spacewalk" not in topic or "pump" not in topic:
+        return False
+    if not any(term in topic for term in ("complete", "completed", "install", "installed", "replacement")):
+        return False
+    evidence_rows = candidate.get("_all_supporting_headlines") or candidate.get("supporting_headlines", [])
+    for article in evidence_rows:
+        publisher = _publisher_key(str(article.get("publisher", "")))
+        article_text = (
+            str(article.get("title", "")) + " " + str(article.get("summary", ""))
+        ).lower()
+        if (
+            publisher == "nasa"
+            and "pump" in article_text
+            and "spacewalk" in article_text
+            and any(term in article_text for term in (
+                "complete", "completed", "successfully install", "installed", "install spare",
+            ))
+        ):
+            return True
+    return False
+
+
 def is_superseded_iss_pump_preparation_candidate(candidate: dict[str, Any]) -> bool:
     """Detect an old pre-EVA plan after the exact NASA completion report is available."""
     topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
@@ -735,6 +760,10 @@ def score_topic_candidates(
             # Kept only during scoring so event-stage checks see all evidence,
             # not just the truncated six-line artifact display.
             "_all_supporting_headlines": supporting,
+            "_current_iss_pump_completion": is_current_iss_pump_completion_candidate({
+                "topic": topic,
+                "_all_supporting_headlines": supporting,
+            }),
         })
 
     # A later, item-level NASA outcome must supersede stale preparation headlines.
@@ -755,18 +784,22 @@ def score_topic_candidates(
                 flush=True,
             )
 
-    # Never serialize the internal full-evidence working set into public output.
-    for item in ranked:
-        item.pop("_all_supporting_headlines", None)
-
+    # When NASA confirms the second pump-replacement spacewalk is complete,
+    # rank that current outcome ahead of older first-spacewalk and preparation
+    # headlines about the same repair sequence.
     ranked.sort(
         key=lambda item: (
+            0 if item.get("_current_iss_pump_completion") else 1,
             -float(item["score"]),
             -int(item["publisher_count"]),
             -int(item["headline_count"]),
             str(item["topic"]).lower(),
         )
     )
+    # Internal working fields must never enter the persisted selection artifact.
+    for item in ranked:
+        item.pop("_all_supporting_headlines", None)
+        item.pop("_current_iss_pump_completion", None)
     return ranked
 
 
