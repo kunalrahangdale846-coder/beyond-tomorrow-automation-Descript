@@ -187,12 +187,12 @@ def is_editorial_roundup(value: str) -> bool:
     # avoids rejecting ordinary reports such as "Topological materials..."
     ranking_cue = re.search(
         r"\b(?:top|best|biggest|greatest|ten|five|twenty|most significant|most important|"
-        r"most notable|most influential|most exciting)\\b",
+        r"most notable|most influential|most exciting)\b",
         text,
     )
     roundup_subject = re.search(
         r"\b(?:stories|discoveries|breakthroughs|advances|innovations|moments|findings|"
-        r"developments|inventions)\\b",
+        r"developments|inventions)\b",
         text,
     )
     return bool(ranking_cue and roundup_subject)
