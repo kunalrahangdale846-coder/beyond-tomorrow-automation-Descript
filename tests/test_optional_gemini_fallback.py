@@ -45,6 +45,41 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "GEMINI_API_KEY is unavailable"):
                 main.generate_script("A researched science topic", [])
 
+    def test_main_uses_primary_and_independent_hbm4e_sources_without_openalex_or_gemini(self):
+        topic = "SK hynix begins mass production of 8-High HBM4E with over 16Gbps speeds"
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            history_path = output_dir / "topic_history.json"
+            with (
+                patch.object(main, "API_KEY", ""),
+                patch.object(main, "REQUESTED_TOPIC", topic),
+                patch.object(main, "OUT", output_dir),
+                patch.object(main, "TOPIC_HISTORY_FILE", history_path),
+                patch.object(main, "research_topic", side_effect=AssertionError(
+                    "OpenAlex must not block the current HBM4E primary-source fallback"
+                )) as research,
+                patch.object(main, "make_genai_client", side_effect=AssertionError(
+                    "Gemini must not be created in quota-free HBM4E production"
+                )),
+                patch.object(main, "record_topic_history"),
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "", "TOPIC_SELECTION_FILE": ""}),
+            ):
+                main.main()
+
+            saved_script = json.loads((output_dir / "script.json").read_text(encoding="utf-8"))
+            saved_metadata = json.loads((output_dir / "video_metadata.json").read_text(encoding="utf-8"))
+
+        research.assert_not_called()
+        self.assertEqual(saved_script["generation_model"],
+                         "SK hynix and Reuters HBM4E source-specific editorial fallback")
+        self.assertEqual(len(saved_script["scenes"]), 7)
+        self.assertEqual(saved_script["narration_word_count"], 99)
+        self.assertEqual(len(saved_script["research_sources"]), 3)
+        self.assertTrue(any("news.skhynix.com" in item["url"] for item in saved_script["research_sources"]))
+        self.assertTrue(any("reuters.com" in item["url"] for item in saved_script["research_sources"]))
+        self.assertEqual(saved_metadata["selected_topic"], topic)
+
     def test_main_builds_linked_source_fallback_without_gemini_key(self):
         topic = "How magnetars produce powerful repeating radio bursts"
         sources = [

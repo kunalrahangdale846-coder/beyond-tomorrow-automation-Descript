@@ -2171,6 +2171,14 @@ def main() -> None:
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
         data = _build_little_red_dots_fallback(topic)
         model = data["generation_model"]
+    elif is_hbm4e_topic(topic):
+        # This current product announcement has authoritative primary and independent
+        # reporting links in the topic-specific editorial fallback. OpenAlex is a
+        # scholarly-paper index and often has no abstracts for just-announced products;
+        # do not make an unavailable academic abstract endpoint block a fully sourced news short.
+        print(f"Using SK hynix primary-source and Reuters HBM4E editorial storyboard: {topic}", flush=True)
+        data = _build_hbm4e_fallback(topic)
+        model = data["generation_model"]
     else:
         print(f"Researching current science/technology topic with OpenAlex: {topic}", flush=True)
         grounded = None
