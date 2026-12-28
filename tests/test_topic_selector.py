@@ -134,6 +134,44 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(len(ranked[0]["supporting_headlines"]), 6)
         self.assertNotIn("_all_supporting_headlines", ranked[0])
 
+    def test_prep_cluster_is_retitled_when_nasa_completion_is_in_its_supporting_evidence(self) -> None:
+        completion_title = "Astronauts Complete Second Spacewalk for Pump Module Replacement"
+        headlines = [
+            article(0, completion_title, "NASA (.gov)", 1),
+            article(
+                1,
+                "Second Spacewalk Begins to Replace Failed Pump Module",
+                "NASA",
+                3,
+            ),
+            article(
+                2,
+                "Astronauts prepare for thermal repair spacewalk at ISS",
+                "Phys.org",
+                4,
+            ),
+        ]
+        headlines[0]["url"] = (
+            "https://news.google.com/rss/articles/nasa-completion-report"
+        )
+        headlines[0]["summary"] = (
+            "Astronauts complete the second spacewalk and install the spare pump module."
+        )
+        headlines[1]["summary"] = (
+            "NASA astronauts continued replacing the failed external cooling-loop pump module."
+        )
+        ranked = score_topic_candidates(
+            [{
+                "topic": "Astronauts Prep for Spacewalk to Continue Thermal Repairs",
+                "headline_ids": [0, 1, 2],
+            }],
+            headlines,
+            [],
+            now=NOW,
+        )
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["topic"], completion_title)
+
     def test_nasa_second_spacewalk_completion_outranks_older_first_spacewalk_coverage(self) -> None:
         headlines = [
             article(0, "Astronauts Complete Second Spacewalk for Pump Module Replacement", "NASA", 1),
