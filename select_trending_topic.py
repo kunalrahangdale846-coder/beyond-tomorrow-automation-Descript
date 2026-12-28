@@ -105,7 +105,7 @@ def _write_no_selection_report(reason: str) -> None:
         with open(summary_path, "a", encoding="utf-8") as handle:
             handle.write(
                 "# Beyond Tomorrow — No topic selected" + chr(10) + chr(10)
-                + "No current story met the independent-source and freshness requirements. "
+                + "No current science or technology story met the independent-source and freshness requirements. "
                 + "No video, TTS or YouTube upload was started." + chr(10) + chr(10)
                 + f"Reason: {reason}" + chr(10)
             )

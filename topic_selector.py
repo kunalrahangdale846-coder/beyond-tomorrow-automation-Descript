@@ -52,7 +52,13 @@ TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
     "arstechnica", "the conversation", "national geographic", "wired",
     "techcrunch", "the verge", "the register", "tom's hardware", "zdnet",
     "engadget", "venturebeat", "bloomberg", "financial times", "techradar",
-    "semi analysis",
+    "semi analysis", "semi analysis", "semiconductor engineering", "ee times",
+    "electronic design", "digitimes", "anandtech", "techspot", "wccftech",
+    "the robot report", "robotics 24/7", "interesting engineering",
+    "stat news", "stat", "biospace", "fierce biotech", "endpoints news",
+    "medical xpress", "nature medicine", "cell press", "gene therapy network",
+    "mit news", "mit technology review", "spectrum", "ieee",
+    "new atlas", "quanta magazine", "the scientist", "phys.org",
 )
 
 PROMOTIONAL_PUBLISHER_MARKERS = (
@@ -624,6 +630,12 @@ def score_topic_candidates(
             f"directly matching={len(supporting)} | "
             f"independent publishers={len(independent_publishers)} | "
             f"trusted publishers={len(trusted_publishers)}",
+            flush=True,
+        )
+        print(
+            "TOPIC PUBLISHER AUDIT: "
+            f"independent={sorted(independent_publishers)} | "
+            f"trusted={sorted(trusted_publishers)}",
             flush=True,
         )
         if (

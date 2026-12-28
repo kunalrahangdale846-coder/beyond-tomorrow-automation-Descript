@@ -74,7 +74,7 @@ jobs:
       - name: Fail visibly when no qualifying topic is available
         if: steps.select.outputs.topic == ''
         run: |
-          echo "::error title=No qualified science topic::The selector found no topic meeting the current evidence and freshness rules. No video was generated. Review the topic-selection artifact or retry when fresh coverage is available."
+          echo "::error title=No qualified science or technology topic::The selector found no topic meeting the current evidence and freshness rules. No video was generated. Review the topic-selection artifact or retry when fresh coverage is available."
           exit 1
 
   generate-video:

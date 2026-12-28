@@ -14,6 +14,7 @@ from topic_selector import (
     informative_tokens,
     classify_topic_area,
     SCIENCE_FEEDS,
+    _publisher_is_trusted_independent,
 )
 
 
@@ -199,6 +200,16 @@ class TopicScoringTests(unittest.TestCase):
             "headline_ids": [0, 1, 2],
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
+
+    def test_trusted_publisher_allowlist_includes_technology_and_biomedical_press(self) -> None:
+        for publisher in (
+            "The Robot Report", "Tom's Hardware", "Semiconductor Engineering",
+            "STAT News", "Fierce Biotech", "MIT Technology Review",
+        ):
+            with self.subTest(publisher=publisher):
+                self.assertTrue(_publisher_is_trusted_independent(
+                    publisher, "new developments in robotics and technology"
+                ))
 
     def test_channel_topics_cover_both_science_and_frontier_technology(self) -> None:
         feed_names = {name for name, _query in SCIENCE_FEEDS}
