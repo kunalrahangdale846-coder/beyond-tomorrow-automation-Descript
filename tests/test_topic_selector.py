@@ -134,6 +134,31 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(len(ranked[0]["supporting_headlines"]), 6)
         self.assertNotIn("_all_supporting_headlines", ranked[0])
 
+    def test_nasa_second_spacewalk_completion_outranks_older_first_spacewalk_coverage(self) -> None:
+        headlines = [
+            article(0, "Astronauts Complete Second Spacewalk for Pump Module Replacement", "NASA", 1),
+            article(1, "Astronauts install spare pump after second ISS spacewalk", "Reuters", 2),
+            article(2, "NASA astronauts complete pump replacement spacewalk", "BBC", 3),
+            article(3, "Astronauts Complete First Spacewalk for Thermal Repairs", "NASA", 60),
+            article(4, "BBC reports crew finish first ISS thermal-repair spacewalk", "BBC", 61),
+            article(5, "First station repair spacewalk completes thermal work", "Phys.org", 62),
+        ]
+        candidates = [
+            {
+                "topic": "Astronauts Complete First Spacewalk for Thermal Repairs",
+                "headline_ids": [3, 4, 5],
+            },
+            {
+                "topic": "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+                "headline_ids": [0, 1, 2],
+            },
+        ]
+        ranked = score_topic_candidates(candidates, headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 2)
+        self.assertIn("Complete Second Spacewalk", ranked[0]["topic"])
+        self.assertNotIn("_current_iss_pump_completion", ranked[0])
+        self.assertNotIn("_all_supporting_headlines", ranked[0])
+
     def test_preparation_topic_remains_when_no_authoritative_completion_evidence_exists(self) -> None:
         headlines = [
             article(0, "Astronauts Prep for Spacewalk to Continue Thermal Repairs", "NASA", 1),
