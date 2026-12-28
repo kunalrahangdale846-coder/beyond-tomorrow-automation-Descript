@@ -75,6 +75,11 @@ _CLOUDFLARE_MODEL_DISABLED_REASONS: dict[str, str] = {}
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
 CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
 _CF_IMAGE_DISABLED_REASON = ""
+# Reserve the shared Cloudflare Workers AI free daily allocation for only a
+# couple of high-value hero visuals. Stock/source footage is always searched
+# first; a 429 disables Cloudflare for the rest of this run.
+CLOUDFLARE_IMAGE_MAX_PER_RUN = max(0, int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "2")))
+_CF_IMAGE_GENERATION_ATTEMPTS = 0
 SHOT_TRANSITION = 0.30
 SCENE_TRANSITION = 0.35
 CREDITS: list[dict[str, str]] = []
@@ -1348,8 +1353,15 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return None
 
 def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate a portrait editorial science illustration with Cloudflare FLUX.1 Schnell."""
-    global _CF_IMAGE_DISABLED_REASON
+    """Generate one of a tightly capped number of portrait FLUX hero images."""
+    global _CF_IMAGE_DISABLED_REASON, _CF_IMAGE_GENERATION_ATTEMPTS
+    if _CF_IMAGE_GENERATION_ATTEMPTS >= CLOUDFLARE_IMAGE_MAX_PER_RUN:
+        print(
+            f"Cloudflare FLUX image skipped: per-run cap "
+            f"{CLOUDFLARE_IMAGE_MAX_PER_RUN} reached; preserving daily neuron budget.",
+            flush=True,
+        )
+        return None
     if (
         not CLOUDFLARE_ACCOUNT_ID
         or not CLOUDFLARE_API_TOKEN
@@ -1363,6 +1375,7 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return path
 
     detailed_prompt = cinematic_image_prompt(prompt)[:2000]
+    _CF_IMAGE_GENERATION_ATTEMPTS += 1
     try:
         print(
             f"Cloudflare FLUX image request started: scene={scene_no}, shot={shot_no}, "
@@ -4067,17 +4080,6 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Nano Banana Pro image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
 
-    # Daily-budget mode prioritises the Cloudflare FLUX image endpoint before
-    # broad stock searches. This prevents unrelated stock results from winning
-    # while still subjecting every generated image to the same narration QA.
-    if not ENABLE_NANO_BANANA:
-        generated_image = cloudflare_image(prompt, scene_no, shot_no)
-        if generated_image:
-            if visual_matches_narration(generated_image, shot, scene_no, shot_no):
-                return generated_image, "image"
-            print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
-            discard_visual(generated_image)
-
     for query in queries[:3]:
         path = openverse_image(query, scene_no, shot_no)
         if path:
@@ -4100,15 +4102,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # If Nano Banana Pro was explicitly enabled but unavailable, retain FLUX
-    # as the final generated-image fallback after the licensed-source searches.
-    if ENABLE_NANO_BANANA:
-        generated_image = cloudflare_image(prompt, scene_no, shot_no)
-        if generated_image:
-            if visual_matches_narration(generated_image, shot, scene_no, shot_no):
-                return generated_image, "image"
-            print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
-            discard_visual(generated_image)
+    # Use the limited Cloudflare image allowance only after every approved
+    # source-library route has been tried. The per-run cap prevents 14 shots
+    # from consuming the daily allocation; quota exhaustion opens a circuit
+    # breaker and the remaining scenes continue with verified sources only.
+    generated_image = cloudflare_image(prompt, scene_no, shot_no)
+    if generated_image:
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
 
 
     raise RuntimeError(

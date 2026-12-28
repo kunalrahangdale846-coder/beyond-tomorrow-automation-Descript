@@ -53,6 +53,16 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             },
         }
 
+    def test_cloudflare_image_budget_cap_prevents_additional_generation(self):
+        with (
+            patch.object(render_video, "CLOUDFLARE_IMAGE_MAX_PER_RUN", 0),
+            patch.object(render_video, "_CF_IMAGE_GENERATION_ATTEMPTS", 0),
+            patch("render_video.cloudflare_post_with_retry") as post,
+        ):
+            result = render_video.cloudflare_image("AI chiplet packaging", 1, 1)
+        self.assertIsNone(result)
+        post.assert_not_called()
+
     def test_cloudflare_quota_and_gemini_timeout_together_still_allow_verified_local_source(self):
         credit = {
             "type": "Pixabay stock image",
