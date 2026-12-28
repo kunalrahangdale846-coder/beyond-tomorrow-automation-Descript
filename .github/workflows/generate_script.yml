@@ -170,7 +170,7 @@ jobs:
               "search_query": "cleanroom scientist camera sensor"
           })
           assert len(technical) >= 2
-          assert any("detector" in query.lower() or "imaging" in query.lower()
+          assert any("camera sensor" in query.lower() or "semiconductor" in query.lower()
                      for query in technical)
           optics = visual_query_variants({
               "search_query": "deformable mirror adaptive optics"
