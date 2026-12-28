@@ -45,6 +45,8 @@ from render_video import (
     is_mission_control_virtual_tour_mismatch,
     pixabay_video,
     validate_cinematic_motion_coverage,
+    iss_visual_metadata_rejection_reason,
+    select_thumbnail_visual,
 )
 
 
@@ -1433,6 +1435,109 @@ class VisualSearchTests(unittest.TestCase):
                 clip, {"narration": "An astronaut works outside the ISS."}
             ))
 
+    def test_hard_rejects_apollo_13_capsule_recovery_for_iss_eva(self):
+        candidate = Path("pixabay_image_scene_07_shot_01.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "Pixabay stock image",
+            "source": "Pixabay",
+            "creator": "WikiImages",
+            "source_url": "https://pixabay.com/photos/apollo-13-landing-module-60613/",
+            "notes": "Asset title: Apollo 13 landing module recovered at sea.",
+        }
+        shot = {
+            "narration": "NASA plans a third spacewalk to finish the ISS pump installation.",
+            "search_query": "ISS external cooling pump module astronaut spacewalk",
+        }
+        with patch("render_video._CURRENT_TOPIC", "Astronauts complete ISS pump module spacewalk"), \
+             patch("render_video.CREDITS", [credit]):
+            reason = iss_visual_metadata_rejection_reason(candidate, shot)
+        self.assertIn("Apollo/capsule", reason)
+
+    def test_hard_rejects_earth_observation_window_portrait_for_external_eva(self):
+        candidate = Path("nasa_image_scene_07_shot_02.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "NASA image",
+            "source": "NASA Image and Video Library",
+            "creator": "MSFC",
+            "source_url": "https://images.nasa.gov/details/0201919",
+            "notes": (
+                "NASA library title: International Space Station (ISS). "
+                "Astronaut Michael J. Bloomfield looks through the Earth observation window "
+                "in the Destiny laboratory."
+            ),
+        }
+        shot = {
+            "narration": "Astronauts conduct a spacewalk outside the ISS.",
+            "search_query": "ISS astronaut external spacewalk",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"), \
+             patch("render_video.CREDITS", [credit]):
+            reason = iss_visual_metadata_rejection_reason(candidate, shot)
+        self.assertIn("window-view", reason)
+
+    def test_allows_item_attributed_iss_eva_image_for_external_spacewalk(self):
+        candidate = Path("openverse_image_scene_02_shot_02.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "Openverse openly licensed image",
+            "source": "Openverse / rawpixel",
+            "creator": "NASA",
+            "source_url": "https://www.rawpixel.com/image/440786/free-photo-image-astronaut-anchor-construction",
+            "notes": "Asset title: NASA astronaut Garrett Reisman during EVA 1. Original from NASA.",
+        }
+        shot = {
+            "narration": "A NASA astronaut works on the ISS truss during an EVA.",
+            "search_query": "International Space Station astronaut EVA Canadarm2 truss",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"), \
+             patch("render_video.CREDITS", [credit]):
+            self.assertEqual(iss_visual_metadata_rejection_reason(candidate, shot), "")
+
+    def test_thumbnail_selector_ignores_apollo_and_window_images_and_chooses_early_eva_photo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "assets"
+            assets.mkdir()
+            for name in ("pixabay_apollo.jpg", "openverse_eva.jpg", "nasa_window.jpg"):
+                Image.new("RGB", (1200, 800), (70, 100, 130)).save(assets / name, "JPEG")
+            scenes = [
+                {"scene_no": 1, "shots": [{"asset": "assets/pixabay_apollo.jpg", "kind": "image"}]},
+                {"scene_no": 2, "shots": [{"asset": "assets/openverse_eva.jpg", "kind": "image"}]},
+                {"scene_no": 4, "shots": [{"asset": "assets/nasa_window.jpg", "kind": "image"}]},
+            ]
+            credits = [
+                {
+                    "filename": "pixabay_apollo.jpg", "type": "Pixabay stock image",
+                    "source": "Pixabay", "creator": "WikiImages",
+                    "source_url": "https://pixabay.com/photos/apollo-13-landing-module-60613/",
+                    "notes": "Apollo 13 landing module recovered at sea.",
+                },
+                {
+                    "filename": "openverse_eva.jpg", "type": "Openverse openly licensed image",
+                    "source": "Openverse", "creator": "NASA",
+                    "source_url": "https://example.org/astronaut-eva",
+                    "notes": "NASA astronaut Garrett Reisman during EVA 1, outside the ISS truss.",
+                },
+                {
+                    "filename": "nasa_window.jpg", "type": "NASA image",
+                    "source": "NASA Image and Video Library", "creator": "MSFC",
+                    "source_url": "https://images.nasa.gov/details/0201919",
+                    "notes": "Earth observation window in the Destiny laboratory.",
+                },
+            ]
+            with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"):
+                selected = select_thumbnail_visual(scenes, credits, root)
+            self.assertIsNotNone(selected)
+            self.assertEqual(selected.name, "openverse_eva.jpg")
+
+    def test_pixabay_image_credit_uses_selected_hit_tags_not_stale_outer_loop_tags(self):
+        import inspect
+        source = inspect.getsource(render_video.pixabay_image)
+        self.assertIn("item_tags = str(item.get(\"tags\", \"\"))", source)
+        self.assertIn("item.get('tags', '')", source)
+
     def test_visual_labels_distinguish_live_archive_animation_and_reconstruction(self):
         animation = visual_label_for_asset(
             Path("iss_archive_spacewalk90_animation_scene_07_shot_02.mp4"),
@@ -1451,6 +1556,16 @@ class VisualSearchTests(unittest.TestCase):
         )
         self.assertEqual(animation, "NASA ANIMATION")
         self.assertEqual(archive, "HISTORICAL ARCHIVE • CONTEXT ONLY")
+        metadata_label = visual_label_for_asset(
+            Path("iss_archive_spacewalk41_action_cam_scene_01_shot_01.mp4"),
+            {
+                "type": "Wikimedia Commons NASA ISS archival video",
+                "source": "Wikimedia Commons",
+                "notes": "From a different historical EVA. Contextual archive B-roll only; not the December 2026 event.",
+            },
+            "primary",
+        )
+        self.assertEqual(metadata_label, "HISTORICAL ARCHIVE • CONTEXT ONLY")
         self.assertEqual(reconstruction, "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL")
 
     def test_visual_quota_failure_uses_local_source_gate_without_retries(self):
