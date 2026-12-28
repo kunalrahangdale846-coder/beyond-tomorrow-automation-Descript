@@ -9,6 +9,8 @@ import render_video
 class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_MODEL_DISABLED_REASONS.clear()
 
     async def test_exhausted_cloudflare_quota_switches_to_edge_once(self):
         quota_error = render_video.AIProviderUnavailable(
@@ -16,6 +18,8 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
             "you have used up your daily free allocation of 10,000 neurons"
         )
         with (
+            patch.object(render_video, "CLOUDFLARE_ACCOUNT_ID", "test-account"),
+            patch.object(render_video, "CLOUDFLARE_API_TOKEN", "test-token"),
             patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
             patch("render_video._create_cloudflare_voice", side_effect=quota_error) as cloudflare,
             patch(
@@ -86,6 +90,8 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_quota_cloudflare_errors_are_not_silently_hidden(self):
         with (
+            patch.object(render_video, "CLOUDFLARE_ACCOUNT_ID", "test-account"),
+            patch.object(render_video, "CLOUDFLARE_API_TOKEN", "test-token"),
             patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
             patch(
                 "render_video._create_cloudflare_voice",

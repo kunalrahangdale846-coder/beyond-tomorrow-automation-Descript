@@ -155,7 +155,11 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
 
     def test_create_voice_switches_to_edge_once_for_all_remaining_scenes(self):
         render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
+        account, token = self.cloudflare_credentials()
         with (
+            account,
+            token,
             patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
             patch(
                 "render_video._create_cloudflare_voice",
@@ -193,6 +197,8 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
             render_video, "ENABLE_AI_IMAGES", True
         ), patch.object(
             render_video, "ENABLE_NANO_BANANA", True
+        ), patch.object(
+            render_video, "_AI_DISABLED_REASON", ""
         ), patch.object(
             render_video._SESSION, "post", side_effect=requests.Timeout("read operation timed out")
         ) as post:
