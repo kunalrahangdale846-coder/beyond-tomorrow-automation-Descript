@@ -430,8 +430,14 @@ class VisualSearchTests(unittest.TestCase):
         )
         self.assertGreaterEqual(local_visual_quality_score([frame]), 0.42)
 
-    def test_local_source_gate_rejects_video_when_semantic_review_is_offline(self):
+    def test_local_source_gate_rejects_unverified_video_when_semantic_review_is_offline(self):
         credit = self._pixabay_video_credit()
+        credit.update({
+            "type": "NASA video",
+            "source": "NASA Image and Video Library",
+            "source_url": "https://images.nasa.gov/details/nasa-video-123",
+            "license": "NASA Media Usage Guidelines",
+        })
         with patch("render_video.CREDITS", [credit]), patch(
             "render_video._VISION_DISABLED_REASON", "Gemini review unavailable"
         ), patch("render_video.local_source_relevance_score", return_value=4), patch(
