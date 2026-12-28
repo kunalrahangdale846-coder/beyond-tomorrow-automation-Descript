@@ -2911,11 +2911,22 @@ def validate_visual_asset_policy(
             and license_text
         ):
             source_linked_names.add(filename)
+        elif is_verified_pixabay_credit(item):
+            # Pixabay assets are admitted only after the downloader has already
+            # verified the canonical item page, named creator and content licence.
+            source_linked_names.add(filename)
 
-    if len(source_linked_names) < 9:
+    # Standard edits contain 14 visual beats and historically require at least
+    # 9 independently attributed source visuals. Adaptive edits contain fewer
+    # beats, so scale the same 9/14 evidence ratio rather than applying an
+    # impossible fixed count to an 8-beat edit.
+    minimum_source_visuals = math.ceil(len(names) * 9 / 14)
+    if len(source_linked_names) < minimum_source_visuals:
         return (
-            "ISS reconstruction fallback requires at least 9 independently attributed NASA/"
-            "Wikimedia/Openverse visuals; found "
+            "ISS reconstruction fallback requires at least "
+            f"{minimum_source_visuals} independently attributed NASA/Wikimedia/"
+            "Openverse/verified-Pixabay visuals for "
+            f"{len(names)} visual beats; found "
             f"{len(source_linked_names)}. Refusing a mostly synthetic slideshow."
         )
 
