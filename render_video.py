@@ -812,8 +812,9 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             image_id = str(item.get("id", "")).strip()
             if not image_id or image_id in _PIXABAY_IMAGE_IDS_USED:
                 continue
-            tags = str(item.get("tags", ""))
-            relevance = pixabay_tag_match_score(query, tags)
+            # Preserve the tag string belonging to this specific Pixabay item.
+            item_tags = str(item.get("tags", ""))
+            relevance = pixabay_tag_match_score(query, item_tags)
             width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
             height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
             if relevance < 2 or min(width, height) < 640:
@@ -3414,12 +3415,129 @@ def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> di
     return normalize_visual_qa_verdict(raw)
 
 
+def iss_visual_metadata_rejection_reason(
+    path: Path, shot: dict, credit: dict[str, Any] | None = None
+) -> str:
+    """Hard-reject known non-EVA subjects before semantic image review."""
+    if not is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        return ""
+    requested = " ".join(str(shot.get(k, "")) for k in (
+        "search_query", "visual_prompt", "narration"
+    )).lower()
+    if not any(term in requested for term in (
+        "spacewalk", "space walk", "eva", "pump", "cooling",
+        "truss", "external", "outside", "astronaut",
+    )):
+        return ""
+    if credit is None:
+        credit = next((item for item in CREDITS if item.get("filename") == path.name), None)
+    if not credit:
+        return ""
+    notes = re.split(
+        r"Pixabay API tags:", str(credit.get("notes", "")), flags=re.IGNORECASE
+    )[0]
+    metadata = " ".join([
+        str(credit.get("type", "")), str(credit.get("source", "")),
+        str(credit.get("source_url", "")), notes,
+    ]).lower()
+    if any(term in metadata for term in (
+        "apollo 13", "apollo-13", "landing module", "command module",
+        "capsule recovery", "capsule being recovered", "splashdown", "ocean recovery",
+    )):
+        return "Apollo/capsule landing or recovery imagery cannot illustrate an ISS exterior EVA."
+    if any(term in metadata for term in (
+        "earth observation window", "observation window", "destiny laboratory",
+        "looks through the earth", "inside the laboratory", "station interior portrait",
+    )):
+        return "Interior/window-view imagery cannot illustrate an exterior ISS spacewalk."
+    return ""
+
+
+def select_thumbnail_visual(
+    scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    assets_root: Path,
+) -> Path | None:
+    """Choose an item-attributed ISS/EVA image from the opening scenes."""
+    by_name = {
+        str(item.get("filename", "")): item
+        for item in credits if isinstance(item, dict) and item.get("filename")
+    }
+    candidates: list[tuple[float, Path]] = []
+    for scene in scenes:
+        try:
+            scene_no = int(scene.get("scene_no", 0))
+        except (TypeError, ValueError):
+            continue
+        if scene_no < 1 or scene_no > 3:
+            continue
+        for shot in scene.get("shots", []):
+            relative = Path(str(shot.get("asset", "")))
+            if relative.is_absolute() or ".." in relative.parts:
+                continue
+            path = assets_root / relative
+            if path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"} or not path.is_file():
+                continue
+            credit = by_name.get(path.name, {})
+            rejection = iss_visual_metadata_rejection_reason(
+                path,
+                {
+                    "search_query": "ISS astronaut EVA spacewalk outside station truss",
+                    "visual_prompt": "Exterior ISS astronaut performing a spacewalk",
+                    "narration": "An astronaut works outside the International Space Station.",
+                },
+                credit=credit,
+            )
+            if rejection:
+                print(f"THUMBNAIL CANDIDATE REJECTED: {path.name}: {rejection}", flush=True)
+                continue
+            metadata = " ".join(
+                str(credit.get(k, ""))
+                for k in ("type", "source", "creator", "source_url", "notes")
+            ).lower()
+            metadata = re.split(r"Pixabay API tags:", metadata, flags=re.IGNORECASE)[0]
+            tokens = set(re.findall(r"[a-z0-9]+", metadata))
+            eva = "eva" in tokens or "spacewalk" in metadata or "space walk" in metadata
+            astronaut = "astronaut" in tokens
+            station = "iss" in tokens or "space station" in metadata
+            score = (
+                5 * int(eva) + 3 * int(astronaut) + 2 * int(station)
+                + 2 * int(str(credit.get("creator", "")).lower() == "nasa")
+                + int("nasa" in str(credit.get("source", "")).lower())
+            )
+            if score < 5:
+                continue
+            try:
+                with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 640:
+                        continue
+            except Exception:
+                continue
+            score += min(width * height / 2_000_000, 2.0)
+            score -= max(0, scene_no - 1) * 0.2
+            candidates.append((score, path))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    print(f"THUMBNAIL SOURCE SELECTED: {candidates[0][1].name}", flush=True)
+    return candidates[0][1]
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Review the portrait-visible crop at four points; every moving frame must match."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
     frames: list[Image.Image] = []
     is_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
     try:
+        metadata_rejection = iss_visual_metadata_rejection_reason(path, shot)
+        if metadata_rejection:
+            print(
+                f"VISUAL QA HARD REJECT scene {scene_no} shot {shot_no}: "
+                f"{metadata_rejection} Source={path.name}",
+                flush=True,
+            )
+            return False
         if is_mission_control_virtual_tour_mismatch(path, shot):
             print(
                 f"VISUAL QA REJECT scene {scene_no} shot {shot_no}: "
@@ -3516,6 +3634,12 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
             "relevance and visual_quality >= 0.58 in every frame.\n"
+            "For ISS spacewalk/EVA/pump shots, require a visibly external astronaut, ISS truss, or "
+            "exterior station hardware. Reject Apollo 13, command/landing-module recovery, splashdown, "
+            "capsule recovery, shuttle landing, interior station portraits, astronauts looking through "
+            "Earth-observation windows, and Earth views through station windows. NASA branding or a space "
+            "setting alone is not a relevance match. A pump-replacement shot must show exterior ISS EVA "
+            "activity or actual station pump/hardware, not merely any spacecraft or person in space. "
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
@@ -5161,7 +5285,11 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
     filename = visual.name.lower()
     if "animation" in filename or "animation" in metadata:
         return "NASA ANIMATION" if "nasa" in metadata or "spacewalk" in filename else "ANIMATION"
-    if visual_role == "contextual_archive":
+    archive_metadata = any(term in metadata for term in (
+        "contextual archive b-roll only", "different historical eva",
+        "not the december 2026", "historical archive",
+    ))
+    if visual_role == "contextual_archive" or archive_metadata:
         return "HISTORICAL ARCHIVE • CONTEXT ONLY"
     if "reconstruction" in metadata or filename.startswith("original_scene_"):
         return "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL"
@@ -5614,7 +5742,7 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
 
     draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(16, 31, 60, 235), outline=(139, 92, 246, 220), width=2)
     draw.text(
-        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
+        (95, 625), "SCIENCE SHORT  •  WATCH THE EVIDENCE",
         font=font(20, True), fill=(255, 255, 255, 255),
     )
     draw.line((72, 690, 270, 690), fill=(37, 99, 235, 255), width=5)
@@ -5777,37 +5905,39 @@ async def main() -> None:
         )
 
     if first_visual is None:
-        # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
-        # when NASA or Commons imagery was successfully found.
-        for pattern in (
-            # First try scene one's own relevant image so an unrelated later asset
-            # cannot become the video thumbnail.
-            "ai_scene_01_shot_01.png",
-            # Prefer the actual first QSO1 NASA observation for this specific film.
-            "nasa_curated_scene_01_shot_01.jpg",
-            "nasa_curated_scene_*.jpg",
-            # Prefer a real NASA photograph over text-heavy archive diagrams.
-            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
-            "commons_scene_01_shot_*.jpg",
-            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
-            "preview_frame_nasa_scene_01_shot_*.jpg",
-            "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
-            "original_scene_01_shot_*.jpg",
-            "original_scene_*.jpg",
-        ):
-            candidates = sorted(
-                ASSETS.glob(pattern),
-                key=lambda item: item.stat().st_size,
-                reverse=True,
-            )
-            if candidates:
-                first_visual = candidates[0]
-                break
+        first_visual = select_thumbnail_visual(REMOTION_SCENES, CREDITS, OUT)
         if first_visual is None:
-            video_candidates = sorted(ASSETS.glob("*.mp4"))
-            if not video_candidates:
-                raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
-            first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
+            # Use a frame from an accepted early-scene moving shot, never a
+            # random still from a later scene.
+            for scene in sorted(REMOTION_SCENES, key=lambda item: int(item.get("scene_no", 999))):
+                if int(scene.get("scene_no", 999)) > 3:
+                    continue
+                for shot in scene.get("shots", []):
+                    if shot.get("kind") != "video":
+                        continue
+                    relative = Path(str(shot.get("asset", "")))
+                    if relative.is_absolute() or ".." in relative.parts:
+                        continue
+                    source = OUT / relative
+                    credit = next((item for item in CREDITS if item.get("filename") == source.name), {})
+                    if iss_visual_metadata_rejection_reason(
+                        source,
+                        {
+                            "search_query": "ISS astronaut EVA spacewalk outside station truss",
+                            "visual_prompt": "Exterior ISS astronaut performing a spacewalk",
+                            "narration": "An astronaut works outside the International Space Station.",
+                        },
+                        credit=credit,
+                    ):
+                        continue
+                    first_visual = extract_video_still(source, "thumbnail_source")
+                    break
+                if first_visual is not None:
+                    break
+        if first_visual is None:
+            raise RuntimeError(
+                "No relevant early-scene ISS/EVA visual passed the thumbnail source gate."
+            )
 
     total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
     music = make_ambient_bed(total_voice_seconds)
