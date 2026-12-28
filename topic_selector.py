@@ -508,7 +508,11 @@ def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]
         topic = str(candidate.get("topic", "")).lower()
         if not ("spacewalk" in topic and "pump" in topic):
             continue
-        for article in candidate.get("supporting_headlines", []):
+        # Use the complete evidence set here. "supporting_headlines" is only
+        # the six most recent rows written to the decision artifact; the NASA
+        # completion report can fall just outside that display window.
+        evidence_rows = candidate.get("_all_supporting_headlines") or candidate.get("supporting_headlines", [])
+        for article in evidence_rows:
             url = str(article.get("url", "")).strip().rstrip("/")
             publisher = _publisher_key(str(article.get("publisher", "")))
             if publisher == "nasa" and url == NASA_ISS_PUMP_COMPLETION_URL.rstrip("/"):
@@ -521,7 +525,10 @@ def is_superseded_iss_pump_preparation_candidate(candidate: dict[str, Any]) -> b
     topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
     evidence = " ".join(
         str(item.get("title", "")) + " " + str(item.get("summary", ""))
-        for item in candidate.get("supporting_headlines", [])
+        for item in (
+            candidate.get("_all_supporting_headlines")
+            or candidate.get("supporting_headlines", [])
+        )
         if isinstance(item, dict)
     ).lower()
     event_context = topic + " " + evidence
@@ -706,6 +713,9 @@ def score_topic_candidates(
             "feed_count": len(feeds),
             "mean_age_hours": round(mean_age, 1),
             "supporting_headlines": selected_headlines[:6],
+            # Kept only during scoring so event-stage checks see all evidence,
+            # not just the truncated six-line artifact display.
+            "_all_supporting_headlines": supporting,
         })
 
     # A later, item-level NASA outcome must supersede stale preparation headlines.
@@ -725,6 +735,10 @@ def score_topic_candidates(
                 "report confirms the spare pump was installed.",
                 flush=True,
             )
+
+    # Never serialize the internal full-evidence working set into public output.
+    for item in ranked:
+        item.pop("_all_supporting_headlines", None)
 
     ranked.sort(
         key=lambda item: (
