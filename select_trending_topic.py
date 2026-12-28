@@ -143,6 +143,7 @@ def main() -> None:
             str(decision["selected_at"]).replace("Z", "+00:00")
         ),
         mode="automatic",
+        science_area=decision.get("science_area"),
     )
 
     report = {

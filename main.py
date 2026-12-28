@@ -1057,8 +1057,12 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
     return f"""
-You are the science documentary writer and storyboard director for Beyond Tomorrow.
-Create one original, accurate, highly engaging vertical science documentary short.
+You are the science AND technology documentary writer and storyboard director for Beyond Tomorrow.
+The channel covers the full world of current science and technology: artificial intelligence,
+semiconductors and computing, robotics, cybersecurity, consumer technology, biotechnology,
+medicine, quantum science, physics, energy, climate, astronomy, space exploration and other
+important discoveries. Do not default to NASA or space unless that is the selected story.
+Create one original, accurate, visually specific, highly engaging vertical documentary short.
 
 TOPIC: {topic}
 TARGET LENGTH: {MIN_WORDS}-{MAX_WORDS} spoken words.
@@ -1074,6 +1078,11 @@ STORY RULES:
   caveat or uncertainty, memorable takeaway and subtle follow invitation.
 - Distinguish established evidence from theory, speculation and future possibility.
 - Do not state a paper proves more than its abstract supports.
+- When the selected topic is current news, use the newest independently reported event status in
+  the research pack. Compare the article publication date with the date the event happened.
+  Never reuse an older mission or product-status fallback for a newer headline.
+- Do not say a device, chip, mission, result or product has shipped, launched, been installed,
+  or entered mass production unless the research pack directly supports that exact status.
 - Each factual scene must include a fact_note and the relevant source title/URL.
 - Do not invent statistics, dates, scientists, experiments or quotations.
 - Total spoken narration must be {MIN_WORDS}-{MAX_WORDS} words.
@@ -1084,8 +1093,13 @@ STORY RULES:
 - Make both shots in each scene visually different: change framing, subject, setting,
   camera angle, scale or visual event. Do not repeat the same prompt with synonyms.
 - CRITICAL VISUAL MATCH: every shot must illustrate the exact spoken sentence or a specific
-  concrete noun/action in that scene's narration. Do not use generic space, laboratory,
-  scientist, rocket or telescope footage unless that exact subject is being discussed.
+  concrete noun/action in that scene's narration. The viewer must be able to see the thing being
+  described while hearing that line. Do not use generic space, laboratory, scientist, rocket,
+  telescope, circuit-board, computer or robot footage unless that exact subject is being discussed.
+- For technology: show the named class of chip, device, robot, interface, material or process;
+  do not replace a specific HBM stack with a generic gaming GPU, or a specific robot with a
+  random factory arm. Use a clearly identified conceptual reconstruction only when a real image
+  cannot show the mechanism, and never present that reconstruction as real footage.
 - For each scene, identify its key visual subject and action from the narration first.
   Both search queries must stay tightly tied to that scene-specific subject/action;
   do not pad every query with the overall video topic.
@@ -1708,8 +1722,8 @@ def main() -> None:
             print(f"Using supplied topic: {topic}", flush=True)
         else:
             print(
-                "No topic supplied: scanning six recent science-news feeds, "
-                "scoring independent coverage and freshness, and avoiding recent repeats.",
+                "No topic supplied: scanning multiple current science and technology feeds, "
+                "scoring independent coverage and freshness, and rotating editorial areas.",
                 flush=True,
             )
             topic, trend_headlines, topic_selection = discover_trending_topic(client)
@@ -1721,16 +1735,8 @@ def main() -> None:
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
         data = _build_little_red_dots_fallback(topic)
         model = data["generation_model"]
-    elif is_iss_spacewalk_thermal_topic(topic):
-        print(
-            "Using NASA primary-source spacewalk storyboard; Google grounding is not required "
-            "for this current mission report.",
-            flush=True,
-        )
-        data = _build_iss_spacewalk_thermal_fallback(topic)
-        model = data["generation_model"]
     else:
-        print(f"Researching topic with OpenAlex: {topic}", flush=True)
+        print(f"Researching current science/technology topic with OpenAlex: {topic}", flush=True)
         grounded = None
         try:
             sources = research_topic(topic)
@@ -1825,6 +1831,35 @@ def main() -> None:
                     f"Continuing with {len(scholarly)} linked scholarly records.",
                     flush=True,
                 )
+        current_reporting_sources = []
+        for item in trend_headlines[:6]:
+            summary = re.sub(r"\s+", " ", str(item.get("summary", "")).strip())
+            title = str(item.get("title", "")).strip()
+            url = str(item.get("url", "")).strip()
+            publisher = str(item.get("publisher", "")).strip()
+            published = str(item.get("published", "")).strip()
+            if not (summary and title and publisher and url.startswith("https://")):
+                continue
+            current_reporting_sources.append({
+                "title": f"{publisher} — {title}",
+                "year": published[:4] if len(published) >= 4 else str(datetime.now(timezone.utc).year),
+                "authors": publisher,
+                "type": "recent independent news reporting (headline discovery plus publisher summary; verify primary claims)",
+                "url": url,
+                "abstract": (
+                    f"Publisher: {publisher}. Published: {published}. "
+                    "This is recent reporting supplied to help align the script with the selected "
+                    "current story; it is not a substitute for the linked primary source. "
+                    + summary[:1600]
+                ),
+            })
+        if current_reporting_sources:
+            sources = current_reporting_sources + sources
+            print(
+                f"Added {len(current_reporting_sources)} dated independent reports to the script evidence pack.",
+                flush=True,
+            )
+
         citation_lines = "\n".join(
             f"- {item['title']}: {item['url']}" for item in grounded["sources"]
         )

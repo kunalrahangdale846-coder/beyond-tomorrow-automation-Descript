@@ -102,8 +102,8 @@ const Caption = ({cue, frame}) => {
       pointerEvents: "none",
     }}>
       <div style={{
-        color: white, fontFamily: "Arial, Helvetica, sans-serif", fontSize: 38,
-        fontWeight: 650, lineHeight: 1.16, letterSpacing: -0.35, maxWidth: 880,
+        color: white, fontFamily: "Arial, Helvetica, sans-serif", fontSize: 46,
+        fontWeight: 750, lineHeight: 1.12, letterSpacing: -0.45, maxWidth: 920,
         textAlign: "center",
         textShadow: "0 2px 5px rgba(0,0,0,.98), 0 0 18px rgba(0,0,0,.82)",
       }}>{cue.text}</div>
@@ -176,7 +176,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
           }}>CHAPTER {String(sceneIndex + 1).padStart(2,"0")} / {String(totalScenes).padStart(2,"0")}</div>
           <div style={{
             color: white, fontFamily: "Arial, Helvetica, sans-serif",
-            fontSize: 37, lineHeight: 1.08, fontWeight: 750,
+            fontSize: 42, lineHeight: 1.08, fontWeight: 750,
             letterSpacing: -0.7, maxWidth: 900,
             textShadow: "0 3px 18px rgba(0,0,0,.92)",
           }}>{scene.caption}</div>

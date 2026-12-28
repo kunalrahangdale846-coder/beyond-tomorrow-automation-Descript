@@ -1,8 +1,8 @@
-"""Evidence-scored science trend discovery for Beyond Tomorrow.
+"""Evidence-scored science and technology trend discovery for Beyond Tomorrow.
 
-Google News RSS is used only as a discovery signal. Headline coverage is not
-represented as search volume or proof of a scientific claim; the subsequent
-research step must verify facts against primary sources.
+Google News RSS is a discovery signal, not proof of a scientific claim or a
+measure of search volume. The subsequent research stage verifies important
+claims against primary sources and recent independent reporting.
 """
 from __future__ import annotations
 
@@ -23,17 +23,23 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.3"
+TOPIC_SELECTOR_VERSION = "3.0"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
 SCIENCE_FEEDS: tuple[tuple[str, str], ...] = (
     ("general_science", "science research discovery when:7d"),
-    ("space_astronomy", "(NASA OR ESA OR astronomy OR telescope OR exoplanet) when:7d"),
+    ("space_astronomy", "(NASA OR ESA OR astronomy OR telescope OR exoplanet OR space exploration) when:7d"),
     ("physics_quantum", "(physics OR quantum OR fusion OR particle OR superconductivity) when:7d"),
-    ("climate_energy", "(climate science OR renewable energy OR battery OR solar research) when:7d"),
-    ("life_sciences", "(biology OR genetics OR neuroscience OR medical research) when:7d"),
-    ("frontier_technology", "(robotics OR semiconductor OR materials science OR AI research) when:7d"),
+    ("climate_energy", "(climate science OR renewable energy OR battery OR solar research OR grid storage) when:7d"),
+    ("life_sciences", "(biology OR genetics OR neuroscience OR medical research OR gene editing) when:7d"),
+    ("artificial_intelligence", "(artificial intelligence OR generative AI OR machine learning OR foundation model) when:7d"),
+    ("semiconductors_computing", "(semiconductor OR HBM4 OR AI chip OR GPU OR advanced packaging OR chipmaker) when:7d"),
+    ("robotics_automation", "(robotics OR humanoid robot OR autonomous vehicle OR industrial automation) when:7d"),
+    ("cybersecurity", "(cybersecurity OR cyber attack OR quantum cryptography OR security vulnerability) when:7d"),
+    ("consumer_technology", "(smartphone OR wearable technology OR consumer electronics OR electric vehicle battery) when:7d"),
+    ("materials_energy", "(battery technology OR fusion energy OR solar cell OR materials science OR energy storage) when:7d"),
+    ("frontier_technology", "(robotics OR semiconductor OR materials science OR AI research OR engineering) when:7d"),
 )
 
 TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
@@ -44,6 +50,9 @@ TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
     "new scientist", "phys org", "sciencealert", "live science",
     "space com", "astronomy com", "mit technology review", "ieee spectrum",
     "arstechnica", "the conversation", "national geographic", "wired",
+    "techcrunch", "the verge", "the register", "tom's hardware", "zdnet",
+    "engadget", "venturebeat", "bloomberg", "financial times", "techradar",
+    "semi analysis",
 )
 
 PROMOTIONAL_PUBLISHER_MARKERS = (
@@ -71,7 +80,13 @@ GENERIC_TOPIC_TERMS = {
     "station", "iss", "nasa", "esa", "noaa", "nsf", "nih", "usgs", "nist",
     "webb", "jwst", "telescope", "mars", "moon", "earth", "orbit",
     "operations", "operation", "mission", "missions", "project", "projects",
-    "future", "exploration",
+    "future", "exploration", "artificial", "intelligence", "machine",
+    "learning", "semiconductor", "semiconductors", "chip", "chips",
+    "robot", "robotics", "battery", "batteries", "energy", "cybersecurity",
+    "computing", "computer", "computers", "memory", "gpu", "processor",
+    "processors", "autonomous", "vehicle", "vehicles", "software", "hardware",
+    "model", "models", "data", "cloud", "internet", "network", "networks",
+    "device", "devices", "consumer", "technology", "technologies",
 }
 
 STOP_WORDS = {
@@ -144,6 +159,44 @@ def informative_tokens(value: str) -> set[str]:
     ):
         tokens.update({"extravehicular", "activity", "activities", "spacewalk", "eva"})
     return tokens
+
+
+def classify_topic_area(topic: str, feeds: Iterable[str] = ()) -> str:
+    """Map a story to a durable editorial lane so the channel does not become NASA-only."""
+    text = normalize_text(topic)
+    feed_text = " ".join(normalize_text(item) for item in feeds)
+    combined = f" {text} {feed_text} "
+    has = lambda *terms: any(f" {term} " in combined for term in terms)
+
+    if has("hbm", "hbm4", "hbm4e", "dram", "semiconductor", "semiconductors",
+           "chip", "chips", "gpu", "processor", "processors", "chiplet", "wafer",
+           "advanced packaging", "semiconductors computing"):
+        return "chips_computing"
+    if has("artificial intelligence", "generative ai", "machine learning", "llm",
+           "foundation model", "frontier technology", "ai research"):
+        return "artificial_intelligence"
+    if has("robot", "robotics", "humanoid", "autonomous", "automation"):
+        return "robotics_automation"
+    if has("cybersecurity", "cyber", "cryptography", "security vulnerability",
+           "ransomware", "zero day"):
+        return "cybersecurity"
+    if has("smartphone", "wearable", "consumer electronics", "electric vehicle",
+           "electric vehicles", "device", "devices"):
+        return "consumer_technology"
+    if has("gene", "genetics", "dna", "rna", "biology", "neuroscience",
+           "biotechnology", "biotech", "medical", "vaccine"):
+        return "life_sciences"
+    if has("climate", "battery", "batteries", "solar", "fusion", "grid storage",
+           "energy", "renewable"):
+        return "climate_energy"
+    if has("space", "astronomy", "nasa", "esa", "telescope", "exoplanet",
+           "planet", "galaxy", "spacewalk", "iss", "moon", "mars"):
+        return "space_astronomy"
+    if has("quantum", "physics", "particle", "superconductivity"):
+        return "physics_quantum"
+    if has("materials", "material science", "metamaterial", "nanomaterial"):
+        return "materials_science"
+    return "general_science"
 
 
 def _publisher_key(value: str) -> str:
@@ -384,6 +437,7 @@ def record_topic_history(
     *,
     selected_at: datetime | None = None,
     mode: str = "automatic",
+    science_area: str | None = None,
 ) -> None:
     """Persist the latest completed topic decisions for duplicate avoidance."""
     history_path = Path(path)
@@ -398,6 +452,7 @@ def record_topic_history(
         "topic": topic,
         "selected_at": now.isoformat(),
         "mode": mode,
+        "science_area": science_area or classify_topic_area(topic),
         "selector_version": TOPIC_SELECTOR_VERSION,
     })
     history = history[-MAX_HISTORY_ITEMS:]
@@ -559,6 +614,7 @@ def score_topic_candidates(
             if _publisher_is_trusted_independent(str(item.get("publisher", "")), topic)
         }
         feeds = {str(item.get("feed", "")) for item in supporting if item.get("feed")}
+        science_area = classify_topic_area(topic, feeds)
         # A "trend" must have meaningful cross-publisher depth, not merely
         # one article echoed by a second outlet. Require at least two distinct
         # headlines and two independent recognised science/mainstream publishers.
@@ -622,6 +678,20 @@ def score_topic_candidates(
             + 0.12 * feed_diversity
             - promotional_penalty,
         )
+        # Rotate editorial lanes gently without overriding evidence or freshness.
+        recent_cutoff = current - timedelta(days=21)
+        recent_areas = []
+        for entry in history:
+            if str(entry.get("selector_version", "")) != TOPIC_SELECTOR_VERSION:
+                continue
+            selected_at = _parse_published(str(entry.get("selected_at", "")))
+            if not selected_at or selected_at < recent_cutoff:
+                continue
+            previous_area = str(entry.get("science_area", "")).strip()
+            if not previous_area:
+                previous_area = classify_topic_area(str(entry.get("topic", "")))
+            recent_areas.append(previous_area)
+        score = max(0.0, score - min(0.18, 0.09 * recent_areas.count(science_area)))
         key = normalize_text(topic)
         if key in seen_topics:
             continue
@@ -637,6 +707,7 @@ def score_topic_candidates(
         )
         ranked.append({
             "topic": topic,
+            "science_area": science_area,
             "reason": str(candidate.get("reason", "")).strip(),
             "headline_ids": ids,
             "score": round(score, 4),
@@ -693,6 +764,7 @@ def build_selection_decision(
         "independent_publishers": selected.get("independent_publishers", []),
         "trusted_publishers": selected.get("trusted_publishers", []),
         "science_areas": feeds,
+        "science_area": selected.get("science_area", classify_topic_area(selected["topic"], feeds)),
         "reason": (
             f"Supported by {selected['headline_count']} distinct recent headlines "
             f"from {selected['publisher_count']} independent publishers, including "

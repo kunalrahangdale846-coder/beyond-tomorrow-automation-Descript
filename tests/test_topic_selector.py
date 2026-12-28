@@ -12,6 +12,8 @@ from topic_selector import (
     record_topic_history,
     score_topic_candidates,
     informative_tokens,
+    classify_topic_area,
+    SCIENCE_FEEDS,
 )
 
 
@@ -197,6 +199,28 @@ class TopicScoringTests(unittest.TestCase):
             "headline_ids": [0, 1, 2],
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
+
+    def test_channel_topics_cover_both_science_and_frontier_technology(self) -> None:
+        feed_names = {name for name, _query in SCIENCE_FEEDS}
+        self.assertIn("space_astronomy", feed_names)
+        self.assertIn("artificial_intelligence", feed_names)
+        self.assertIn("semiconductors_computing", feed_names)
+        self.assertIn("robotics_automation", feed_names)
+        self.assertIn("cybersecurity", feed_names)
+
+    def test_editorial_area_classifier_recognizes_chip_ai_and_space_stories(self) -> None:
+        self.assertEqual(
+            classify_topic_area("SK hynix begins HBM4E memory mass production"),
+            "chips_computing",
+        )
+        self.assertEqual(
+            classify_topic_area("A new generative AI model changes software engineering"),
+            "artificial_intelligence",
+        )
+        self.assertEqual(
+            classify_topic_area("NASA astronauts complete an ISS spacewalk"),
+            "space_astronomy",
+        )
 
     def test_history_persists_iso_dates_and_recent_topics(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

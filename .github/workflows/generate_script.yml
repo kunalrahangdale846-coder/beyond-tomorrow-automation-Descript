@@ -260,6 +260,7 @@ jobs:
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
+          AI_IMAGE_MODEL: gemini-3-pro-image
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
           CLOUDFLARE_IMAGE_STEPS: '8'
           ENABLE_AI_IMAGES: 'true'
@@ -589,6 +590,15 @@ jobs:
               f'Final visual delivery manifest: all {expected_visuals} files decode/probe, have one complete item-level credit, '
               'and satisfy motion coverage: PASS'
           )
+          programmatic_fallbacks = [
+              Path(name).name for name in timeline_visuals
+              if Path(name).name.startswith('original_scene_')
+          ]
+          if programmatic_fallbacks:
+              raise SystemExit(
+                  'Production visual gate rejected programmatic placeholder slides/reconstructions: '
+                  + ', '.join(programmatic_fallbacks)
+              )
           visual_policy_message = validate_visual_asset_policy(
               [Path(name).name for name in timeline_visuals], topic, credits
           )

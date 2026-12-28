@@ -35,7 +35,7 @@ OUT = Path("output")
 ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3.1-flash-image").strip()
+IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3-pro-image").strip()
 VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
 ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "true").lower() == "true"
 AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
@@ -1271,7 +1271,7 @@ def cinematic_image_prompt(prompt: str) -> str:
 
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate a high-quality 2K portrait still through the Gemini Interactions API."""
+    """Generate a high-quality 2K portrait still with Gemini 3 Pro Image (Nano Banana Pro)."""
     global _AI_DISABLED_REASON
     if not ENABLE_AI_IMAGES or not AI_KEY or _AI_DISABLED_REASON:
         return None
@@ -1282,33 +1282,40 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
 
     detailed_prompt = cinematic_image_prompt(prompt)
     try:
-        print(f"Gemini 2K image request started for scene {scene_no}, shot {shot_no}.", flush=True)
+        print(
+            f"Nano Banana Pro 2K image request started for scene {scene_no}, shot {shot_no} "
+            f"using {IMAGE_MODEL}.",
+            flush=True,
+        )
         response = _SESSION.post(
-            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent",
             headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
             json={
-                "model": IMAGE_MODEL,
-                "input": [{"type": "text", "text": detailed_prompt}],
-                "response_format": {
-                    "type": "image", "aspect_ratio": "9:16", "image_size": "2K",
+                "contents": [{"parts": [{"text": detailed_prompt}]}],
+                "generationConfig": {
+                    "responseModalities": ["TEXT", "IMAGE"],
+                    "imageConfig": {"aspectRatio": "9:16", "imageSize": "2K"},
                 },
             },
-            timeout=(10, 45),
+            timeout=(10, 90),
         )
         response.raise_for_status()
         interaction = response.json()
         image_bytes = None
-        for step in interaction.get("steps", []):
-            for part in step.get("content", []):
-                if part.get("type") == "image" and part.get("data"):
-                    image_bytes = base64.b64decode(part["data"])
+        for candidate in interaction.get("candidates", []):
+            for part in (candidate.get("content", {}) or {}).get("parts", []):
+                inline_data = part.get("inlineData") or part.get("inline_data") or {}
+                encoded = inline_data.get("data") if isinstance(inline_data, dict) else None
+                if encoded:
+                    image_bytes = base64.b64decode(encoded)
                     break
             if image_bytes:
                 break
         if not image_bytes:
             raise RuntimeError(
-                "Gemini returned no image output. "
-                f"Status={interaction.get('status', 'unknown')}; id={interaction.get('id', 'n/a')}"
+                "Gemini returned no inline image output. "
+                f"PromptFeedback={interaction.get('promptFeedback', 'none')}; "
+                f"candidateCount={len(interaction.get('candidates', []))}."
             )
         with Image.open(io.BytesIO(image_bytes)) as image:
             image.convert("RGB").save(path, "PNG", optimize=True)
@@ -1318,10 +1325,10 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         if width < 1000 or height < 1500:
             raise RuntimeError(f"Gemini image resolution too low: {width}x{height}")
         add_credit(
-            "AI-generated image", path.name, f"Google Gemini image generation ({IMAGE_MODEL})",
+            "AI-generated image", path.name, f"Google Gemini Nano Banana Pro ({IMAGE_MODEL})",
             "AI-generated", "Subject to Google Gemini API terms and billing",
             "https://ai.google.dev/gemini-api/docs/image-generation",
-            "Illustrative AI-generated visual; not a real photograph or scientific observation.",
+            "Illustrative AI-generated visual; not a real photograph or scientific observation. Generated from the scene-specific visual prompt; semantic approval is required before timeline use.",
         )
         print(f"GEMINI 2K IMAGE READY: {path} | {width}x{height}", flush=True)
         return path
@@ -1329,8 +1336,8 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         _AI_DISABLED_REASON = str(exc)[:300]
         path.unlink(missing_ok=True)
         print(
-            f"Gemini image generation unavailable for this run: {_AI_DISABLED_REASON}. "
-            "Switching to original designed explanatory visuals.",
+            f"Nano Banana Pro image generation unavailable for this run: {_AI_DISABLED_REASON}. "
+            "No programmatic slide will be substituted; only independently reviewed/licensed source visuals may continue.",
             flush=True,
         )
         return None
@@ -3312,7 +3319,7 @@ def local_source_visual_gate(
         return False
     relevance = local_source_relevance_score(credit, shot)
     quality = local_visual_quality_score(frames)
-    accepted = relevance >= 2 and quality >= 0.42
+    accepted = relevance >= 3 and quality >= 0.54
     print(
         f"LOCAL SOURCE QA scene {scene_no} shot {shot_no}: "
         f"{'PASS' if accepted else 'REJECT'} metadata_matches={relevance}; quality={quality:.2f}; "
@@ -4037,9 +4044,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
         discard_visual(generated_video)
 
-    for query in queries[:3]:
-        # Pixabay often has the visually rich space illustrations shown in the
-        # reference example; NASA and Commons remain alternate rights-traceable sources.
+    # Search official, topic-specific imagery before creating any conceptual image.
+    for query in queries[:2]:
         path = nasa_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
@@ -4047,30 +4053,39 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-        # Google Images is a discovery index, not a reuse licence. Openverse
-        # supplies a broader web-image fallback with commercial-use filtering
-        # and creator/source metadata for the final credits.
+    # Nano Banana Pro receives the exact shot prompt, not merely the overall topic.
+    # It is tried before broad stock searches so weak, loosely related imagery
+    # cannot win simply because an image provider is temporarily rate-limited.
+    generated_image = gemini_image(prompt, scene_no, shot_no)
+    if generated_image:
+        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+            return generated_image, "image"
+        print(f"Rejected Nano Banana Pro image after frame inspection: {generated_image.name}", flush=True)
+        discard_visual(generated_image)
+
+    for query in queries[:3]:
         path = openverse_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
-            print(f"Rejected Openverse still after visual inspection: {path.name}", flush=True)
+            print(f"Rejected Openverse image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
         path = pixabay_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
-            print(f"Rejected Pixabay still after visual inspection: {path.name}", flush=True)
+            print(f"Rejected Pixabay image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
         path = commons_image(query, scene_no, shot_no)
         if path:
             if visual_matches_narration(path, shot, scene_no, shot_no):
                 return path, "image"
-            print(f"Rejected Commons still after visual inspection: {path.name}", flush=True)
+            print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
+    # FLUX is secondary generated artwork only when Nano Banana Pro cannot run.
     generated_image = cloudflare_image(prompt, scene_no, shot_no)
     if generated_image:
         if visual_matches_narration(generated_image, shot, scene_no, shot_no):
@@ -4078,24 +4093,6 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
 
-    generated_image = gemini_image(prompt, scene_no, shot_no)
-    if generated_image:
-        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
-            return generated_image, "image"
-        print(f"Rejected Gemini image after frame inspection: {generated_image.name}", flush=True)
-        discard_visual(generated_image)
-
-    # A provider quota outage must not terminate a mission-specific story.
-    # Use a bespoke, visibly labelled explanatory reconstruction only after
-    # authentic/licensed footage and generated imagery have all been rejected.
-    if is_iss_spacewalk_topic(_CURRENT_TOPIC):
-        fallback = create_fallback_visual(shot, scene_no, shot_no)
-        print(
-            f"ISS EXPLANATORY RECONSTRUCTION READY scene {scene_no} shot {shot_no}: "
-            f"{fallback.name}; no archival-photo claim.",
-            flush=True,
-        )
-        return fallback, "image"
 
     raise RuntimeError(
         f"No source or generated image passed visual relevance checks for scene {scene_no}, "
