@@ -184,6 +184,8 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
     def setUp(self):
         render_video._AI_DISABLED_REASON = ""
         render_video._VISION_DISABLED_REASON = ""
+        render_video._VISION_DISABLED_MODELS.clear()
+        render_video._VISION_CLIENT = None
 
     def test_gemini_image_timeout_disables_further_image_generation_calls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(render_video, "ASSETS", Path(directory)), patch.object(
@@ -197,27 +199,37 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         self.assertIn("timed out", render_video._AI_DISABLED_REASON.lower())
 
-    def test_visual_review_timeout_opens_breaker_for_the_rest_of_the_run(self):
+    def test_visual_review_timeout_falls_through_models_then_opens_run_breaker(self):
         with tempfile.TemporaryDirectory() as directory:
             image_path = Path(directory) / "frame.jpg"
             from PIL import Image
             Image.new("RGB", (120, 160), (20, 40, 60)).save(image_path)
             model = Mock(side_effect=TimeoutError("read operation timed out"))
             client = SimpleNamespace(models=SimpleNamespace(generate_content=model))
-            with patch.object(render_video, "AI_KEY", "test-key"), patch.object(
-                render_video, "_VISION_CLIENT", client
-            ), patch.object(
-                render_video, "local_source_visual_gate", return_value=True
-            ), patch("render_video.time.sleep"):
+            with (
+                patch.object(render_video, "AI_KEY", "test-key"),
+                patch.object(render_video, "_VISION_CLIENT", client),
+                patch.object(render_video, "local_source_visual_gate", return_value=True),
+                patch("render_video.time.sleep"),
+                patch.dict("os.environ", {
+                    "VISUAL_QA_MODEL": "gemini-primary",
+                    "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+                }),
+            ):
                 self.assertTrue(render_video.visual_matches_narration(
                     image_path, {"narration": "Astronaut repairs pump", "search_query": "ISS astronaut pump"}, 1, 1
                 ))
-                self.assertIn("timed out", render_video._VISION_DISABLED_REASON.lower())
+                self.assertIn("All configured Gemini visual-QA models are unavailable",
+                              render_video._VISION_DISABLED_REASON)
+                self.assertIn("gemini-primary", render_video._VISION_DISABLED_MODELS)
+                self.assertIn("gemini-fallback", render_video._VISION_DISABLED_MODELS)
                 self.assertTrue(render_video.visual_matches_narration(
                     image_path, {"narration": "Astronaut inspects array", "search_query": "ISS astronaut array"}, 2, 1
                 ))
 
-        self.assertEqual(model.call_count, 2)
+        # Both the primary and fallback are each retried once; only after the
+        # complete fallback chain fails does the global breaker open.
+        self.assertEqual(model.call_count, 4)
 
 
 

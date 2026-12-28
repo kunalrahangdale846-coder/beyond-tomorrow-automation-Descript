@@ -93,6 +93,7 @@ _AI_CLIENT = None
 _AI_DISABLED_REASON = ""
 _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
+_VISION_DISABLED_MODELS: dict[str, str] = {}
 _CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 REMOTION_SCENES: list[dict[str, Any]] = []
@@ -811,8 +812,9 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             image_id = str(item.get("id", "")).strip()
             if not image_id or image_id in _PIXABAY_IMAGE_IDS_USED:
                 continue
-            tags = str(item.get("tags", ""))
-            relevance = pixabay_tag_match_score(query, tags)
+            # Preserve the tag string belonging to this specific Pixabay item.
+            item_tags = str(item.get("tags", ""))
+            relevance = pixabay_tag_match_score(query, item_tags)
             width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
             height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
             if relevance < 2 or min(width, height) < 640:
@@ -855,7 +857,7 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     "license": "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
                     "source_url": page_url,
                     "notes": (
-                        f"Pixabay API tags: {tags}. "
+                        f"Pixabay API tags: {item.get('tags', '')}. "
                         f"Image dimensions: {item.get('imageWidth') or item.get('webformatWidth')}x"
                         f"{item.get('imageHeight') or item.get('webformatHeight')}."
                     ),
@@ -2910,11 +2912,22 @@ def validate_visual_asset_policy(
             and license_text
         ):
             source_linked_names.add(filename)
+        elif is_verified_pixabay_credit(item):
+            # Pixabay assets are admitted only after the downloader has already
+            # verified the canonical item page, named creator and content licence.
+            source_linked_names.add(filename)
 
-    if len(source_linked_names) < 9:
+    # Standard edits contain 14 visual beats and historically require at least
+    # 9 independently attributed source visuals. Adaptive edits contain fewer
+    # beats, so scale the same 9/14 evidence ratio rather than applying an
+    # impossible fixed count to an 8-beat edit.
+    minimum_source_visuals = math.ceil(len(names) * 9 / 14)
+    if len(source_linked_names) < minimum_source_visuals:
         return (
-            "ISS reconstruction fallback requires at least 9 independently attributed NASA/"
-            "Wikimedia/Openverse visuals; found "
+            "ISS reconstruction fallback requires at least "
+            f"{minimum_source_visuals} independently attributed NASA/Wikimedia/"
+            "Openverse/verified-Pixabay visuals for "
+            f"{len(names)} visual beats; found "
             f"{len(source_linked_names)}. Refusing a mostly synthetic slideshow."
         )
 
@@ -3324,6 +3337,29 @@ def local_source_visual_gate(
 
 
 
+def is_mission_control_virtual_tour_mismatch(path: Path, shot: dict) -> bool:
+    """Reject broad MCC virtual-tour footage when the shot claims a specific live operation."""
+    credit = next(
+        (item for item in CREDITS if item.get("filename") == path.name),
+        {},
+    )
+    source_detail = " ".join(str(credit.get(key, "")) for key in (
+        "source", "creator", "notes", "source_url",
+    )).lower()
+    requested_detail = " ".join(str(shot.get(key, "")) for key in (
+        "narration", "search_query", "visual_prompt",
+    )).lower()
+    is_mcc_virtual_tour = (
+        "mission control" in source_detail
+        and any(term in source_detail for term in ("virtual tour", "capabilities", "facility tour"))
+    )
+    asks_for_specific_people_or_review = any(term in requested_detail for term in (
+        "flight controller", "flight controllers", "reviewing photos",
+        "reviewing spacewalk photos", "motor test", "pump test",
+    ))
+    return bool(is_mcc_virtual_tour and asks_for_specific_people_or_review)
+
+
 def is_disallowed_iss_training_asset(path: Path, shot: dict) -> bool:
     """Reject known non-EVA training and presenter sources for an active ISS spacewalk story."""
     if not is_iss_spacewalk_topic(_CURRENT_TOPIC) or path.suffix.lower() not in {
@@ -3350,6 +3386,21 @@ def is_disallowed_iss_training_asset(path: Path, shot: dict) -> bool:
     return any(term in metadata for term in disallowed)
 
 
+def configured_visual_qa_models() -> list[str]:
+    """Return unique Gemini vision models in configured fallback order."""
+    primary = os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite").strip()
+    fallbacks = os.environ.get(
+        "VISUAL_QA_FALLBACK_MODELS",
+        "gemini-3.8-flash,gemini-3.5-flash-lite",
+    )
+    candidates = [primary, *(item.strip() for item in fallbacks.split(","))]
+    result: list[str] = []
+    for model_name in candidates:
+        if model_name and model_name not in result:
+            result.append(model_name)
+    return result
+
+
 def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> dict[str, Any]:
     """Require one strict relevance verdict for every sampled moving-video frame."""
     if isinstance(raw, str):
@@ -3364,12 +3415,136 @@ def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> di
     return normalize_visual_qa_verdict(raw)
 
 
+def iss_visual_metadata_rejection_reason(
+    path: Path, shot: dict, credit: dict[str, Any] | None = None
+) -> str:
+    """Hard-reject known non-EVA subjects before semantic image review."""
+    if not is_iss_spacewalk_topic(_CURRENT_TOPIC):
+        return ""
+    requested = " ".join(str(shot.get(k, "")) for k in (
+        "search_query", "visual_prompt", "narration"
+    )).lower()
+    if not any(term in requested for term in (
+        "spacewalk", "space walk", "eva", "pump", "cooling",
+        "truss", "external", "outside", "astronaut",
+    )):
+        return ""
+    if credit is None:
+        credit = next((item for item in CREDITS if item.get("filename") == path.name), None)
+    if not credit:
+        return ""
+    notes = re.split(
+        r"Pixabay API tags:", str(credit.get("notes", "")), flags=re.IGNORECASE
+    )[0]
+    metadata = " ".join([
+        str(credit.get("type", "")), str(credit.get("source", "")),
+        str(credit.get("source_url", "")), notes,
+    ]).lower()
+    if any(term in metadata for term in (
+        "apollo 13", "apollo-13", "landing module", "command module",
+        "capsule recovery", "capsule being recovered", "splashdown", "ocean recovery",
+    )):
+        return "Apollo/capsule landing or recovery imagery cannot illustrate an ISS exterior EVA."
+    if any(term in metadata for term in (
+        "earth observation window", "observation window", "destiny laboratory",
+        "looks through the earth", "inside the laboratory", "station interior portrait",
+    )):
+        return "Interior/window-view imagery cannot illustrate an exterior ISS spacewalk."
+    return ""
+
+
+def select_thumbnail_visual(
+    scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    assets_root: Path,
+) -> Path | None:
+    """Choose an item-attributed ISS/EVA image from the opening scenes."""
+    by_name = {
+        str(item.get("filename", "")): item
+        for item in credits if isinstance(item, dict) and item.get("filename")
+    }
+    candidates: list[tuple[float, Path]] = []
+    for scene in scenes:
+        try:
+            scene_no = int(scene.get("scene_no", 0))
+        except (TypeError, ValueError):
+            continue
+        if scene_no < 1 or scene_no > 3:
+            continue
+        for shot in scene.get("shots", []):
+            relative = Path(str(shot.get("asset", "")))
+            if relative.is_absolute() or ".." in relative.parts:
+                continue
+            path = assets_root / relative
+            if path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"} or not path.is_file():
+                continue
+            credit = by_name.get(path.name, {})
+            rejection = iss_visual_metadata_rejection_reason(
+                path,
+                {
+                    "search_query": "ISS astronaut EVA spacewalk outside station truss",
+                    "visual_prompt": "Exterior ISS astronaut performing a spacewalk",
+                    "narration": "An astronaut works outside the International Space Station.",
+                },
+                credit=credit,
+            )
+            if rejection:
+                print(f"THUMBNAIL CANDIDATE REJECTED: {path.name}: {rejection}", flush=True)
+                continue
+            metadata = " ".join(
+                str(credit.get(k, ""))
+                for k in ("type", "source", "creator", "source_url", "notes")
+            ).lower()
+            metadata = re.split(r"Pixabay API tags:", metadata, flags=re.IGNORECASE)[0]
+            tokens = set(re.findall(r"[a-z0-9]+", metadata))
+            eva = "eva" in tokens or "spacewalk" in metadata or "space walk" in metadata
+            astronaut = "astronaut" in tokens
+            station = "iss" in tokens or "space station" in metadata
+            score = (
+                5 * int(eva) + 3 * int(astronaut) + 2 * int(station)
+                + 2 * int(str(credit.get("creator", "")).lower() == "nasa")
+                + int("nasa" in str(credit.get("source", "")).lower())
+            )
+            if score < 5:
+                continue
+            try:
+                with Image.open(path) as image:
+                    width, height = image.size
+                    if min(width, height) < 640:
+                        continue
+            except Exception:
+                continue
+            score += min(width * height / 2_000_000, 2.0)
+            score -= max(0, scene_no - 1) * 0.2
+            candidates.append((score, path))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    print(f"THUMBNAIL SOURCE SELECTED: {candidates[0][1].name}", flush=True)
+    return candidates[0][1]
+
+
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Review the portrait-visible crop at four points; every moving frame must match."""
     global _VISION_CLIENT, _VISION_DISABLED_REASON
     frames: list[Image.Image] = []
     is_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
     try:
+        metadata_rejection = iss_visual_metadata_rejection_reason(path, shot)
+        if metadata_rejection:
+            print(
+                f"VISUAL QA HARD REJECT scene {scene_no} shot {shot_no}: "
+                f"{metadata_rejection} Source={path.name}",
+                flush=True,
+            )
+            return False
+        if is_mission_control_virtual_tour_mismatch(path, shot):
+            print(
+                f"VISUAL QA REJECT scene {scene_no} shot {shot_no}: "
+                "generic Mission Control virtual-tour material cannot prove a specific ISS flight-controller operation.",
+                flush=True,
+            )
+            return False
         if is_video:
             if is_disallowed_iss_training_asset(path, shot):
                 print(
@@ -3420,9 +3595,17 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_DISABLED_REASON:
             return local_source_visual_gate(path, shot, frames, scene_no, shot_no)
         if _VISION_CLIENT is None:
+            visual_qa_timeout_ms = max(
+                15_000,
+                min(60_000, int(os.environ.get("VISUAL_QA_TIMEOUT_MS", "30000"))),
+            )
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=15_000),
+                http_options=types.HttpOptions(timeout=visual_qa_timeout_ms),
+            )
+            print(
+                f"VISUAL QA client timeout: {visual_qa_timeout_ms / 1000:.0f}s per model attempt.",
+                flush=True,
             )
         prompt = (
             "You are a strict visual fact-checker and premium documentary footage editor. "
@@ -3437,7 +3620,13 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "the narration describes an actual spacewalk; an astronaut in a pool is not outside the ISS. "
             "Reject studio presenters, talking heads, hosts, title-card intros/outros, indoor spacesuit "
             "practice, unrelated control rooms and generic stock footage. Reject a studio introduction "
-            "even if later frames show an EVA. For contextual_archive footage, another astronaut or date "
+            "even if later frames show an EVA. When a shot says flight controllers, every panel must visibly show "
+            "human controllers at active consoles; reject world maps, orbital ground tracks, tracking diagrams, "
+            "virtual-tour slides and screens without visible operators. When narration mentions reviewing photos, "
+            "a world map or orbital tracking display is not a photo review and must be rejected. When narration "
+            "mentions a motor spin-up test, generic control-room imagery is not proof of the test; describe it only "
+            "as clearly labelled contextual B-roll unless the motor-test operation itself is visible. "
+            "For contextual_archive footage, another astronaut or date "
             "is acceptable only when EVERY frame visibly shows the stated ISS EVA activity; do not infer "
             "the named crew or the current repair. If a source is clearly animated, describe it as an "
             "animation, not archival live-action. Also score phone-screen visual quality: strong subject "
@@ -3445,54 +3634,103 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
             "relevance and visual_quality >= 0.58 in every frame.\n"
+            "For ISS spacewalk/EVA/pump shots, require a visibly external astronaut, ISS truss, or "
+            "exterior station hardware. Reject Apollo 13, command/landing-module recovery, splashdown, "
+            "capsule recovery, shuttle landing, interior station portraits, astronauts looking through "
+            "Earth-observation windows, and Earth views through station windows. NASA branding or a space "
+            "setting alone is not a relevance match. A pump-replacement shot must show exterior ISS EVA "
+            "activity or actual station pump/hardware, not merely any spacecraft or person in space. "
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
             f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
-        for attempt in range(2):
-            try:
-                response = _VISION_CLIENT.models.generate_content(
-                    model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
-                    contents=[
-                        prompt,
-                        types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
-                    ],
-                    config={"response_mime_type": "application/json", "temperature": 0},
-                )
-                if is_video:
-                    verdict = normalize_multiframe_visual_qa_verdict(
-                        response.text or "null", len(frames)
+        model_errors: list[str] = []
+        model_names = configured_visual_qa_models()
+        for model_name in model_names:
+            if model_name in _VISION_DISABLED_MODELS:
+                continue
+            for attempt in range(2):
+                try:
+                    response = _VISION_CLIENT.models.generate_content(
+                        model=model_name,
+                        contents=[
+                            prompt,
+                            types.Part.from_bytes(data=image_buffer.getvalue(), mime_type="image/jpeg"),
+                        ],
+                        config={"response_mime_type": "application/json", "temperature": 0},
                     )
-                else:
-                    verdict = normalize_visual_qa_verdict(response.text or "{}")
-                break
-            except Exception as attempt_error:
-                detail = str(attempt_error).lower()
-                exhausted_quota = any(term in detail for term in (
-                    "daily quota", "daily limit", "check your plan and billing",
-                    "used up your daily free allocation", "resource_exhausted",
-                    "quota exceeded", "requests per day",
-                ))
-                transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
-                    term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
-                )
-                malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
-                timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
-                if attempt == 0 and not exhausted_quota and (timed_out or transient or malformed):
-                    delay = 2 if timed_out else 1
+                    if is_video:
+                        verdict = normalize_multiframe_visual_qa_verdict(
+                            response.text or "null", len(frames)
+                        )
+                    else:
+                        verdict = normalize_visual_qa_verdict(response.text or "{}")
+                    break
+                except Exception as attempt_error:
+                    detail = str(attempt_error).lower()
+                    exhausted_quota = any(term in detail for term in (
+                        "daily quota", "daily limit", "check your plan and billing",
+                        "used up your daily free allocation", "resource_exhausted",
+                        "quota exceeded", "requests per day", "you exceeded your current quota",
+                    ))
+                    transient = any(code in detail for code in ("429", "500", "502", "503", "504")) or any(
+                        term in detail for term in ("temporarily unavailable", "overloaded", "rate limit")
+                    )
+                    malformed = isinstance(attempt_error, (json.JSONDecodeError, ValueError))
+                    timed_out = any(term in detail for term in ("timed out", "timeout", "deadline exceeded"))
+                    model_unavailable = any(term in detail for term in (
+                        "404", "not found", "unsupported model", "model is not available",
+                        "permission_denied", "permission denied",
+                    ))
+                    if attempt == 0 and not exhausted_quota and not model_unavailable and (
+                        timed_out or transient or malformed
+                    ):
+                        delay = 2 if timed_out else 1
+                        print(
+                            f"Visual QA model {model_name} transient/format error; "
+                            f"retry {attempt + 1}/2 in {delay}s: {str(attempt_error)[:180]}",
+                            flush=True,
+                        )
+                        time.sleep(delay)
+                        continue
+
+                    # A timeout can be model-specific (or a temporary overloaded
+                    # regional endpoint). Disable this model for the run and try the
+                    # next configured vision model before opening the global breaker.
+                    if timed_out:
+                        _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
+                        model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
+                        print(
+                            f"VISUAL QA MODEL DISABLED after repeated timeout: {model_name}; "
+                            "trying the next configured model.",
+                            flush=True,
+                        )
+                        break
+
+                    _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
+                    model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
                     print(
-                        f"Visual QA transient/format error; retry {attempt + 1}/2 in {delay}s: "
-                        f"{str(attempt_error)[:220]}",
+                        f"VISUAL QA MODEL DISABLED for this run: {model_name}; "
+                        f"trying the next configured model. Reason: {str(attempt_error)[:180]}",
                         flush=True,
                     )
-                    time.sleep(delay)
-                    continue
-                raise
+                    break
+            if verdict is not None:
+                print(f"VISUAL QA MODEL SELECTED: {model_name}", flush=True)
+                break
 
         if verdict is None:
-            raise RuntimeError("Visual QA did not return a usable verdict.")
+            skipped = [
+                f"{name}: {_VISION_DISABLED_MODELS[name]}"
+                for name in model_names if name in _VISION_DISABLED_MODELS
+            ]
+            details = model_errors or skipped
+            raise AIProviderUnavailable(
+                "All configured Gemini visual-QA models are unavailable for this run. "
+                + ("; ".join(details)[:600] if details else "No visual-QA model was configured.")
+            )
         score = float(verdict.get("score", 0))
         quality = float(verdict.get("visual_quality", 0.70))
         relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
@@ -4215,119 +4453,85 @@ def validate_subtitle_content(content: str, narration: str) -> str | None:
     expected, observed = normalize(narration), normalize(cue_text)
     if expected:
         from difflib import SequenceMatcher
-        if SequenceMatcher(None, expected, observed).ratio() < 0.72:
-            return "caption text does not sufficiently match the narration"
+        if SequenceMatcher(None, expected, observed).ratio() < 0.88:
+            return "caption text does not sufficiently match the narration (minimum 0.88 text coverage)"
     return None
 
 
+def validate_narration_audio_duration(narration: str, duration: float, provider: str) -> None:
+    """Reject a voice track that is implausibly short for its complete narration."""
+    word_count = len(re.findall(r"\b[\w’'-]+\b", str(narration or "")))
+    if word_count < 1 or not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError(f"{provider} produced an invalid narration duration.")
+    # A natural English narrator should not need fewer than ~13.3 seconds per
+    # 60 words. This catches clipped/partial output without forcing a slow read.
+    minimum_seconds = max(1.0, word_count / 4.5)
+    if duration < minimum_seconds:
+        raise RuntimeError(
+            f"{provider} narration is truncated or too fast: {word_count} words "
+            f"need at least {minimum_seconds:.2f}s; audio is {duration:.2f}s."
+        )
+
+
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Fallback narration with scene-specific pace, pitch and phrase pauses."""
+    """Quota-safe fallback: synthesize each complete scene in one continuous take."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
-        "curious": (-1, 5),
-        "urgent": (4, 3),
-        "wonder": (-3, 7),
-        "explanatory": (0, 0),
-        "reflective": (-4, -3),
-        "emphatic": (3, 5),
-        "warm": (-1, 2),
+        "curious": (-3, 5),
+        "urgent": (1, 2),
+        "wonder": (-4, 6),
+        "explanatory": (-1, 0),
+        "reflective": (-4, -2),
+        "emphatic": (1, 4),
+        "warm": (-2, 2),
     }
     delivery = str(scene.get("delivery", "explanatory")).lower()
-    rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
+    rate_delta, pitch = delivery_profiles.get(delivery, (-1, 0))
     base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
+    rate = max(-10, min(10, base_rate + rate_delta))
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
-    if not phrases:
-        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
 
     print(
-        f"EDGE TTS phrase plan: scene={scene_no}; {len(phrases)} speech/caption beats "
-        f"from {len(narration.split())} narration words.",
+        f"EDGE TTS CONTINUOUS TAKE: scene={scene_no}; words={len(narration.split())}; "
+        f"style={delivery}; rate={rate:+d}%; pitch={pitch:+d}Hz.",
         flush=True,
     )
-
-    print(
-        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
-        f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
-        flush=True,
+    path.unlink(missing_ok=True)
+    communicator = edge_tts.Communicate(
+        narration,
+        voice=VOICE,
+        rate=f"{rate:+d}%",
+        pitch=f"{pitch:+d}Hz",
     )
-    pieces: list[Path] = []
-    subtitle_rows: list[tuple[float, float, str]] = []
-    timeline_cursor = 0.0
-    for phrase_no, phrase in enumerate(phrases, 1):
-        rate = base_rate + rate_delta
-        pitch = pitch_base
-        if phrase.endswith("?"):
-            pitch += 3
-            rate -= 1
-        if phrase.endswith("!"):
-            pitch += 4
-            rate += 2
-        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only|actually)\b", phrase, re.I):
-            pitch += 2
-            rate += 1
-        if phrase_no == 1 and re.match(r"^(look|imagine|what if|here is|here's)\b", phrase, re.I):
-            pitch += 2
-        rate = max(-10, min(10, rate))
-        pitch = max(-9, min(10, pitch))
-        piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
-        communicator = edge_tts.Communicate(
-            phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
-        )
-        await asyncio.wait_for(communicator.save(str(piece)), timeout=50)
-        if not piece.exists() or piece.stat().st_size < 500:
-            raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
-        pieces.append(piece)
-        phrase_duration = media_duration(piece)
-        subtitle_rows.append((timeline_cursor, timeline_cursor + phrase_duration, phrase))
-        timeline_cursor += phrase_duration
-        if phrase_no < len(phrases):
-            timeline_cursor += 0.28 if phrase.endswith(("?", "!")) else 0.20
+    await asyncio.wait_for(communicator.save(str(path)), timeout=120)
+    if not path.is_file() or path.stat().st_size < 1000:
+        raise RuntimeError(f"Edge TTS did not produce a complete audio file for scene {scene_no}.")
 
-    if len(pieces) == 1:
-        pieces[0].replace(path)
-    else:
-        concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
-        entries = []
-        for index, piece in enumerate(pieces):
-            entries.append(f"file '{piece.resolve().as_posix()}'")
-            if index < len(pieces) - 1:
-                pause_seconds = 0.28 if phrases[index].endswith(("?", "!")) else 0.20
-                silence = ASSETS / f"voice_{scene_no:02}_pause_{index + 1:02}.mp3"
-                run([
-                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                    "-t", f"{pause_seconds:.2f}", "-c:a", "libmp3lame",
-                    "-b:a", "96k", str(silence),
-                ])
-                entries.append(f"file '{silence.resolve().as_posix()}'")
-        concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
-        run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(path),
-        ])
-    if not path.exists() or path.stat().st_size < 1000:
-        raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
+    duration = media_duration(path)
+    validate_narration_audio_duration(narration, duration, "Microsoft Edge TTS")
+    _write_proportional_subtitles(narration, duration, scene_no)
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_text = "\n\n".join(
-        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
-        for index, (begin, finish, text) in enumerate(subtitle_rows, 1)
-    ) + "\n"
-    subtitle_path.write_text(subtitle_text, encoding="utf-8")
-    add_credit(
-        "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
-        VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
-        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Primary narration; scene delivery: {delivery}; sentence-level pacing, pitch variation and natural pauses.",
+    subtitle_error = validate_subtitle_content(
+        subtitle_path.read_text(encoding="utf-8"), narration
     )
+    if subtitle_error:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Edge TTS caption alignment failed for scene {scene_no}: {subtitle_error}"
+        )
+
     add_credit(
-        "Timed subtitles", subtitle_path.name, "Microsoft Edge TTS phrase timing",
-        "Beyond Tomorrow renderer",
-        "Subtitle cues are timed from the duration of each generated spoken phrase.",
+        "AI text-to-speech narration",
+        path.name,
+        "Microsoft Edge TTS",
+        VOICE,
+        "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
         "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Sentence-level captions generated from the same narration text for scene {scene_no}.",
+        f"One continuous scene-level narration take; delivery={delivery}; "
+        f"duration={duration:.2f}s; no phrase-file splicing.",
     )
     return path
 
@@ -4517,7 +4721,7 @@ def _write_cloudflare_whisper_subtitles(
         raise RuntimeError(f"Whisper returned no transcript for scene {scene_no}.")
     from difflib import SequenceMatcher
     similarity = SequenceMatcher(None, expected, recognized).ratio()
-    if similarity < 0.72:
+    if similarity < 0.88:
         raise RuntimeError(
             f"Whisper transcript differs materially from the intended narration in scene "
             f"{scene_no} (text similarity {similarity:.2f}); refusing inaccurate captions."
@@ -4655,6 +4859,11 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     if duration < 1.0:
         path.unlink(missing_ok=True)
         raise AIProviderUnavailable(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+    try:
+        validate_narration_audio_duration(narration, duration, "Cloudflare Aura-2")
+    except RuntimeError as exc:
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(str(exc)) from exc
     add_credit(
         "AI-generated human-style narration",
         path.name,
@@ -5076,7 +5285,11 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
     filename = visual.name.lower()
     if "animation" in filename or "animation" in metadata:
         return "NASA ANIMATION" if "nasa" in metadata or "spacewalk" in filename else "ANIMATION"
-    if visual_role == "contextual_archive":
+    archive_metadata = any(term in metadata for term in (
+        "contextual archive b-roll only", "different historical eva",
+        "not the december 2026", "historical archive",
+    ))
+    if visual_role == "contextual_archive" or archive_metadata:
         return "HISTORICAL ARCHIVE • CONTEXT ONLY"
     if "reconstruction" in metadata or filename.startswith("original_scene_"):
         return "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL"
@@ -5480,17 +5693,17 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
     shade_draw = ImageDraw.Draw(shade)
     for x in range(0, 900, 4):
         alpha = int(205 * (1 - x / 900) + 18)
-        shade_draw.rectangle((x, 0, x+4, height), fill=(2, 8, 22, alpha))
+        shade_draw.rectangle((x, 0, x+4, height), fill=(7, 20, 38, alpha))
     background = Image.alpha_composite(background, shade)
     draw = ImageDraw.Draw(background)
 
     draw.rounded_rectangle(
         (58, 48, 535, 116), radius=18,
-        fill=(3, 16, 36, 225), outline=(75, 190, 250, 245), width=2,
+        fill=(16, 31, 60, 232), outline=(37, 99, 235, 245), width=2,
     )
     draw.text(
         (82, 67), "BEYOND TOMORROW  /  SCIENCE",
-        font=font(25, True), fill=(115, 220, 255, 255),
+        font=font(25, True), fill=(255, 255, 255, 255),
     )
 
     script_title = (script.get("title") or "THE SCIENCE OF TOMORROW").lower()
@@ -5527,12 +5740,13 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
         )
         y += int(title_face_size * 1.22)
 
-    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(16, 31, 60, 235), outline=(139, 92, 246, 220), width=2)
     draw.text(
-        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
-        font=font(20, True), fill=(150, 225, 255, 255),
+        (95, 625), "SCIENCE SHORT  •  WATCH THE EVIDENCE",
+        font=font(20, True), fill=(255, 255, 255, 255),
     )
-    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
+    draw.line((72, 690, 270, 690), fill=(37, 99, 235, 255), width=5)
+    draw.line((270, 690, 420, 690), fill=(139, 92, 246, 255), width=5)
 
     path = OUT / "thumbnail.jpg"
     background.convert("RGB").save(path, quality=94, optimize=True)
@@ -5691,37 +5905,39 @@ async def main() -> None:
         )
 
     if first_visual is None:
-        # Prefer a real/generated photograph for the thumbnail; avoid generic fallback art
-        # when NASA or Commons imagery was successfully found.
-        for pattern in (
-            # First try scene one's own relevant image so an unrelated later asset
-            # cannot become the video thumbnail.
-            "ai_scene_01_shot_01.png",
-            # Prefer the actual first QSO1 NASA observation for this specific film.
-            "nasa_curated_scene_01_shot_01.jpg",
-            "nasa_curated_scene_*.jpg",
-            # Prefer a real NASA photograph over text-heavy archive diagrams.
-            "nasa_image_scene_*.jpg", "nasa_image_scene_*.jpeg", "nasa_image_scene_*.png",
-            "commons_scene_01_shot_*.jpg",
-            "commons_scene_*.jpg", "commons_scene_*.jpeg", "commons_scene_*.png",
-            "preview_frame_nasa_scene_01_shot_*.jpg",
-            "preview_frame_nasa_*.jpg", "preview_frame_nasa_*.png",
-            "original_scene_01_shot_*.jpg",
-            "original_scene_*.jpg",
-        ):
-            candidates = sorted(
-                ASSETS.glob(pattern),
-                key=lambda item: item.stat().st_size,
-                reverse=True,
-            )
-            if candidates:
-                first_visual = candidates[0]
-                break
+        first_visual = select_thumbnail_visual(REMOTION_SCENES, CREDITS, OUT)
         if first_visual is None:
-            video_candidates = sorted(ASSETS.glob("*.mp4"))
-            if not video_candidates:
-                raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
-            first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
+            # Use a frame from an accepted early-scene moving shot, never a
+            # random still from a later scene.
+            for scene in sorted(REMOTION_SCENES, key=lambda item: int(item.get("scene_no", 999))):
+                if int(scene.get("scene_no", 999)) > 3:
+                    continue
+                for shot in scene.get("shots", []):
+                    if shot.get("kind") != "video":
+                        continue
+                    relative = Path(str(shot.get("asset", "")))
+                    if relative.is_absolute() or ".." in relative.parts:
+                        continue
+                    source = OUT / relative
+                    credit = next((item for item in CREDITS if item.get("filename") == source.name), {})
+                    if iss_visual_metadata_rejection_reason(
+                        source,
+                        {
+                            "search_query": "ISS astronaut EVA spacewalk outside station truss",
+                            "visual_prompt": "Exterior ISS astronaut performing a spacewalk",
+                            "narration": "An astronaut works outside the International Space Station.",
+                        },
+                        credit=credit,
+                    ):
+                        continue
+                    first_visual = extract_video_still(source, "thumbnail_source")
+                    break
+                if first_visual is not None:
+                    break
+        if first_visual is None:
+            raise RuntimeError(
+                "No relevant early-scene ISS/EVA visual passed the thumbnail source gate."
+            )
 
     total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
     music = make_ambient_bed(total_voice_seconds)

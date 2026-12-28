@@ -110,7 +110,7 @@ jobs:
 
       - name: Check Python syntax and research fallback
         run: |
-          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py scripts/canva_preflight.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
@@ -239,6 +239,14 @@ jobs:
           print('Deepgram Aura-2 narration, Whisper subtitle timing and FLUX.1 Schnell image generation will be attempted; Edge TTS and local caption timing are the quota-safe voice/subtitle fallbacks.')
           PY
 
+      - name: Authenticate Canva through Cloudflare and verify API access
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 3
+        env:
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+        run: python -u scripts/canva_preflight.py
+
       - name: Research topic and generate script/storyboard
         if: github.event_name != 'pull_request'
         timeout-minutes: 20
@@ -266,7 +274,8 @@ jobs:
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          VISUAL_QA_MODEL: gemini-3.1-flash-lite
+          VISUAL_QA_MODEL: gemini-3.8-flash
+          VISUAL_QA_FALLBACK_MODELS: gemini-3.5-flash-lite,gemini-3.1-flash-lite
           RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
         run: python -u render_video.py
 

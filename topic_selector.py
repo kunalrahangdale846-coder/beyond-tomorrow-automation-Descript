@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.3"
+TOPIC_SELECTOR_VERSION = "2.8"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -53,6 +53,7 @@ PROMOTIONAL_PUBLISHER_MARKERS = (
 
 
 DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
+    ("nasa_space_station", "https://www.nasa.gov/blogs/spacestation/feed/", "NASA", "space_astronomy"),
     ("bbc_science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "BBC News", "general_science"),
     ("nature_news", "https://www.nature.com/nature.rss", "Nature", "general_science"),
     ("phys_org", "https://phys.org/rss-feed/", "Phys.org", "general_science"),
@@ -147,7 +148,19 @@ def informative_tokens(value: str) -> set[str]:
 
 
 def _publisher_key(value: str) -> str:
-    return normalize_text(value)
+    """Canonicalise publisher labels so feed/domain aliases are not counted twice."""
+    key = normalize_text(value)
+    # Google News may label the same NASA newsroom as either "NASA" or
+    # "NASA.gov"; direct RSS feeds also identify it as "NASA". Treat those
+    # aliases as one publisher, not separate independent sources.
+    if key in {
+        "nasa",
+        "nasa gov",
+        "national aeronautics and space administration",
+        "national aeronautics space administration",
+    }:
+        return "nasa"
+    return key
 
 
 def _publisher_is_promotional(publisher: str, topic: str) -> bool:
@@ -483,6 +496,101 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
     return candidates
 
 
+NASA_ISS_PUMP_COMPLETION_URL = (
+    "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+    "spacewalkers-successfully-install-spare-pump-module/"
+)
+
+
+def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]]) -> bool:
+    """Require NASA's item-level completion report before treating prep headlines as stale."""
+    for candidate in ranked_candidates:
+        topic = str(candidate.get("topic", "")).lower()
+        if not ("spacewalk" in topic and "pump" in topic):
+            continue
+        # Use the complete evidence set here. "supporting_headlines" is only
+        # the six most recent rows written to the decision artifact; the NASA
+        # completion report can fall just outside that display window.
+        evidence_rows = candidate.get("_all_supporting_headlines") or candidate.get("supporting_headlines", [])
+        for article in evidence_rows:
+            url = str(article.get("url", "")).strip().rstrip("/")
+            publisher = _publisher_key(str(article.get("publisher", "")))
+            article_text = (
+                str(article.get("title", "")) + " " + str(article.get("summary", ""))
+            ).lower()
+            nasa_primary_completion = (
+                publisher == "nasa"
+                and "pump" in article_text
+                and ("spacewalk" in article_text or "eva" in article_text)
+                and any(term in article_text for term in (
+                    "complete", "completed", "successfully install",
+                    "installed", "install spare",
+                ))
+            )
+            exact_nasa_completion_url = (
+                publisher == "nasa"
+                and url == NASA_ISS_PUMP_COMPLETION_URL.rstrip("/")
+            )
+            # Google News may wrap a NASA newsroom item URL while preserving
+            # NASA as the publisher. Accept that only when the headline itself
+            # clearly states the completed pump-installation outcome.
+            if exact_nasa_completion_url or nasa_primary_completion:
+                return True
+    return False
+
+
+def is_current_iss_pump_completion_candidate(candidate: dict[str, Any]) -> bool:
+    """Recognize NASA's confirmed second-spacewalk pump installation as the current story stage."""
+    topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
+    if "second spacewalk" not in topic or "pump" not in topic:
+        return False
+    if not any(term in topic for term in ("complete", "completed", "install", "installed", "replacement")):
+        return False
+    evidence_rows = candidate.get("_all_supporting_headlines") or candidate.get("supporting_headlines", [])
+    for article in evidence_rows:
+        publisher = _publisher_key(str(article.get("publisher", "")))
+        article_text = (
+            str(article.get("title", "")) + " " + str(article.get("summary", ""))
+        ).lower()
+        if (
+            publisher == "nasa"
+            and "pump" in article_text
+            and "spacewalk" in article_text
+            and any(term in article_text for term in (
+                "complete", "completed", "successfully install", "installed", "install spare",
+            ))
+        ):
+            return True
+    return False
+
+
+def is_superseded_iss_pump_preparation_candidate(candidate: dict[str, Any]) -> bool:
+    """Detect an old pre-EVA plan after the exact NASA completion report is available."""
+    topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
+    evidence = " ".join(
+        str(item.get("title", "")) + " " + str(item.get("summary", ""))
+        for item in (
+            candidate.get("_all_supporting_headlines")
+            or candidate.get("supporting_headlines", [])
+        )
+        if isinstance(item, dict)
+    ).lower()
+    event_context = topic + " " + evidence
+    has_iss_pump_event = (
+        "spacewalk" in event_context
+        and "pump" in event_context
+        and any(term in event_context for term in ("repair", "thermal", "replacement", "module"))
+    )
+    preparation_stage = any(term in topic for term in (
+        "prep", "prepare", "preparing", "plan", "plans", "scheduled", "schedule",
+        "to continue", "will continue", "set for",
+    ))
+    completed_stage = any(term in topic for term in (
+        "complete", "completed", "install", "installed", "replacement complete",
+    ))
+    return bool(has_iss_pump_event and preparation_stage and not completed_stage)
+
+
 def score_topic_candidates(
     candidates: list[dict[str, Any]],
     headlines: list[dict[str, Any]],
@@ -542,6 +650,60 @@ def score_topic_candidates(
                     "topic_match_terms": shared_terms,
                     "story_specific_match_terms": specific_shared_terms,
                 })
+        # A candidate cluster can be titled with an older preparation headline
+        # even though its supporting evidence already contains NASA's completed
+        # second-spacewalk report. Promote that evidence-backed outcome to the
+        # cluster title before freshness, duplicate-history and ranking checks.
+        completion_rows = []
+        event_context = " ".join(
+            [topic] + [
+                str(item.get("title", "")) + " " + str(item.get("summary", ""))
+                for item in supporting
+            ]
+        ).lower()
+        iss_pump_story = (
+            "spacewalk" in event_context
+            and "pump" in event_context
+            and any(term in event_context for term in ("thermal", "cooling", "repair", "replacement", "module"))
+        )
+        if iss_pump_story:
+            for item in supporting:
+                article_title = str(item.get("title", "")).strip()
+                article_text = (article_title + " " + str(item.get("summary", ""))).lower()
+                publisher = _publisher_key(str(item.get("publisher", "")))
+                if (
+                    publisher == "nasa"
+                    and "second spacewalk" in article_text
+                    and "pump" in article_text
+                    and any(term in article_text for term in (
+                        "complete", "completed", "successfully install",
+                        "installed", "install spare",
+                    ))
+                ):
+                    completion_rows.append(item)
+        current_title_is_preparation = any(term in topic.lower() for term in (
+            "prep", "prepare", "preparing", "plan", "plans", "scheduled", "schedule",
+        )) and not any(term in topic.lower() for term in (
+            "complete", "completed", "installed", "successfully install",
+        ))
+        if completion_rows and current_title_is_preparation:
+            completion_rows.sort(
+                key=lambda item: str(item.get("published", "")),
+                reverse=True,
+            )
+            nasa_completion_title = str(completion_rows[0].get("title", "")).strip()
+            if nasa_completion_title:
+                print(
+                    f"TOPIC TITLE PROMOTED FROM NASA COMPLETION EVIDENCE: "
+                    f"{topic!r} -> {nasa_completion_title!r}",
+                    flush=True,
+                )
+                topic = nasa_completion_title
+                topic_terms = informative_tokens(topic)
+                topic_specific_terms = topic_terms - GENERIC_TOPIC_TERMS
+                if len(topic_specific_terms) < 2:
+                    continue
+
         all_publishers = {
             _publisher_key(str(item.get("publisher", "")))
             for item in supporting
@@ -649,16 +811,49 @@ def score_topic_candidates(
             "feed_count": len(feeds),
             "mean_age_hours": round(mean_age, 1),
             "supporting_headlines": selected_headlines[:6],
+            # Kept only during scoring so event-stage checks see all evidence,
+            # not just the truncated six-line artifact display.
+            "_all_supporting_headlines": supporting,
+            "_current_iss_pump_completion": is_current_iss_pump_completion_candidate({
+                "topic": topic,
+                "_all_supporting_headlines": supporting,
+            }),
         })
 
+    # A later, item-level NASA outcome must supersede stale preparation headlines.
+    # Apply this only when that exact NASA completion report is present in an
+    # independently eligible multi-publisher candidate.
+    if has_authoritative_iss_pump_completion(ranked):
+        before = len(ranked)
+        ranked = [
+            item for item in ranked
+            if not is_superseded_iss_pump_preparation_candidate(item)
+        ]
+        removed = before - len(ranked)
+        if removed:
+            print(
+                "TOPIC STAGE UPDATE: discarded "
+                f"{removed} stale ISS pump preparation candidate(s); NASA's Dec. 27 "
+                "report confirms the spare pump was installed.",
+                flush=True,
+            )
+
+    # When NASA confirms the second pump-replacement spacewalk is complete,
+    # rank that current outcome ahead of older first-spacewalk and preparation
+    # headlines about the same repair sequence.
     ranked.sort(
         key=lambda item: (
+            0 if item.get("_current_iss_pump_completion") else 1,
             -float(item["score"]),
             -int(item["publisher_count"]),
             -int(item["headline_count"]),
             str(item["topic"]).lower(),
         )
     )
+    # Internal working fields must never enter the persisted selection artifact.
+    for item in ranked:
+        item.pop("_all_supporting_headlines", None)
+        item.pop("_current_iss_pump_completion", None)
     return ranked
 
 

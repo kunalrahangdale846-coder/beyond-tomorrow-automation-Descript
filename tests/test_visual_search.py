@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import tempfile
 import unittest
@@ -34,18 +35,64 @@ from render_video import (
     local_visual_quality_score,
     normalize_visual_qa_verdict,
     normalize_multiframe_visual_qa_verdict,
+    configured_visual_qa_models,
     is_disallowed_iss_training_asset,
     visual_label_for_asset,
     openverse_tag_match_score,
     pixabay_tag_match_score,
     visual_query_variants,
     visual_matches_narration,
+    is_mission_control_virtual_tour_mismatch,
     pixabay_video,
     validate_cinematic_motion_coverage,
+    iss_visual_metadata_rejection_reason,
+    select_thumbnail_visual,
 )
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_rejects_generic_mission_control_virtual_tour_for_flight_controller_shot(self):
+        candidate = Path("nasa_scene_06_shot_02.mp4")
+        credit = {
+            "filename": candidate.name,
+            "source": "NASA Image and Video Library",
+            "creator": "JSC",
+            "source_url": "https://images.nasa.gov/details/jsc2021m000790_JSC_MCC",
+            "notes": (
+                "NASA library title: Johnson Space Center Mission Control Center Capabilities. "
+                "A virtual tour of the JSC Mission Control Center."
+            ),
+        }
+        shot = {
+            "narration": "Ground controllers review ISS repair telemetry at their consoles.",
+            "search_query": "NASA ISS flight controllers mission control consoles",
+            "visual_prompt": "Visible flight controllers at active consoles, not a map-only display.",
+        }
+        with patch("render_video.CREDITS", [credit]):
+            self.assertTrue(is_mission_control_virtual_tour_mismatch(candidate, shot))
+
+    def test_allows_mission_control_clip_with_item_specific_operational_source(self):
+        candidate = Path("nasa_live_iss_controller_test.mp4")
+        credit = {
+            "filename": candidate.name,
+            "source": "NASA Image and Video Library",
+            "creator": "NASA",
+            "source_url": "https://images.nasa.gov/details/iss-motor-test-live",
+            "notes": "ISS flight controllers monitor a documented pump motor spin-up test.",
+        }
+        shot = {
+            "narration": "Ground controllers briefly spin up the spare pump module motors.",
+            "search_query": "ISS flight controllers pump motor spin up test",
+            "visual_prompt": "NASA controllers monitoring the actual pump test at consoles.",
+        }
+        with patch("render_video.CREDITS", [credit]):
+            self.assertFalse(is_mission_control_virtual_tour_mismatch(candidate, shot))
+
+    def setUp(self):
+        render_video._VISION_DISABLED_REASON = ""
+        render_video._VISION_DISABLED_MODELS.clear()
+        render_video._VISION_CLIENT = None
+
     def test_black_hole_search_expands_to_cinematic_subject_terms(self):
         variants = visual_query_variants({
             "search_query": "Black hole accretion disk and event horizon"
@@ -1388,6 +1435,109 @@ class VisualSearchTests(unittest.TestCase):
                 clip, {"narration": "An astronaut works outside the ISS."}
             ))
 
+    def test_hard_rejects_apollo_13_capsule_recovery_for_iss_eva(self):
+        candidate = Path("pixabay_image_scene_07_shot_01.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "Pixabay stock image",
+            "source": "Pixabay",
+            "creator": "WikiImages",
+            "source_url": "https://pixabay.com/photos/apollo-13-landing-module-60613/",
+            "notes": "Asset title: Apollo 13 landing module recovered at sea.",
+        }
+        shot = {
+            "narration": "NASA plans a third spacewalk to finish the ISS pump installation.",
+            "search_query": "ISS external cooling pump module astronaut spacewalk",
+        }
+        with patch("render_video._CURRENT_TOPIC", "Astronauts complete ISS pump module spacewalk"), \
+             patch("render_video.CREDITS", [credit]):
+            reason = iss_visual_metadata_rejection_reason(candidate, shot)
+        self.assertIn("Apollo/capsule", reason)
+
+    def test_hard_rejects_earth_observation_window_portrait_for_external_eva(self):
+        candidate = Path("nasa_image_scene_07_shot_02.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "NASA image",
+            "source": "NASA Image and Video Library",
+            "creator": "MSFC",
+            "source_url": "https://images.nasa.gov/details/0201919",
+            "notes": (
+                "NASA library title: International Space Station (ISS). "
+                "Astronaut Michael J. Bloomfield looks through the Earth observation window "
+                "in the Destiny laboratory."
+            ),
+        }
+        shot = {
+            "narration": "Astronauts conduct a spacewalk outside the ISS.",
+            "search_query": "ISS astronaut external spacewalk",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"), \
+             patch("render_video.CREDITS", [credit]):
+            reason = iss_visual_metadata_rejection_reason(candidate, shot)
+        self.assertIn("window-view", reason)
+
+    def test_allows_item_attributed_iss_eva_image_for_external_spacewalk(self):
+        candidate = Path("openverse_image_scene_02_shot_02.jpg")
+        credit = {
+            "filename": candidate.name,
+            "type": "Openverse openly licensed image",
+            "source": "Openverse / rawpixel",
+            "creator": "NASA",
+            "source_url": "https://www.rawpixel.com/image/440786/free-photo-image-astronaut-anchor-construction",
+            "notes": "Asset title: NASA astronaut Garrett Reisman during EVA 1. Original from NASA.",
+        }
+        shot = {
+            "narration": "A NASA astronaut works on the ISS truss during an EVA.",
+            "search_query": "International Space Station astronaut EVA Canadarm2 truss",
+        }
+        with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"), \
+             patch("render_video.CREDITS", [credit]):
+            self.assertEqual(iss_visual_metadata_rejection_reason(candidate, shot), "")
+
+    def test_thumbnail_selector_ignores_apollo_and_window_images_and_chooses_early_eva_photo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "assets"
+            assets.mkdir()
+            for name in ("pixabay_apollo.jpg", "openverse_eva.jpg", "nasa_window.jpg"):
+                Image.new("RGB", (1200, 800), (70, 100, 130)).save(assets / name, "JPEG")
+            scenes = [
+                {"scene_no": 1, "shots": [{"asset": "assets/pixabay_apollo.jpg", "kind": "image"}]},
+                {"scene_no": 2, "shots": [{"asset": "assets/openverse_eva.jpg", "kind": "image"}]},
+                {"scene_no": 4, "shots": [{"asset": "assets/nasa_window.jpg", "kind": "image"}]},
+            ]
+            credits = [
+                {
+                    "filename": "pixabay_apollo.jpg", "type": "Pixabay stock image",
+                    "source": "Pixabay", "creator": "WikiImages",
+                    "source_url": "https://pixabay.com/photos/apollo-13-landing-module-60613/",
+                    "notes": "Apollo 13 landing module recovered at sea.",
+                },
+                {
+                    "filename": "openverse_eva.jpg", "type": "Openverse openly licensed image",
+                    "source": "Openverse", "creator": "NASA",
+                    "source_url": "https://example.org/astronaut-eva",
+                    "notes": "NASA astronaut Garrett Reisman during EVA 1, outside the ISS truss.",
+                },
+                {
+                    "filename": "nasa_window.jpg", "type": "NASA image",
+                    "source": "NASA Image and Video Library", "creator": "MSFC",
+                    "source_url": "https://images.nasa.gov/details/0201919",
+                    "notes": "Earth observation window in the Destiny laboratory.",
+                },
+            ]
+            with patch("render_video._CURRENT_TOPIC", "ISS spacewalk cooling pump repair"):
+                selected = select_thumbnail_visual(scenes, credits, root)
+            self.assertIsNotNone(selected)
+            self.assertEqual(selected.name, "openverse_eva.jpg")
+
+    def test_pixabay_image_credit_uses_selected_hit_tags_not_stale_outer_loop_tags(self):
+        import inspect
+        source = inspect.getsource(render_video.pixabay_image)
+        self.assertIn("item_tags = str(item.get(\"tags\", \"\"))", source)
+        self.assertIn("item.get('tags', '')", source)
+
     def test_visual_labels_distinguish_live_archive_animation_and_reconstruction(self):
         animation = visual_label_for_asset(
             Path("iss_archive_spacewalk90_animation_scene_07_shot_02.mp4"),
@@ -1406,6 +1556,16 @@ class VisualSearchTests(unittest.TestCase):
         )
         self.assertEqual(animation, "NASA ANIMATION")
         self.assertEqual(archive, "HISTORICAL ARCHIVE • CONTEXT ONLY")
+        metadata_label = visual_label_for_asset(
+            Path("iss_archive_spacewalk41_action_cam_scene_01_shot_01.mp4"),
+            {
+                "type": "Wikimedia Commons NASA ISS archival video",
+                "source": "Wikimedia Commons",
+                "notes": "From a different historical EVA. Contextual archive B-roll only; not the December 2026 event.",
+            },
+            "primary",
+        )
+        self.assertEqual(metadata_label, "HISTORICAL ARCHIVE • CONTEXT ONLY")
         self.assertEqual(reconstruction, "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL")
 
     def test_visual_quota_failure_uses_local_source_gate_without_retries(self):
@@ -1438,6 +1598,10 @@ class VisualSearchTests(unittest.TestCase):
                 patch("render_video.CREDITS", [credit]),
                 patch("render_video.local_source_relevance_score", return_value=4),
                 patch("render_video.local_visual_quality_score", return_value=0.84),
+                patch.dict(os.environ, {
+                    "VISUAL_QA_MODEL": "gemini-primary",
+                    "VISUAL_QA_FALLBACK_MODELS": "",
+                }),
             ):
                 accepted = visual_matches_narration(
                     image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
@@ -1445,6 +1609,213 @@ class VisualSearchTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(client.models.calls, 1)
 
+
+    def _mock_video_frame_jpeg(self):
+        buffer = io.BytesIO()
+        frame = Image.effect_noise((360, 640), 80).convert("RGB")
+        ImageDraw.Draw(frame).ellipse((90, 170, 270, 430), fill=(235, 190, 80))
+        frame.save(buffer, format="JPEG")
+        return buffer.getvalue()
+
+    def _strict_video_verdict(self, *, relevant=True):
+        return json.dumps([
+            {
+                "relevant": relevant,
+                "score": 0.94 if relevant else 0.2,
+                "visual_quality": 0.9,
+                "depicted": "astronaut performing an exterior ISS repair" if relevant else "unrelated studio presenter",
+                "reason": "direct visual match" if relevant else "unrelated content",
+                "quality_reason": "clear detailed portrait footage",
+            }
+            for _ in range(4)
+        ])
+
+    def test_visual_qa_falls_back_to_another_gemini_model_after_primary_quota(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                model = kwargs["model"]
+                self.calls.append(model)
+                if model == "gemini-primary":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+                return Mock(text=verdict_json)
+
+        verdict_json = self._strict_video_verdict()
+        fake_models = FakeModels()
+        client = Mock(models=fake_models)
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", client),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+            self.assertIn("gemini-primary", render_video._VISION_DISABLED_MODELS)
+        self.assertTrue(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+
+    def test_visual_qa_fallback_still_rejects_a_clip_with_an_irrelevant_frame(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                self.calls.append(kwargs["model"])
+                if kwargs["model"] == "gemini-primary":
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+                return Mock(text=verdict_json)
+
+        verdict_json = self._strict_video_verdict(relevant=False)
+        fake_models = FakeModels()
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", Mock(models=fake_models)),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback,gemini-last",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+        self.assertFalse(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+
+    def test_visual_qa_fails_closed_when_every_configured_model_is_exhausted(self):
+        credit = self._pixabay_video_credit()
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                self.calls.append(kwargs["model"])
+                raise RuntimeError("429 RESOURCE_EXHAUSTED daily quota exceeded")
+
+        fake_models = FakeModels()
+        frame_bytes = self._mock_video_frame_jpeg()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("render_video.AI_KEY", "test-key"),
+            patch("render_video._VISION_CLIENT", Mock(models=fake_models)),
+            patch("render_video._VISION_DISABLED_REASON", ""),
+            patch("render_video._VISION_DISABLED_MODELS", {}),
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.media_duration", return_value=12.0),
+            patch("render_video.subprocess.run", side_effect=lambda *args, **kwargs: Mock(stdout=frame_bytes)),
+            patch.dict(os.environ, {
+                "VISUAL_QA_MODEL": "gemini-primary",
+                "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+            }),
+        ):
+            accepted = visual_matches_narration(
+                Path(directory) / credit["filename"],
+                {"narration": "An astronaut repairs the cooling pump outside the ISS.",
+                 "search_query": "ISS astronaut exterior pump repair"},
+                1,
+                1,
+            )
+            self.assertIn(
+                "All configured Gemini visual-QA models are unavailable",
+                render_video._VISION_DISABLED_REASON,
+            )
+        self.assertFalse(accepted)
+        self.assertEqual(fake_models.calls, ["gemini-primary", "gemini-fallback"])
+
+    def test_visual_qa_model_configuration_is_ordered_and_deduplicated(self):
+        with patch.dict(os.environ, {
+            "VISUAL_QA_MODEL": "gemini-primary",
+            "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback,gemini-primary,,gemini-last",
+        }):
+            self.assertEqual(
+                configured_visual_qa_models(),
+                ["gemini-primary", "gemini-fallback", "gemini-last"],
+            )
+
+    def test_visual_qa_falls_back_to_next_model_after_persistent_primary_timeout(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival image",
+            "filename": "visual.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA",
+            "license": "Public domain",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-EVA.jpg",
+            "notes": "NASA astronaut performing an EVA outside the ISS.",
+        }
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                model = kwargs["model"]
+                self.calls.append(model)
+                if model == "gemini-primary":
+                    raise TimeoutError("read timed out")
+                return Mock(text=json.dumps({
+                    "relevant": True, "score": 0.93, "visual_quality": 0.88,
+                    "depicted": "ISS astronaut EVA", "reason": "direct match",
+                    "quality_reason": "clear detailed image",
+                }))
+
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "visual.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+            fake_models = FakeModels()
+            client = Mock(models=fake_models)
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", client),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video._VISION_DISABLED_MODELS", {}),
+                patch("render_video.CREDITS", [credit]),
+                patch("render_video.time.sleep"),
+                patch.dict("os.environ", {
+                    "VISUAL_QA_MODEL": "gemini-primary",
+                    "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+                }),
+            ):
+                accepted = render_video.visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+                self.assertIn("gemini-primary", render_video._VISION_DISABLED_MODELS)
+            self.assertTrue(accepted)
+            self.assertEqual(
+                fake_models.calls,
+                ["gemini-primary", "gemini-primary", "gemini-fallback"],
+            )
 
     def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
         credit = {
