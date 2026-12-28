@@ -544,6 +544,21 @@ jobs:
           )
           if visual_manifest_error:
               raise SystemExit('Final visual delivery manifest failed: ' + visual_manifest_error)
+
+          # Different filenames and video containers are not proof of different shots.
+          # Compare the actual sampled frames so a repeated diagram cannot pass QA.
+          from visual_diversity import validate_visual_diversity, write_visual_diversity_report
+          diversity = validate_visual_diversity(assets_dir, len(scenes))
+          write_visual_diversity_report(diversity, Path('output/visual_diversity_report.json'))
+          if not diversity.get('passed'):
+              raise SystemExit(
+                  'Visual composition diversity gate failed: '
+                  + '; '.join(diversity.get('errors', []))
+              )
+          print(
+              f"Visual composition diversity: {len(diversity.get('scene_results', []))} scenes "
+              "contain two materially distinct shots: PASS"
+          )
           credits_text = Path('output/asset_credits.txt').read_text(encoding='utf-8')
           missing_credit_text = [
               Path(name).name for name in timeline_visuals
@@ -640,6 +655,7 @@ jobs:
             output/thumbnail.jpg
             output/visual_contact_sheet.jpg
             output/visual_coverage_report.json
+            output/visual_diversity_report.json
             output/remotion_timeline.json
             output/assets/subtitles_*.srt
             output/remotion_timeline.json
