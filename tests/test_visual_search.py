@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 
 from render_video import (
     create_fallback_visual,
+    cinematic_image_prompt,
     get_visual,
     curiosity_curated_video,
     extract_nasa_plus_spacewalk_archive_items,
