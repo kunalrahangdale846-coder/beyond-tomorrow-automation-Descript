@@ -156,8 +156,8 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
     def test_create_voice_switches_to_edge_once_for_all_remaining_scenes(self):
         render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
         with (
-            patch(
             patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
+            patch(
                 "render_video._create_cloudflare_voice",
                 side_effect=render_video.AIProviderUnavailable("daily account quota exhausted"),
             ) as cloudflare,
