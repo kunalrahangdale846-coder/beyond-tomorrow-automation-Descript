@@ -599,15 +599,17 @@ def validate_factory_robotics_alignment(data: dict[str, Any]) -> None:
                 f"Scene {scene_no} drifts away from the selected factory-robotics story."
             )
         for shot_no, shot in enumerate(scene.get("shots", []), 1):
-            shot_text = " ".join(str(shot.get(key, "")) for key in (
-                "search_query", "visual_prompt"
-            )).lower()
-            if not any(term in shot_text for term in shot_terms):
-                raise ValueError(
-                    f"Scene {scene_no}, shot {shot_no} is off-topic: every visual search "
-                    "for this story must show a robot, actuator, machine-tending task, "
-                    "factory automation or a robotic production line."
-                )
+            # Validate the actual search query independently. A relevant visual_prompt
+            # must not be allowed to hide an unrelated search query (for example,
+            # cloud-computing footage inserted into a factory-robotics storyboard).
+            for field in ("search_query", "visual_prompt"):
+                shot_text = str(shot.get(field, "")).lower()
+                if not any(term in shot_text for term in shot_terms):
+                    raise ValueError(
+                        f"Scene {scene_no}, shot {shot_no} is off-topic: {field} must "
+                        "show a robot, actuator, machine-tending task, factory automation "
+                        "or a robotic production line."
+                    )
 
 
 def validate_script(data: dict[str, Any], topic: str = "") -> int:
