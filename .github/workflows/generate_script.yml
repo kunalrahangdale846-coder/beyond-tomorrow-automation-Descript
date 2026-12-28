@@ -267,7 +267,7 @@ jobs:
           ENABLE_CLOUDFLARE_TTS: 'false'
           AI_IMAGE_MODEL: gemini-3-pro-image
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
-          CLOUDFLARE_IMAGE_STEPS: '4'
+          CLOUDFLARE_IMAGE_STEPS: '8'
           ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'

@@ -73,7 +73,7 @@ _CLOUDFLARE_TTS_DISABLED_REASON = ""
 _CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
 _CLOUDFLARE_MODEL_DISABLED_REASONS: dict[str, str] = {}
 CLOUDFLARE_IMAGE_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
-CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "4"))))
+CLOUDFLARE_IMAGE_STEPS = max(1, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_STEPS", "8"))))
 _CF_IMAGE_DISABLED_REASON = ""
 # Reserve the shared Cloudflare Workers AI free daily allocation for only a
 # couple of high-value hero visuals. Stock/source footage is always searched
@@ -1276,6 +1276,20 @@ def cinematic_image_prompt(prompt: str) -> str:
             "because of gravitational lensing. Include a bright photon-ring region and a subtle star field; "
             "use striking blue-white or amber plasma, high contrast and a clear central silhouette. "
             "Do not render a plain black circle, a generic nebula, a cartoon or a flat diagram. "
+        )
+    elif any(term in lower for term in (
+        "semiconductor", "silicon wafer", "chip packaging", "chiplet",
+        "interposer", "microchip", "integrated circuit", "ai accelerator",
+    )):
+        subject_guidance = (
+            "For semiconductor manufacturing, show a clearly recognizable physical silicon wafer: "
+            "a large circular reflective wafer with a precise grid of tiny rectangular dies, held or "
+            "processed in a real semiconductor cleanroom. Show wafer surface detail in sharp focus, "
+            "with believable cleanroom tools and technicians only as secondary context. If the shot "
+            "is about advanced packaging, show a real silicon die, substrate and interposer assembly "
+            "with visible fine-pitch connections, not a generic server rack or green printed circuit "
+            "board. Use a macro documentary camera look, realistic scale, sharp optical detail, "
+            "natural cleanroom lighting, no text, no labels, no logos, no glowing fantasy circuitry. "
         )
     return style + subject_guidance + "Specific shot and subject: " + prompt
 

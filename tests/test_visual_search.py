@@ -1532,6 +1532,15 @@ class SemiconductorVisualFallbackTests(unittest.TestCase):
         self.assertNotIn("space telescope detector assembly", joined)
         self.assertNotIn("overhead lighting", joined)
 
+    def test_semiconductor_cinematic_prompt_demands_a_clear_wafer_or_die_subject(self):
+        prompt = cinematic_image_prompt(
+            "Close-up of a polished silicon wafer with a grid of semiconductor dies in a cleanroom"
+        ).lower()
+        self.assertIn("large circular reflective wafer", prompt)
+        self.assertIn("sharp focus", prompt)
+        self.assertIn("not a generic server rack", prompt)
+        self.assertIn("no glowing fantasy circuitry", prompt)
+
     def test_precision_wafer_processing_metadata_matches_semiconductor_query(self):
         credit = {
             "type": "Openverse image",
