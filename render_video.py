@@ -3477,9 +3477,17 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
         if _VISION_DISABLED_REASON:
             return local_source_visual_gate(path, shot, frames, scene_no, shot_no)
         if _VISION_CLIENT is None:
+            visual_qa_timeout_ms = max(
+                15_000,
+                min(60_000, int(os.environ.get("VISUAL_QA_TIMEOUT_MS", "30000"))),
+            )
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
-                http_options=types.HttpOptions(timeout=15_000),
+                http_options=types.HttpOptions(timeout=visual_qa_timeout_ms),
+            )
+            print(
+                f"VISUAL QA client timeout: {visual_qa_timeout_ms / 1000:.0f}s per model attempt.",
+                flush=True,
             )
         prompt = (
             "You are a strict visual fact-checker and premium documentary footage editor. "
@@ -3564,10 +3572,18 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
                         time.sleep(delay)
                         continue
 
-                    # A persistent transport timeout is likely shared by all models;
-                    # open the global breaker rather than firing more requests.
+                    # A timeout can be model-specific (or a temporary overloaded
+                    # regional endpoint). Disable this model for the run and try the
+                    # next configured vision model before opening the global breaker.
                     if timed_out:
-                        raise attempt_error
+                        _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
+                        model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
+                        print(
+                            f"VISUAL QA MODEL DISABLED after repeated timeout: {model_name}; "
+                            "trying the next configured model.",
+                            flush=True,
+                        )
+                        break
 
                     _VISION_DISABLED_MODELS[model_name] = str(attempt_error)[:220]
                     model_errors.append(f"{model_name}: {str(attempt_error)[:180]}")
