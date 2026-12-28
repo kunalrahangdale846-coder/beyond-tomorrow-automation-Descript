@@ -93,6 +93,51 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(ranked[0]["trusted_publisher_count"], 2)
         self.assertEqual(set(ranked[0]["independent_publishers"]), {"nasa", "phys org"})
 
+    def test_later_nasa_completion_report_supersedes_preparation_headline(self) -> None:
+        completion_url = (
+            "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+            "spacewalkers-successfully-install-spare-pump-module/"
+        )
+        headlines = [
+            article(0, "Astronauts Complete Second Spacewalk for Pump Module Replacement", "NASA", 1),
+            article(1, "Astronauts install spare pump after second ISS spacewalk", "Reuters", 2),
+            article(2, "NASA astronauts complete pump replacement spacewalk", "BBC", 3),
+            article(3, "Astronauts Prep for Spacewalk to Continue Thermal Repairs", "NASA", 3),
+            article(4, "ISS crew prepare second spacewalk to replace cooling pump", "Reuters", 4),
+            article(5, "Astronauts prepare for thermal repair spacewalk at ISS", "Phys.org", 5),
+        ]
+        headlines[0]["url"] = completion_url
+        candidates = [
+            {
+                "topic": "Astronauts Prep for Spacewalk to Continue Thermal Repairs",
+                "headline_ids": [3, 4, 5],
+            },
+            {
+                "topic": "Astronauts Complete Second Spacewalk for Pump Module Replacement",
+                "headline_ids": [0, 1, 2],
+            },
+        ]
+        ranked = score_topic_candidates(candidates, headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertIn("Complete Second Spacewalk", ranked[0]["topic"])
+        self.assertTrue(any(
+            item["url"].rstrip("/") == completion_url.rstrip("/")
+            for item in ranked[0]["supporting_headlines"]
+        ))
+
+    def test_preparation_topic_remains_when_no_authoritative_completion_evidence_exists(self) -> None:
+        headlines = [
+            article(0, "Astronauts Prep for Spacewalk to Continue Thermal Repairs", "NASA", 1),
+            article(1, "ISS crew prepare second spacewalk to replace cooling pump", "Reuters", 2),
+            article(2, "Astronauts prepare for thermal repair spacewalk at ISS", "Phys.org", 3),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Astronauts Prep for Spacewalk to Continue Thermal Repairs",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertIn("Prep for Spacewalk", ranked[0]["topic"])
+
     def test_independent_recent_coverage_is_ranked(self) -> None:
         candidates = [{
             "topic": "Webb telescope black hole in a red galaxy",
