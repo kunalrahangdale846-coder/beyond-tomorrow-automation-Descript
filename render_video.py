@@ -4320,7 +4320,7 @@ def validate_subtitle_content(content: str, narration: str) -> str | None:
 
 def validate_narration_audio_duration(narration: str, duration: float, provider: str) -> None:
     """Reject a voice track that is implausibly short for its complete narration."""
-    word_count = len(re.findall(r"\\b[\\w’'-]+\\b", str(narration or "")))
+    word_count = len(re.findall(r"\b[\w’'-]+\b", str(narration or "")))
     if word_count < 1 or not math.isfinite(duration) or duration <= 0:
         raise RuntimeError(f"{provider} produced an invalid narration duration.")
     # A natural English narrator should not need fewer than ~13.3 seconds per
@@ -4347,10 +4347,10 @@ async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
     }
     delivery = str(scene.get("delivery", "explanatory")).lower()
     rate_delta, pitch = delivery_profiles.get(delivery, (-1, 0))
-    base_rate_match = re.search(r"([+-]?\\d+)", VOICE_RATE)
+    base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
     rate = max(-10, min(10, base_rate + rate_delta))
-    narration = re.sub(r"\\s+", " ", str(scene.get("narration", "")).strip())
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
     if not narration:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
 
