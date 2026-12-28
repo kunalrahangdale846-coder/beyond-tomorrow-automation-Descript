@@ -1521,5 +1521,59 @@ class VisualSearchTests(unittest.TestCase):
             self.assertIn("scale=1080:1920:force_original_aspect_ratio=increase", video_filter)
             self.assertIn("crop=1080:1920", video_filter)
 
+class SemiconductorVisualFallbackTests(unittest.TestCase):
+    def test_semiconductor_queries_use_wafer_packaging_terms_not_telescope_alias(self):
+        variants = visual_query_variants({
+            "search_query": "silicon wafer cleanroom overhead lighting",
+            "visual_prompt": "Semiconductor wafer fabrication in a cleanroom",
+        })
+        joined = " | ".join(variants).lower()
+        self.assertIn("semiconductor wafer fabrication cleanroom", joined)
+        self.assertNotIn("space telescope detector assembly", joined)
+        self.assertNotIn("overhead lighting", joined)
+
+    def test_precision_wafer_processing_metadata_matches_semiconductor_query(self):
+        credit = {
+            "type": "Openverse image",
+            "source": "Openverse / Wikimedia",
+            "creator": "BY",
+            "source_url": "https://commons.wikimedia.org/wiki/File:Precision_Wafer_Processing.jpg",
+            "notes": "Precision Wafer Processing in a Cleanroom",
+        }
+        shot = {
+            "search_query": "silicon wafer cleanroom",
+            "visual_prompt": "Semiconductor wafer processing in a cleanroom",
+            "narration": "Advanced packaging connects silicon dies.",
+        }
+        self.assertGreaterEqual(local_source_relevance_score(credit, shot), 3)
+
+    def test_credited_cloudflare_illustration_can_pass_local_gate_when_vision_is_unavailable(self):
+        credit = {
+            "type": "AI-generated image",
+            "filename": "cloudflare_flux_scene_01_shot_01.png",
+            "source": "Cloudflare Workers AI / @cf/black-forest-labs/flux-1-schnell",
+            "creator": "Black Forest Labs",
+            "license": "FLUX.1 Schnell model and Cloudflare Workers AI hosted inference terms",
+            "source_url": "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/",
+            "notes": (
+                "AI-generated illustrative artwork; scene prompt: silicon wafer processing "
+                "in a semiconductor cleanroom; not an observation or archival evidence."
+            ),
+        }
+        shot = {
+            "search_query": "silicon wafer cleanroom",
+            "visual_prompt": "Semiconductor wafer processing in a cleanroom",
+            "narration": "Advanced packaging connects silicon dies.",
+        }
+        frames = [Image.effect_noise((360, 640), 90).convert("RGB")]
+        with patch("render_video.CREDITS", [credit]), patch(
+            "render_video.local_visual_quality_score", return_value=0.90
+        ):
+            accepted = local_source_visual_gate(
+                Path(credit["filename"]), shot, frames, 1, 1
+            )
+        self.assertTrue(accepted)
+
+
 if __name__ == "__main__":
     unittest.main()

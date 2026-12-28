@@ -1338,7 +1338,7 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             "AI-generated image", path.name, f"Google Gemini Nano Banana Pro ({IMAGE_MODEL})",
             "AI-generated", "Subject to Google Gemini API terms and billing",
             "https://ai.google.dev/gemini-api/docs/image-generation",
-            "Illustrative AI-generated visual; not a real photograph or scientific observation. Generated from the scene-specific visual prompt; semantic approval is required before timeline use.",
+            f"AI-generated illustrative visual; scene prompt: {prompt[:900]}; not a real photograph or scientific observation. Semantic approval is required before timeline use.",
         )
         print(f"GEMINI 2K IMAGE READY: {path} | {width}x{height}", flush=True)
         return path
@@ -1422,7 +1422,7 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
             "Black Forest Labs",
             "FLUX.1 Schnell model and Cloudflare Workers AI hosted inference terms; verify before publication",
             "https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/",
-            "AI-generated illustrative artwork; portrait crop made by the Beyond Tomorrow renderer; not an observation.",
+            f"AI-generated illustrative artwork; scene prompt: {prompt[:900]}; portrait crop made by the Beyond Tomorrow renderer; not an observation or archival evidence.",
         )
         neurons = response.headers.get("cf-ai-neurons", "")
         print(
@@ -1804,6 +1804,16 @@ def create_fallback_visual(shot: dict, scene_no: int, shot_no: int) -> Path:
     return path
 
 
+def is_semiconductor_topic(topic: str) -> bool:
+    """Identify chip, wafer and advanced-packaging stories that should not search NASA space footage."""
+    text = str(topic or "").lower()
+    return any(term in text for term in (
+        "semiconductor", "silicon wafer", "chip packaging", "chiplet",
+        "interposer", "ai hardware", "integrated circuit", "microchip",
+        "gpu package", "high bandwidth memory", "hbm",
+    ))
+
+
 def visual_query_variants(shot: dict) -> list[str]:
     """Turn scene-specific language into compact, subject-faithful stock-footage searches."""
     raw = str(shot.get("search_query", "")).strip()
@@ -1811,7 +1821,8 @@ def visual_query_variants(shot: dict) -> list[str]:
         "a", "an", "and", "at", "by", "close", "cinematic", "documentary",
         "footage", "for", "from", "in", "into", "of", "on", "shot", "the",
         "through", "to", "view", "wide", "with", "moving", "real", "vertical",
-        "portrait", "camera", "angle", "detail", "macro", "dramatic",
+        "portrait", "camera", "angle", "detail", "macro", "dramatic", "overhead",
+        "lighting", "bright", "dark",
     }
     words = [
         word.lower() for word in re.findall(r"[A-Za-z0-9]+", raw)
@@ -1829,6 +1840,19 @@ def visual_query_variants(shot: dict) -> list[str]:
 
     if is_iss_spacewalk_topic(_CURRENT_TOPIC):
         candidates.extend(iss_spacewalk_visual_queries(shot))
+
+    # Semiconductor and advanced-packaging searches need chip-fab terminology,
+    # never the old generic "cleanroom" -> space-telescope-detector alias.
+    semiconductor_terms = (
+        "semiconductor", "silicon wafer", "chip packaging", "chiplet",
+        "interposer", "ai hardware", "integrated circuit", "microchip",
+    )
+    if any(term in lower for term in semiconductor_terms) or is_semiconductor_topic(_CURRENT_TOPIC):
+        candidates.extend([
+            "semiconductor wafer fabrication cleanroom",
+            "advanced semiconductor chip packaging silicon interposer",
+            "AI accelerator silicon die package assembly",
+        ])
 
     # Focused aliases broaden a technical phrase without changing its subject.
     aliases = [
@@ -1851,7 +1875,7 @@ def visual_query_variants(shot: dict) -> list[str]:
         (("expanding universe", "cosmic expansion"), "expanding universe galaxy animation"),
         (("binary star",), "binary stars orbit space"),
         (("deformable mirror", "adaptive optics"), "telescope mirror optical laboratory"),
-        (("cleanroom", "camera sensor"), "space telescope detector assembly"),
+        (("camera sensor",), "camera sensor semiconductor fabrication"),
         (("solar array", "solar panel"), "satellite solar array deployment"),
         (("sunshield", "sun shield"), "James Webb sunshield deployment"),
         (("reflective foil", "thermal blanket", "multilayer insulation", "multi layer insulation"), "spacecraft thermal blanket gold foil"),
@@ -3272,6 +3296,17 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
         str(credit.get("source_url", "")),
         notes,
     ]).lower()
+    # Search libraries often describe a wafer image as "precision wafer
+    # processing" rather than repeating the full user query verbatim. Add a
+    # narrow synonym set only when the shot is explicitly about semiconductor
+    # fabrication; the final match still has to be present in source metadata.
+    if any(term in query_text.lower() for term in (
+        "semiconductor", "silicon wafer", "chip packaging", "chiplet", "interposer"
+    )):
+        query_tokens.update({
+            "semiconductor", "silicon", "wafer", "cleanroom",
+            "fabrication", "processing", "precision", "chip", "packaging",
+        })
     metadata_tokens = set(re.findall(r"[a-z0-9]+", metadata))
     return len(query_tokens & metadata_tokens)
 
@@ -3321,7 +3356,23 @@ def local_source_visual_gate(
         token in kind for token in ("nasa", "openverse", "wikimedia commons")
     )
     verified_pixabay = is_verified_pixabay_credit(credit)
-    if not trusted_existing_source and not verified_pixabay:
+    source = str(credit.get("source", "")).lower()
+    source_url = str(credit.get("source_url", "")).lower()
+    notes = str(credit.get("notes", "")).lower()
+    # AI artwork is not archival evidence, but it can be used transparently as
+    # an illustrative visual when the provider/model is identified, the
+    # generation prompt is retained in the credit, and relevance + quality pass.
+    trusted_ai_illustration = (
+        kind == "ai-generated image"
+        and (
+            source.startswith("cloudflare workers ai /")
+            or source.startswith("google gemini nano banana pro")
+        )
+        and source_url.startswith("https://")
+        and "ai-generated illustrative" in notes
+        and ("prompt:" in notes or "scene prompt:" in notes)
+    )
+    if not trusted_existing_source and not verified_pixabay and not trusted_ai_illustration:
         print(
             f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
             f"source type is not independently licensed/attributed ({kind}).",
@@ -4041,7 +4092,14 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     queries = visual_query_variants(shot)
     print(f"Visual selection scene {scene_no}, shot {shot_no}: " + " | ".join(queries), flush=True)
 
-    for provider in (nasa_video, pixabay_video):
+    # NASA's library is valuable for space science, but for semiconductor
+    # topics its broad search often returns telescope mirrors, Moon footage and
+    # unrelated observatory material. Keep those results out of chip stories.
+    video_providers = (
+        (pixabay_video,) if is_semiconductor_topic(_CURRENT_TOPIC)
+        else (nasa_video, pixabay_video)
+    )
+    for provider in video_providers:
         for query in queries:
             path = provider(query, scene_no, shot_no)
             if path:
@@ -4062,14 +4120,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Gemini-generated video after frame inspection: {generated_video.name}", flush=True)
         discard_visual(generated_video)
 
-    # Search official, topic-specific imagery before creating any conceptual image.
-    for query in queries[:2]:
-        path = nasa_image(query, scene_no, shot_no)
-        if path:
-            if visual_matches_narration(path, shot, scene_no, shot_no):
-                return path, "image"
-            print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
-            discard_visual(path)
+    # Search official, topic-specific NASA imagery for space stories. Do not
+    # send semiconductor queries to NASA's telescope/planet image index.
+    if not is_semiconductor_topic(_CURRENT_TOPIC):
+        for query in queries[:2]:
+            path = nasa_image(query, scene_no, shot_no)
+            if path:
+                if visual_matches_narration(path, shot, scene_no, shot_no):
+                    return path, "image"
+                print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
+                discard_visual(path)
 
     # Optional paid Gemini API image generation. This is deliberately opt-in:
     # the consumer Gemini subscription does not grant Gemini Developer API quota.
