@@ -98,6 +98,10 @@ def discover_trending_topic(
     selection_method = "deterministic multi-feed RSS clustering"
 
     if client is not None:
+        # The RSS collector sorts all subject areas together by publication
+        # time. A 48-item prefix can hide later AI/chips/robotics feeds behind
+        # a burst of space or general-science headlines, so give the editor a
+        # broad evidence window while preserving the original IDs.
         compact_headlines = [
             {
                 "id": item["id"],
@@ -106,7 +110,7 @@ def discover_trending_topic(
                 "published": item["published"],
                 "science_feed": item["feed"],
             }
-            for item in headlines[:48]
+            for item in headlines[:120]
         ]
         prompt = (
             "You are a science-news editor choosing candidate stories for an accurate 60-second "
@@ -115,17 +119,21 @@ def discover_trending_topic(
             "Return JSON only in this schema: "
             '{"candidates":[{"topic":"specific, neutral topic","reason":"one sentence",'
             '"headline_ids":[0,3,8]}]}.\n'
-            "Return up to five candidates. Each candidate MUST cite at least two different "
-            "headline IDs from at least two different publishers, both from recognised science "
-            "or mainstream news sources. Use only IDs present below. "
+            "Return up to eight candidates. Look across ALL provided feeds, not only the "
+            "first headlines. Deliberately consider multiple editorial areas: space/astronomy, "
+            "AI and software, chips/computing, robotics, cybersecurity, biotech/medicine, "
+            "climate/energy, quantum/physics and consumer technology. Do not force a space topic. "
+            "Each candidate MUST cite at least two different headline IDs from at least two "
+            "different publishers, both from recognised science, technology or mainstream "
+            "news sources. Use only IDs present below. "
             "The topic must be directly grounded in those headlines and name at least two "
             "concrete event/discovery details beyond shared organisation, mission, place or "
-            "instrument names. Avoid generic umbrella topics such as 'research on the ISS'. "
-            "Make every cited headline directly relevant to those specific details. It must be "
-            "suitable for a general-audience science documentary. Avoid celebrity, politics, "
-            "product promotion, unverified health advice, predictions presented as results, and "
-            "sensational claims. Prefer a substantive discovery or development with a clear "
-            "scientific question. Do not invent facts, metrics, or supporting headlines.\n\n"
+            "instrument names. Avoid generic umbrella topics. Make every cited headline directly "
+            "relevant to those specific details. It must be suitable for a general-audience "
+            "science/technology documentary. Avoid celebrity, politics, product promotion, "
+            "unverified health advice, predictions presented as results, and sensational claims. "
+            "Prefer a substantive discovery or development with a clear scientific question. "
+            "Do not invent facts, metrics, or supporting headlines.\n\n"
             + json.dumps(compact_headlines, ensure_ascii=False, indent=2)
         )
         for model in SCRIPT_MODELS[:2]:

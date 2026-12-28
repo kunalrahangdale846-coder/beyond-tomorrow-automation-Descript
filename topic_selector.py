@@ -59,6 +59,10 @@ TRUSTED_INDEPENDENT_PUBLISHER_MARKERS = (
     "medical xpress", "nature medicine", "cell press", "gene therapy network",
     "mit news", "mit technology review", "spectrum", "ieee",
     "new atlas", "quanta magazine", "the scientist", "phys.org",
+    "south china morning post", "yonhap", "yonhap news agency",
+    "korea joongang daily", "korea herald", "seoul economic daily",
+    "taipei times", "straits times", "koreajoongangdaily",
+    "asia nikkei", "nikkei asia", "the japan times", "ajupress",
 )
 
 PROMOTIONAL_PUBLISHER_MARKERS = (

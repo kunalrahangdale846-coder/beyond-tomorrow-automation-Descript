@@ -205,6 +205,8 @@ class TopicScoringTests(unittest.TestCase):
         for publisher in (
             "The Robot Report", "Tom's Hardware", "Semiconductor Engineering",
             "STAT News", "Fierce Biotech", "MIT Technology Review",
+            "South China Morning Post", "Yonhap News Agency",
+            "Korea JoongAng Daily", "Nikkei Asia",
         ):
             with self.subTest(publisher=publisher):
                 self.assertTrue(_publisher_is_trusted_independent(
