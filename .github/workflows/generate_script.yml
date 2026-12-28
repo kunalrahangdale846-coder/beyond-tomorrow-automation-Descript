@@ -166,7 +166,7 @@ jobs:
                   if secret_value:
                       body = body.replace(secret_value, "[REDACTED]")
               body = re.sub(r"(?i)(access_token|refresh_token|client_secret|authorization)(\\s*[:=]\\s*)[^,\\s\\\"]+",
-                            r"\\1\\2[REDACTED]", body)
+                            r"\1\2[REDACTED]", body)
               try:
                   payload = json.loads(body)
               except Exception:
@@ -180,7 +180,7 @@ jobs:
                               print(f"CANVA WORKER {key.upper()}: {str(value)[:500]}")
               else:
                   if body.strip():
-                      print("CANVA WORKER RESPONSE (sanitized): " + re.sub(r"\\s+", " ", body)[:300])
+                      print("CANVA WORKER RESPONSE (sanitized): " + re.sub(r"\s+", " ", body)[:300])
               if path == "/health" and ("200" in body or '"ok"' in body.lower()):
                   break
 
