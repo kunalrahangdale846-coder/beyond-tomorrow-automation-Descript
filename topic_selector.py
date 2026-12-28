@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.7"
+TOPIC_SELECTOR_VERSION = "2.8"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -650,6 +650,55 @@ def score_topic_candidates(
                     "topic_match_terms": shared_terms,
                     "story_specific_match_terms": specific_shared_terms,
                 })
+        # A candidate cluster can be titled with an older preparation headline
+        # even though its supporting evidence already contains NASA's completed
+        # second-spacewalk report. Promote that evidence-backed outcome to the
+        # cluster title before freshness, duplicate-history and ranking checks.
+        completion_rows = []
+        event_context = " ".join(
+            [topic] + [
+                str(item.get("title", "")) + " " + str(item.get("summary", ""))
+                for item in supporting
+            ]
+        ).lower()
+        iss_pump_story = (
+            "spacewalk" in event_context
+            and "pump" in event_context
+            and any(term in event_context for term in ("thermal", "cooling", "repair", "replacement", "module"))
+        )
+        if iss_pump_story:
+            for item in supporting:
+                article_title = str(item.get("title", "")).strip()
+                article_text = (article_title + " " + str(item.get("summary", ""))).lower()
+                publisher = _publisher_key(str(item.get("publisher", "")))
+                if (
+                    publisher == "nasa"
+                    and "second spacewalk" in article_text
+                    and "pump" in article_text
+                    and any(term in article_text for term in (
+                        "complete", "completed", "successfully install",
+                        "installed", "install spare",
+                    ))
+                ):
+                    completion_rows.append(item)
+        if completion_rows:
+            completion_rows.sort(
+                key=lambda item: str(item.get("published", "")),
+                reverse=True,
+            )
+            nasa_completion_title = str(completion_rows[0].get("title", "")).strip()
+            if nasa_completion_title:
+                print(
+                    f"TOPIC TITLE PROMOTED FROM NASA COMPLETION EVIDENCE: "
+                    f"{topic!r} -> {nasa_completion_title!r}",
+                    flush=True,
+                )
+                topic = nasa_completion_title
+                topic_terms = informative_tokens(topic)
+                topic_specific_terms = topic_terms - GENERIC_TOPIC_TERMS
+                if len(topic_specific_terms) < 2:
+                    continue
+
         all_publishers = {
             _publisher_key(str(item.get("publisher", "")))
             for item in supporting
