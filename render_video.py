@@ -4313,119 +4313,85 @@ def validate_subtitle_content(content: str, narration: str) -> str | None:
     expected, observed = normalize(narration), normalize(cue_text)
     if expected:
         from difflib import SequenceMatcher
-        if SequenceMatcher(None, expected, observed).ratio() < 0.72:
-            return "caption text does not sufficiently match the narration"
+        if SequenceMatcher(None, expected, observed).ratio() < 0.88:
+            return "caption text does not sufficiently match the narration (minimum 0.88 text coverage)"
     return None
 
 
+def validate_narration_audio_duration(narration: str, duration: float, provider: str) -> None:
+    """Reject a voice track that is implausibly short for its complete narration."""
+    word_count = len(re.findall(r"\\b[\\w’'-]+\\b", str(narration or "")))
+    if word_count < 1 or not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError(f"{provider} produced an invalid narration duration.")
+    # A natural English narrator should not need fewer than ~13.3 seconds per
+    # 60 words. This catches clipped/partial output without forcing a slow read.
+    minimum_seconds = max(1.0, word_count / 4.5)
+    if duration < minimum_seconds:
+        raise RuntimeError(
+            f"{provider} narration is truncated or too fast: {word_count} words "
+            f"need at least {minimum_seconds:.2f}s; audio is {duration:.2f}s."
+        )
+
+
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Fallback narration with scene-specific pace, pitch and phrase pauses."""
+    """Quota-safe fallback: synthesize each complete scene in one continuous take."""
     path = ASSETS / f"voice_{scene_no:02}.mp3"
     delivery_profiles = {
-        "curious": (-1, 5),
-        "urgent": (4, 3),
-        "wonder": (-3, 7),
-        "explanatory": (0, 0),
-        "reflective": (-4, -3),
-        "emphatic": (3, 5),
-        "warm": (-1, 2),
+        "curious": (-3, 5),
+        "urgent": (1, 2),
+        "wonder": (-4, 6),
+        "explanatory": (-1, 0),
+        "reflective": (-4, -2),
+        "emphatic": (1, 4),
+        "warm": (-2, 2),
     }
     delivery = str(scene.get("delivery", "explanatory")).lower()
-    rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
-    base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
+    rate_delta, pitch = delivery_profiles.get(delivery, (-1, 0))
+    base_rate_match = re.search(r"([+-]?\\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
-    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
-    if not phrases:
-        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+    rate = max(-10, min(10, base_rate + rate_delta))
+    narration = re.sub(r"\\s+", " ", str(scene.get("narration", "")).strip())
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize.")
 
     print(
-        f"EDGE TTS phrase plan: scene={scene_no}; {len(phrases)} speech/caption beats "
-        f"from {len(narration.split())} narration words.",
+        f"EDGE TTS CONTINUOUS TAKE: scene={scene_no}; words={len(narration.split())}; "
+        f"style={delivery}; rate={rate:+d}%; pitch={pitch:+d}Hz.",
         flush=True,
     )
-
-    print(
-        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
-        f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
-        flush=True,
+    path.unlink(missing_ok=True)
+    communicator = edge_tts.Communicate(
+        narration,
+        voice=VOICE,
+        rate=f"{rate:+d}%",
+        pitch=f"{pitch:+d}Hz",
     )
-    pieces: list[Path] = []
-    subtitle_rows: list[tuple[float, float, str]] = []
-    timeline_cursor = 0.0
-    for phrase_no, phrase in enumerate(phrases, 1):
-        rate = base_rate + rate_delta
-        pitch = pitch_base
-        if phrase.endswith("?"):
-            pitch += 3
-            rate -= 1
-        if phrase.endswith("!"):
-            pitch += 4
-            rate += 2
-        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only|actually)\b", phrase, re.I):
-            pitch += 2
-            rate += 1
-        if phrase_no == 1 and re.match(r"^(look|imagine|what if|here is|here's)\b", phrase, re.I):
-            pitch += 2
-        rate = max(-10, min(10, rate))
-        pitch = max(-9, min(10, pitch))
-        piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
-        communicator = edge_tts.Communicate(
-            phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
-        )
-        await asyncio.wait_for(communicator.save(str(piece)), timeout=50)
-        if not piece.exists() or piece.stat().st_size < 500:
-            raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
-        pieces.append(piece)
-        phrase_duration = media_duration(piece)
-        subtitle_rows.append((timeline_cursor, timeline_cursor + phrase_duration, phrase))
-        timeline_cursor += phrase_duration
-        if phrase_no < len(phrases):
-            timeline_cursor += 0.28 if phrase.endswith(("?", "!")) else 0.20
+    await asyncio.wait_for(communicator.save(str(path)), timeout=120)
+    if not path.is_file() or path.stat().st_size < 1000:
+        raise RuntimeError(f"Edge TTS did not produce a complete audio file for scene {scene_no}.")
 
-    if len(pieces) == 1:
-        pieces[0].replace(path)
-    else:
-        concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
-        entries = []
-        for index, piece in enumerate(pieces):
-            entries.append(f"file '{piece.resolve().as_posix()}'")
-            if index < len(pieces) - 1:
-                pause_seconds = 0.28 if phrases[index].endswith(("?", "!")) else 0.20
-                silence = ASSETS / f"voice_{scene_no:02}_pause_{index + 1:02}.mp3"
-                run([
-                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                    "-t", f"{pause_seconds:.2f}", "-c:a", "libmp3lame",
-                    "-b:a", "96k", str(silence),
-                ])
-                entries.append(f"file '{silence.resolve().as_posix()}'")
-        concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
-        run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(path),
-        ])
-    if not path.exists() or path.stat().st_size < 1000:
-        raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
+    duration = media_duration(path)
+    validate_narration_audio_duration(narration, duration, "Microsoft Edge TTS")
+    _write_proportional_subtitles(narration, duration, scene_no)
     subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_text = "\n\n".join(
-        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
-        for index, (begin, finish, text) in enumerate(subtitle_rows, 1)
-    ) + "\n"
-    subtitle_path.write_text(subtitle_text, encoding="utf-8")
-    add_credit(
-        "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
-        VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
-        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Primary narration; scene delivery: {delivery}; sentence-level pacing, pitch variation and natural pauses.",
+    subtitle_error = validate_subtitle_content(
+        subtitle_path.read_text(encoding="utf-8"), narration
     )
+    if subtitle_error:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Edge TTS caption alignment failed for scene {scene_no}: {subtitle_error}"
+        )
+
     add_credit(
-        "Timed subtitles", subtitle_path.name, "Microsoft Edge TTS phrase timing",
-        "Beyond Tomorrow renderer",
-        "Subtitle cues are timed from the duration of each generated spoken phrase.",
+        "AI text-to-speech narration",
+        path.name,
+        "Microsoft Edge TTS",
+        VOICE,
+        "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
         "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Sentence-level captions generated from the same narration text for scene {scene_no}.",
+        f"One continuous scene-level narration take; delivery={delivery}; "
+        f"duration={duration:.2f}s; no phrase-file splicing.",
     )
     return path
 
@@ -4615,7 +4581,7 @@ def _write_cloudflare_whisper_subtitles(
         raise RuntimeError(f"Whisper returned no transcript for scene {scene_no}.")
     from difflib import SequenceMatcher
     similarity = SequenceMatcher(None, expected, recognized).ratio()
-    if similarity < 0.72:
+    if similarity < 0.88:
         raise RuntimeError(
             f"Whisper transcript differs materially from the intended narration in scene "
             f"{scene_no} (text similarity {similarity:.2f}); refusing inaccurate captions."
@@ -4753,6 +4719,11 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
     if duration < 1.0:
         path.unlink(missing_ok=True)
         raise AIProviderUnavailable(f"Cloudflare Aura-2 audio duration is invalid for scene {scene_no}.")
+    try:
+        validate_narration_audio_duration(narration, duration, "Cloudflare Aura-2")
+    except RuntimeError as exc:
+        path.unlink(missing_ok=True)
+        raise AIProviderUnavailable(str(exc)) from exc
     add_credit(
         "AI-generated human-style narration",
         path.name,
