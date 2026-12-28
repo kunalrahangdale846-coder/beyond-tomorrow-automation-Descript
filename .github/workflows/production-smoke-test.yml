@@ -1,6 +1,6 @@
 name: Beyond Tomorrow - End-to-end Production Smoke Test
-# Re-run after the Dec-27 event-state override based on NASA's completion report.
-# Trigger a fresh end-to-end render after Gemini visual-QA model failover.
+# Production regression after the adaptive ISS source-attribution gate fix.
+# Runs the real trend selector, Canva OAuth preflight, render, and final delivery QA.
 
 on:
   push:
