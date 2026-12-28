@@ -171,6 +171,33 @@ def informative_tokens(value: str) -> set[str]:
     return tokens
 
 
+def is_editorial_roundup(value: str) -> bool:
+    """Reject listicles and year-in-review packages as single-story documentary topics."""
+    text = normalize_text(value)
+    if not text:
+        return False
+    explicit_roundup_phrases = (
+        "year in review", "year end roundup", "year end review",
+        "roundup of", "look back at", "stories of the year",
+        "most significant science stories", "most important science stories",
+    )
+    if any(phrase in text for phrase in explicit_roundup_phrases):
+        return True
+    # Require a ranking/collection cue and a plural editorial subject. This
+    # avoids rejecting ordinary reports such as "Topological materials..."
+    ranking_cue = re.search(
+        r"\\b(?:top|best|biggest|greatest|ten|five|twenty|most significant|most important|"
+        r"most notable|most influential|most exciting)\\b",
+        text,
+    )
+    roundup_subject = re.search(
+        r"\\b(?:stories|discoveries|breakthroughs|advances|innovations|moments|findings|"
+        r"developments|inventions)\\b",
+        text,
+    )
+    return bool(ranking_cue and roundup_subject)
+
+
 def classify_topic_area(topic: str, feeds: Iterable[str] = ()) -> str:
     """Map a story to a durable editorial lane so the channel does not become NASA-only."""
     text = normalize_text(topic)
@@ -568,6 +595,13 @@ def score_topic_candidates(
         topic = re.sub(r"\s+", " ", str(candidate.get("topic", "")).strip())
         if not topic:
             continue
+        if is_editorial_roundup(topic):
+            print(
+                f"TOPIC CANDIDATE REJECTED: {topic!r} is a roundup/listicle, not one "
+                "specific science or technology development.",
+                flush=True,
+            )
+            continue
         ids_raw = candidate.get("headline_ids", [])
         if not isinstance(ids_raw, list):
             continue
@@ -598,6 +632,8 @@ def score_topic_candidates(
                 str(article.get("title", "")) + " "
                 + str(article.get("summary", ""))
             )
+            if is_editorial_roundup(str(article.get("title", ""))):
+                continue
             article_terms = informative_tokens(article_text)
             shared_terms = sorted(topic_terms & article_terms)
             specific_shared_terms = sorted(topic_specific_terms & article_terms)

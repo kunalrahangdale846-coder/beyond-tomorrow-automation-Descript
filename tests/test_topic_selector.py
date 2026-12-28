@@ -184,6 +184,32 @@ class TopicScoringTests(unittest.TestCase):
         }], launch_headlines, [], now=NOW)
         self.assertEqual(ranked, [])
 
+    def test_year_end_listicle_cluster_is_rejected_as_one_story(self) -> None:
+        headlines = [
+            article(0, "Top Molecular Biology Stories of 2026", "The Scientist", 4, "life_sciences"),
+            article(1, "Top Genetics Stories of 2026", "The Scientist", 96, "life_sciences"),
+            article(2, "The Top 5 Robotics Stories of 2026", "IEEE Spectrum", 120, "robotics_automation"),
+            article(3, "The Ten Most Significant Science Stories of 2026", "Smithsonian Magazine", 144, "general_science"),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Top Molecular Biology Stories of 2026",
+            "headline_ids": [0, 1, 2, 3],
+        }], headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
+    def test_roundup_headline_cannot_support_a_specific_discovery(self) -> None:
+        headlines = [
+            article(0, "Webb telescope detects black hole in tiny red galaxy", "Reuters", 8),
+            article(1, "Astronomers explain Webb black hole in red galaxy", "BBC", 17),
+            article(2, "Top Astronomy Stories of 2026 includes Webb discoveries", "Nature News", 28),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["headline_count"], 2)
+
     def test_fallback_clustering_finds_cross_publisher_story(self) -> None:
         candidates = build_fallback_candidates(self.headlines)
         selected = score_topic_candidates(candidates, self.headlines, [], now=NOW)
