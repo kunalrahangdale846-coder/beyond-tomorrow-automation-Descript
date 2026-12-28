@@ -97,8 +97,10 @@ class VisualSearchTests(unittest.TestCase):
         self.assertIn("fine-pitch", prompt.lower())
         self.assertIn("not substitute a generic server rack", prompt.lower())
 
-    def test_cloudflare_image_fallback_budget_is_bounded_to_eight_attempts(self):
-        self.assertEqual(render_video.CLOUDFLARE_IMAGE_MAX_PER_RUN, 8)
+    def test_cloudflare_image_fallback_is_disabled_by_default_without_quota(self):
+        self.assertEqual(render_video.CLOUDFLARE_IMAGE_MAX_PER_RUN, 0)
+        self.assertFalse(render_video.ENABLE_AI_IMAGES)
+        self.assertFalse(render_video.ENABLE_CLOUDFLARE_IMAGES)
 
     def test_black_hole_search_expands_to_cinematic_subject_terms(self):
         variants = visual_query_variants({
