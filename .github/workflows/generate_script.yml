@@ -218,32 +218,16 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
-      - name: Verify Cloudflare Workers AI configuration
+      - name: Report quota-free production mode
         if: github.event_name != 'pull_request'
-        timeout-minutes: 1
-        env:
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          python - <<'PY'
-          import os
-
-          account_id = os.environ.get('CLOUDFLARE_ACCOUNT_ID', '').strip()
-          api_token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
-          if not account_id or not api_token:
-              raise SystemExit(
-                  'Cloudflare Workers AI credentials are unavailable. Check the exact repository secret names '
-                  'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
-              )
-          print('Cloudflare Workers AI credentials are present; token values are never displayed.')
-          print('Daily-budget mode: Cloudflare FLUX.1 Schnell is the first AI-image fallback (4 steps); Microsoft Edge TTS and local narration-aligned subtitle timing avoid spending Cloudflare neurons on voice/transcription. Nano Banana Pro is opt-in because Gemini Developer API quotas are separate from consumer Gemini subscriptions.')
-          PY
+          echo "::notice title=Quota-safe mode::Core production does not require Gemini Developer API or Cloudflare Workers AI. It uses public research/media sources, Microsoft Edge TTS, locally timed subtitles, and original explanatory motion graphics when source footage is unavailable."
 
       - name: Research topic and generate script/storyboard
         if: github.event_name != 'pull_request'
         timeout-minutes: 20
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ''
           # Pull-request QA stays deterministic; a blank manual dispatch means auto-select a current trend.
           VIDEO_TOPIC: ${{ github.event_name == 'pull_request' && 'NASA Webb Little Red Dots and the QSO1 black hole' || inputs.topic }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
@@ -254,28 +238,25 @@ jobs:
         if: github.event_name != 'pull_request'
         timeout-minutes: 35
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GEMINI_API_KEY: ''
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
-          # Daily-budget mode: do not burn Gemini Developer API quota by default.
-          # Set repository variable ENABLE_NANO_BANANA=true only if Gemini API
-          # billing/quota has been deliberately enabled and monitored.
+          # Quota-free default: AI generation and hosted vision are disabled.
+          # Public licensed sources and authored motion graphics remain available.
           ENABLE_NANO_BANANA: 'false'
           ENABLE_CLOUDFLARE_TTS: 'false'
-          AI_IMAGE_MODEL: gemini-3-pro-image
-          CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
-          CLOUDFLARE_IMAGE_STEPS: '8'
-          CLOUDFLARE_IMAGE_MAX_PER_RUN: '8'
-          ENABLE_AI_IMAGES: 'true'
+          ENABLE_CLOUDFLARE_IMAGES: 'false'
+          ENABLE_AI_IMAGES: 'false'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          VISUAL_QA_MODEL: gemini-3.5-flash-lite
-          RESEARCH_GROUNDING_MODEL: gemini-3.8-flash
         run: python -u render_video.py
+
+      - name: Attach Canva brand and editable-design handoff
+        if: success() && github.event_name != 'pull_request'
+        run: python -u scripts/write_canva_brand_handoff.py
 
       - name: Diagnose generated files
         if: always() && github.event_name != 'pull_request'
@@ -672,6 +653,7 @@ jobs:
             output/beyond_tomorrow_short.mp4
             output/script.json
             output/video_metadata.json
+            output/canva_branding_handoff.json
             output/asset_credits.txt
             output/asset_credits.json
             output/thumbnail.jpg

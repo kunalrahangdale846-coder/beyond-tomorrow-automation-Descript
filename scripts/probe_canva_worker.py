@@ -136,7 +136,7 @@ def main():
     account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     if account and token:
-        url = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts"
+        url = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/workers"
         status, content_type, body, _ = request(
             url,
             {"Authorization": "Bearer " + token, "Accept": "application/json"},

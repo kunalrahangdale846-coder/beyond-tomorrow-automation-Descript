@@ -37,7 +37,7 @@ CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3-pro-image").strip()
 VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
-ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "true").lower() == "true"
+ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "false").lower() == "true"
 AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
 _AI_VIDEO_COUNT = 0
 _AI_VIDEO_ATTEMPTS = 0
@@ -56,7 +56,8 @@ _ISS_MOTION_SCENES_USED: set[int] = set()
 _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED: set[tuple[str, int, int]] = set()
 _ISS_ARCHIVE_SOURCE_IDS_USED: set[str] = set()
 _COMMONS_DISABLED_REASON = ""
-ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
+ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "false").lower() == "true"
+ENABLE_CLOUDFLARE_IMAGES = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").lower() == "true"
 # Nano Banana Pro via Gemini Developer API has a separate API quota/billing
 # from the consumer Gemini app. Keep it opt-in so a personal app subscription
 # or a quota-exhausted key cannot stall the daily production run.
@@ -79,7 +80,7 @@ _CF_IMAGE_DISABLED_REASON = ""
 # rescue visuals. Licensed stock/source media is always searched first. Eight
 # attempts are a hard per-run ceiling; a provider 429 disables further attempts.
 CLOUDFLARE_IMAGE_MAX_PER_RUN = max(
-    0, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "8")))
+    0, min(8, int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "0")))
 )
 _CF_IMAGE_GENERATION_ATTEMPTS = 0
 SHOT_TRANSITION = 0.30
@@ -1389,7 +1390,9 @@ def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         )
         return None
     if (
-        not CLOUDFLARE_ACCOUNT_ID
+        not ENABLE_AI_IMAGES
+        or not ENABLE_CLOUDFLARE_IMAGES
+        or not CLOUDFLARE_ACCOUNT_ID
         or not CLOUDFLARE_API_TOKEN
         or _CF_IMAGE_DISABLED_REASON
         or cloudflare_provider_disabled_reason(CLOUDFLARE_IMAGE_MODEL)
@@ -3900,6 +3903,254 @@ def curiosity_curated_visuals(shot: dict, scene_no: int, shot_no: int) -> list[t
 
 
 
+
+def is_hbm4e_topic(topic: str | None = None) -> bool:
+    value = str(_CURRENT_TOPIC if topic is None else topic).lower()
+    return any(term in value for term in (
+        "hbm", "high-bandwidth memory", "high bandwidth memory",
+        "stacked dram", "dram memory",
+    ))
+
+
+def is_semiconductor_motion_eligible(shot: dict[str, Any]) -> bool:
+    """Only use the authored HBM schematic for a semiconductor shot it can explain."""
+    if not is_hbm4e_topic():
+        return False
+    description = " ".join(str(shot.get(key, "")) for key in (
+        "search_query", "visual_prompt", "narration", "caption"
+    )).lower()
+    terms = (
+        "hbm", "dram", "memory", "interposer", "bandwidth", "data",
+        "chip", "silicon", "processor", "accelerator", "compute",
+        "package", "stack", "circuit", "electronic", "junction",
+        "trace", "throughput", "micro", "semiconductor", "wafer",
+    )
+    return any(term in description for term in terms)
+
+
+def requires_hbm_motion_beat(shot: dict[str, Any], scene_no: int, shot_no: int) -> bool:
+    """Reserve four distributed abstract-motion beats in the seven-scene HBM cut."""
+    return (
+        is_semiconductor_motion_eligible(shot)
+        and int(shot_no) == 2
+        and int(scene_no) in {2, 4, 6, 7}
+    )
+
+
+def create_semiconductor_motion_visual(
+    shot: dict[str, Any], scene_no: int, shot_no: int
+) -> Path:
+    """Render a bespoke, moving HBM/interposer data-flow schematic without a paid API."""
+    if not is_semiconductor_motion_eligible(shot):
+        raise ValueError("The HBM motion graphic is only valid for a relevant HBM/semiconductor shot.")
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    target = ASSETS / f"editorial_hbm_motion_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if target.is_file() and target.stat().st_size > 10_000:
+        add_credit(
+            "Original semiconductor explanatory motion graphic", target.name,
+            "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+            "Original code-generated explanatory animation; not archival footage, microscopy, or measured experimental data.",
+            "Not applicable",
+            "Animated conceptual schematic of HBM stacks, a silicon interposer data path and an AI accelerator. The movement illustrates the topic; it is not a photograph or a representation of measured chip performance.",
+        )
+        return target
+
+    base = Image.new("RGB", (W, H), (7, 20, 38))
+    bg = ImageDraw.Draw(base)
+    for y in range(H):
+        t = y / max(1, H - 1)
+        bg.line((0, y, W, y), fill=(int(5 + 5*t), int(13 + 9*t), int(31 + 18*t)))
+    for x in range(0, W, 90):
+        bg.line((x, 0, x, H), fill=(13, 31, 54), width=1)
+    for y in range(0, H, 90):
+        bg.line((0, y, W, y), fill=(13, 31, 54), width=1)
+
+    rng = random.Random(8400 + int(scene_no) * 31 + int(shot_no))
+    for _ in range(95):
+        x, y = rng.randrange(30, W - 30), rng.randrange(80, H - 80)
+        radius = rng.choice((1, 1, 2, 3))
+        bg.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(48, 83, 120))
+
+    stack_centers = (190, 540, 890)
+    lane_paths: list[list[tuple[float, float]]] = []
+    for group, center in enumerate(stack_centers):
+        for lane in range(4):
+            start_x = center - 52 + lane * 35
+            pinch_x = 540 + (group - 1) * 78 + (lane - 1.5) * 8
+            gpu_x = 540 + (lane - 1.5) * 12
+            lane_paths.append([
+                (float(start_x), 875.0),
+                (float(start_x), 1010.0),
+                (float(pinch_x), 1135.0),
+                (float(gpu_x), 1310.0),
+                (float(gpu_x), 1480.0),
+            ])
+
+    def point_along(points: list[tuple[float, float]], progress: float) -> tuple[float, float]:
+        segments = []
+        total = 0.0
+        for first, second in zip(points, points[1:]):
+            length = math.hypot(second[0] - first[0], second[1] - first[1])
+            segments.append((first, second, length))
+            total += length
+        distance = max(0.0, min(1.0, progress)) * total
+        for index, (first, second, length) in enumerate(segments):
+            if distance <= length or index == len(segments) - 1:
+                ratio = 0.0 if length == 0 else min(1.0, distance / length)
+                return (
+                    first[0] + (second[0] - first[0]) * ratio,
+                    first[1] + (second[1] - first[1]) * ratio,
+                )
+            distance -= length
+        return points[-1]
+
+    frame_count = 120
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+        "-r", str(FPS), "-i", "pipe:0",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target),
+    ]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if process.stdin is None:
+        process.kill()
+        raise RuntimeError("Could not open FFmpeg raw-video input.")
+
+    try:
+        congestion = int(scene_no) in {2, 4, 6, 7}
+        for frame_no in range(frame_count):
+            frame = base.copy()
+            draw = ImageDraw.Draw(frame)
+            draw.text((W // 2, 175), "HIGH-BANDWIDTH MEMORY",
+                      font=font(28, True), fill=(145, 190, 226), anchor="mm")
+
+            # Three HBM towers, each represented as a physical stack of DRAM dies.
+            for stack_no, center in enumerate(stack_centers):
+                x1, x2 = center - 102, center + 102
+                for layer in range(8):
+                    top = 455 + layer * 48
+                    shade = 42 + layer * 3
+                    draw.rounded_rectangle(
+                        (x1, top, x2, top + 34), radius=8,
+                        fill=(14, shade, 73 + layer * 2),
+                        outline=(65, 139, 197), width=2,
+                    )
+                    draw.line((x1 + 14, top + 8, x2 - 14, top + 8),
+                              fill=(105, 171, 224), width=2)
+                    for pin in range(5):
+                        px = x1 + 20 + pin * 39
+                        draw.line((px, top + 34, px, top + 43),
+                                  fill=(112, 158, 205), width=2)
+                draw.rounded_rectangle(
+                    (x1 - 10, 420, x2 + 10, 445), radius=8,
+                    fill=(18, 39, 66), outline=(139, 92, 246), width=3,
+                )
+                draw.text((center, 865), f"HBM STACK {stack_no + 1}",
+                          font=font(19, True), fill=(177, 201, 229), anchor="mm")
+
+            # Broad interposer substrate, narrow junction, and GPU die.
+            draw.rounded_rectangle(
+                (80, 1040, 1000, 1325), radius=28,
+                fill=(12, 26, 49), outline=(57, 103, 148), width=4,
+            )
+            draw.rounded_rectangle(
+                (420, 1167, 660, 1278), radius=18,
+                fill=(38, 30, 47), outline=(139, 92, 246), width=4,
+            )
+            draw.text((540, 1360), "SILICON INTERPOSER",
+                      font=font(23, True), fill=(166, 194, 222), anchor="mm")
+
+            for path in lane_paths:
+                draw.line(path, fill=(17, 60, 100), width=19, joint="curve")
+                draw.line(path, fill=(40, 150, 211), width=5, joint="curve")
+
+            draw.rounded_rectangle(
+                (290, 1490, 790, 1805), radius=38,
+                fill=(12, 31, 58), outline=(93, 164, 216), width=5,
+            )
+            draw.rounded_rectangle(
+                (335, 1536, 745, 1759), radius=25,
+                fill=(18, 43, 73), outline=(139, 92, 246), width=3,
+            )
+            for trace in range(9):
+                x = 360 + trace * 44
+                draw.line((x, 1560, x, 1737), fill=(39, 99, 145), width=2)
+            draw.text((540, 1645), "AI ACCELERATOR DIE",
+                      font=font(29, True), fill=(220, 234, 249), anchor="mm")
+
+            # Packets travel down the lanes; the warm pulses at the pinch point
+            # are a conceptual cue for congestion, not a measured performance plot.
+            phase = frame_no / frame_count
+            for lane_no, path in enumerate(lane_paths):
+                progress = (phase * (1.20 + (scene_no % 3) * 0.08) + lane_no * 0.083) % 1.0
+                px, py = point_along(path, progress)
+                hot = 0.40 <= progress <= 0.72
+                color = (255, 174, 88) if hot and congestion else (104, 192, 255)
+                radius = 8 if hot else 7
+                draw.ellipse(
+                    (int(px-radius-10), int(py-radius-10),
+                     int(px+radius+10), int(py+radius+10)),
+                    fill=(24, 70, 104),
+                )
+                draw.ellipse(
+                    (int(px-radius), int(py-radius),
+                     int(px+radius), int(py+radius)),
+                    fill=color,
+                )
+
+            pulse = int((frame_no % 30) / 30 * 16)
+            glow = (253, 164, 83) if congestion else (91, 179, 240)
+            draw.rounded_rectangle(
+                (438-pulse//2, 1184-pulse//2, 642+pulse//2, 1262+pulse//2),
+                radius=15, outline=glow, width=3,
+            )
+            bar_phase = frame_no % 18
+            for bar in range(12):
+                height = 14 + ((bar * 7 + bar_phase) % 36)
+                bx = 360 + bar * 33
+                draw.rounded_rectangle(
+                    (bx, 1842-height, bx+17, 1842), radius=5,
+                    fill=(76, 140 + (bar % 3) * 20, 207),
+                )
+            process.stdin.write(frame.tobytes())
+
+        process.stdin.close()
+        return_code = process.wait(timeout=120)
+        if return_code != 0 or not target.is_file() or target.stat().st_size < 10_000:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("FFmpeg failed to encode the original HBM motion graphic.")
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+        target.unlink(missing_ok=True)
+        raise
+
+    add_credit(
+        "Original semiconductor explanatory motion graphic", target.name,
+        "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+        "Original code-generated explanatory animation; not archival footage, microscopy, or measured experimental data.",
+        "Not applicable",
+        "Animated conceptual schematic of HBM stacks, a silicon interposer data path and an AI accelerator. The movement illustrates the topic; it is not a photograph or a representation of measured chip performance.",
+    )
+    duration = media_duration(target)
+    if not 3.5 <= duration <= 4.2:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(f"HBM motion graphic duration is {duration:.2f}s; expected approximately 4 seconds.")
+    print(
+        f"ORIGINAL HBM MOTION GRAPHIC READY scene {scene_no} shot {shot_no}: "
+        f"{target.name} | {duration:.1f}s | no AI inference/quota used.",
+        flush=True,
+    )
+    return target
+
+
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
     if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
@@ -4151,6 +4402,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 print(f"Rejected externally sourced video after frame inspection: {path.name}", flush=True)
                 discard_visual(path)
 
+    # Four distributed, original HBM motion beats guarantee that abstract data-flow
+    # scenes are illustrated as actual video when no relevant live-action clip exists.
+    if requires_hbm_motion_beat(shot, scene_no, shot_no):
+        try:
+            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(f"Original HBM motion graphic unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
+
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
     if generated_video:
@@ -4203,10 +4464,17 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # Use the limited Cloudflare image allowance only after every approved
-    # source-library route has been tried. The per-run cap prevents 14 shots
-    # from consuming the daily allocation; quota exhaustion opens a circuit
-    # breaker and the remaining scenes continue with verified sources only.
+    # If public libraries did not provide a relevant HBM image, use a clearly
+    # credited original animation instead of a quota-based image request or slide.
+    if is_semiconductor_motion_eligible(shot):
+        try:
+            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
+
+    # Hosted generation is hard-disabled unless both explicit opt-in flags are set.
     generated_image = cloudflare_image(prompt, scene_no, shot_no)
     if generated_image:
         if visual_matches_narration(generated_image, shot, scene_no, shot_no):
@@ -5585,81 +5853,125 @@ def create_contact_sheet() -> Path:
     return path
 
 def create_thumbnail(script: dict, first_visual: Path) -> Path:
-    """Create a clean, legible 16:9 thumbnail using the best available real visual."""
+    """Create a Canva-brand-aligned 16:9 thumbnail from the film's best relevant visual."""
     OUT.mkdir(parents=True, exist_ok=True)
     width, height = 1280, 720
+    brand_path = Path("branding/canva_brand_reference.json")
+    brand = {}
+    if brand_path.is_file():
+        try:
+            brand = json.loads(brand_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            brand = {}
+    palette = brand.get("palette", {})
+    navy_hex = palette.get("navy", "#071426")
+    purple_hex = palette.get("purple", "#8b5cf6")
+    blue_hex = palette.get("blue", "#2563eb")
+    navy = tuple(int(navy_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+    purple = tuple(int(purple_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+    blue = tuple(int(blue_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+
     with Image.open(first_visual) as source:
         background = ImageOps.fit(
             source.convert("RGB"), (width, height),
-            method=Image.Resampling.LANCZOS,
-            centering=(0.52, 0.45),
+            method=Image.Resampling.LANCZOS, centering=(0.54, 0.46),
         )
     background = ImageEnhance.Contrast(background).enhance(1.12)
-    background = ImageEnhance.Color(background).enhance(1.16).convert("RGBA")
+    background = ImageEnhance.Color(background).enhance(1.15).convert("RGBA")
 
-    # A left-to-right dark overlay keeps the headline legible without hiding the image.
+    # Match the user's Canva composition: full-bleed hero image, navy left
+    # gradient, uncluttered white headline, purple divider and blue subhead.
     shade = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     shade_draw = ImageDraw.Draw(shade)
-    for x in range(0, 900, 4):
-        alpha = int(205 * (1 - x / 900) + 18)
-        shade_draw.rectangle((x, 0, x+4, height), fill=(2, 8, 22, alpha))
+    for x in range(0, 940, 4):
+        alpha = int(238 * (1 - x / 940) + 6)
+        shade_draw.rectangle((x, 0, x + 4, height), fill=(*navy, max(0, min(245, alpha))))
     background = Image.alpha_composite(background, shade)
     draw = ImageDraw.Draw(background)
 
-    draw.rounded_rectangle(
-        (58, 48, 535, 116), radius=18,
-        fill=(3, 16, 36, 225), outline=(75, 190, 250, 245), width=2,
-    )
-    draw.text(
-        (82, 67), "BEYOND TOMORROW  /  SCIENCE",
-        font=font(25, True), fill=(115, 220, 255, 255),
-    )
-
-    script_title = (script.get("title") or "THE SCIENCE OF TOMORROW").lower()
-    if "little red dot" in script_title or "qso1" in script_title:
-        title = "A BLACK HOLE WITH 50 MILLION SUNS"
+    # Reuse the supplied logo only when the original asset is present locally.
+    # The source Canva design retains the real logo; no replacement mark is invented.
+    logo_path = Path(str(brand.get("logo_file", "branding/beyond_tomorrow_logo.png")))
+    if logo_path.is_file():
+        with Image.open(logo_path) as logo:
+            logo = ImageOps.contain(logo.convert("RGBA"), (122, 122), Image.Resampling.LANCZOS)
+        tile = Image.new("RGBA", (138, 138), (255, 255, 255, 255))
+        tile.alpha_composite(logo, ((138 - logo.width) // 2, (138 - logo.height) // 2))
+        draw.rounded_rectangle((77, 65, 215, 203), radius=12, fill=(255, 255, 255, 255))
+        background.alpha_composite(tile, (77, 65))
+        draw = ImageDraw.Draw(background)
     else:
-        title = (script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
-    title_face_size = 62
-    lines: list[str] = []
-    while title_face_size >= 44:
-        title_face = font(title_face_size, True)
-        lines = []
+        draw.text((77, 92), "BEYOND TOMORROW", font=font(25, True),
+                  fill=(219, 235, 250, 255))
+
+    title = str(script.get("thumbnail_title") or script.get("title") or "THE SCIENCE OF TOMORROW").upper().strip()
+    topic = str(script.get("selected_topic", "")).lower()
+    if is_hbm4e_topic(topic):
+        title = "THE AI MEMORY BOTTLENECK"
+        subtitle = "WHY HBM4E MATTERS"
+    elif "little red dot" in topic or "qso1" in topic:
+        title = "A BLACK HOLE WITH 50 MILLION SUNS"
+        subtitle = "WHAT WEBB IS REVEALING"
+    else:
+        raw_subtitle = str(script.get("thumbnail_subtitle") or "")
+        if not raw_subtitle:
+            captions = [
+                str(scene.get("caption", "")).strip()
+                for scene in script.get("scenes", []) if scene.get("caption")
+            ]
+            raw_subtitle = captions[0] if captions else "THE SCIENCE BEHIND TOMORROW"
+        subtitle = re.sub(r"\s+", " ", raw_subtitle).upper().strip()
+        if len(subtitle) > 35:
+            subtitle = " ".join(subtitle.split()[:5])
+
+    max_title_width = 720
+    title_size = 88
+    title_lines: list[str] = []
+    while title_size >= 48:
+        face = font(title_size, True)
+        title_lines = []
         current = ""
         for word in title.split():
             candidate = (current + " " + word).strip()
-            if draw.textbbox((0, 0), candidate, font=title_face)[2] <= 760:
+            if draw.textbbox((0, 0), candidate, font=face)[2] <= max_title_width:
                 current = candidate
             else:
                 if current:
-                    lines.append(current)
+                    title_lines.append(current)
                 current = word
         if current:
-            lines.append(current)
-        if len(lines) <= 3:
+            title_lines.append(current)
+        if len(title_lines) <= 3 and all(
+            draw.textbbox((0, 0), line, font=face)[2] <= max_title_width
+            for line in title_lines
+        ):
             break
-        title_face_size -= 4
+        title_size -= 4
 
-    y = 225 if len(lines) <= 2 else 185
-    for line in lines[:3]:
+    y = 290 if len(title_lines) <= 2 else 245
+    title_face = font(title_size, True)
+    for line in title_lines[:3]:
         draw.text(
-            (72, y), line, font=font(title_face_size, True),
-            fill=(255, 255, 255, 255), stroke_width=2,
-            stroke_fill=(0, 0, 0, 230),
+            (77, y), line, font=title_face, fill=(255, 255, 255, 255),
+            stroke_width=1, stroke_fill=(0, 0, 0, 220),
         )
-        y += int(title_face_size * 1.22)
+        y += int(title_size * 1.04)
 
-    draw.rounded_rectangle((72, 610, 600, 666), radius=16, fill=(4, 31, 58, 225))
+    rule_y = min(535, y + 12)
+    draw.rounded_rectangle((77, rule_y, 227, rule_y + 7), radius=3, fill=(*purple, 255))
+    subtitle_size = 38
+    subtitle_face = font(subtitle_size, True)
+    while subtitle_size > 27 and draw.textbbox((0, 0), subtitle, font=subtitle_face)[2] > 720:
+        subtitle_size -= 2
+        subtitle_face = font(subtitle_size, True)
     draw.text(
-        (95, 625), "60-SECOND SCIENCE  •  WATCH THE EVIDENCE",
-        font=font(20, True), fill=(150, 225, 255, 255),
+        (77, rule_y + 31), subtitle, font=subtitle_face,
+        fill=(*blue, 255), stroke_width=1, stroke_fill=(3, 12, 29, 210),
     )
-    draw.line((72, 690, 420, 690), fill=(70, 195, 255, 230), width=5)
 
     path = OUT / "thumbnail.jpg"
-    background.convert("RGB").save(path, quality=94, optimize=True)
+    background.convert("RGB").save(path, quality=95, optimize=True)
     return path
-
 
 def write_credits() -> None:
     (OUT / "asset_credits.json").write_text(json.dumps(CREDITS, indent=2, ensure_ascii=False), encoding="utf-8")

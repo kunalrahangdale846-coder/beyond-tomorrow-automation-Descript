@@ -47,6 +47,41 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_hbm_abstract_data_path_gets_quota_free_original_motion_video(self):
+        shot = {
+            "search_query": "digital data streams narrow junction",
+            "visual_prompt": "High-speed memory data packets passing through a narrow silicon interconnect",
+            "narration": "HBM4E moves data between stacked memory and the AI accelerator.",
+        }
+        motion_path = Path("output/assets/editorial_hbm_motion_scene_02_shot_02.mp4")
+        with (
+            patch.object(render_video, "_CURRENT_TOPIC", "HBM4E high-bandwidth memory for AI hardware"),
+            patch("render_video.visual_query_variants", return_value=["digital data streams narrow junction"]),
+            patch("render_video.pixabay_video", return_value=None),
+            patch("render_video.gemini_video") as gemini_video,
+            patch("render_video.create_semiconductor_motion_visual", return_value=motion_path) as graphic,
+            patch("render_video.cloudflare_image") as cloudflare_image,
+        ):
+            asset, kind = render_video.get_visual(shot, 2, 2)
+        self.assertEqual(asset, motion_path)
+        self.assertEqual(kind, "video")
+        self.assertEqual(shot["visual_role"], "original_explanatory_motion")
+        graphic.assert_called_once()
+        gemini_video.assert_not_called()
+        cloudflare_image.assert_not_called()
+
+    def test_hbm_motion_beat_schedule_covers_four_separate_scenes(self):
+        shot = {
+            "search_query": "digital data streams narrow junction",
+            "narration": "HBM4E memory data moves through a narrow interconnect.",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", "HBM4E high-bandwidth memory for AI hardware"):
+            slots = [
+                scene for scene in range(1, 8)
+                if render_video.requires_hbm_motion_beat(shot, scene, 2)
+            ]
+        self.assertEqual(slots, [2, 4, 6, 7])
+
     def test_hbm_search_expansion_preserves_stacked_dram_subject(self):
         variants = visual_query_variants({
             "search_query": "eight-layer HBM4E stacked DRAM memory package"

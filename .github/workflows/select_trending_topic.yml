@@ -29,6 +29,7 @@ jobs:
     name: Inspect Canva OAuth worker configuration
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -45,7 +46,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: beyond-tomorrow-canva-worker-probe-\${{ github.run_id }}
+          name: beyond-tomorrow-canva-worker-probe-${{ github.run_id }}
           path: output/canva_worker_probe.json
           if-no-files-found: warn
           retention-days: 30
@@ -82,7 +83,7 @@ jobs:
       - name: Select a fresh, evidence-backed science topic
         id: select
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ''
           TOPIC_HISTORY_FILE: .cache/topic_history.json
         run: python -u select_trending_topic.py
 

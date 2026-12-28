@@ -1,0 +1,34 @@
+{
+  "brand": "Beyond Tomorrow",
+  "source": "User-owned Canva Brand Kit and existing Canva thumbnail design",
+  "brand_kit_id": "kAHe8NNiSkQ",
+  "reference_design": {
+    "design_id": "DAHfCkimwZA",
+    "title": "Beyond Tomorrow - AI Chip Bottleneck thumbnail",
+    "edit_url": "https://www.canva.com/d/y44uXUTkCJrYN1e",
+    "view_url": "https://www.canva.com/d/RU4Emw7BinEnGE8",
+    "canvas_width": 1280,
+    "canvas_height": 720,
+    "data_fields": []
+  },
+  "palette": {
+    "navy": "#071426",
+    "purple": "#8b5cf6",
+    "blue": "#2563eb",
+    "white": "#ffffff"
+  },
+  "thumbnail_layout": {
+    "hero": "full-bleed topic-relevant visual",
+    "overlay": "left-to-right navy gradient",
+    "headline": "large uppercase bold white text",
+    "divider": "short purple horizontal rule",
+    "subtitle": "concise blue uppercase text"
+  },
+  "logo_file": "branding/beyond_tomorrow_logo.png",
+  "logo_available_in_repository": false,
+  "automation": {
+    "local_brand_renderer": true,
+    "canva_api_autofill_export": false,
+    "reason": "The inspected reference design has no Autofill data fields and the configured Canva OAuth Worker URL is not currently valid HTTPS."
+  }
+}
