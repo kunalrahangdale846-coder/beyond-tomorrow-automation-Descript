@@ -102,9 +102,8 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                 render_video.get_visual(shot, 1, 1)
         fallback.assert_not_called()
 
-    def test_all_optional_providers_down_uses_only_labelled_iss_reconstruction_for_iss_story(self):
+    def test_all_optional_providers_down_rejects_iss_story_without_approved_visual(self):
         shot = {"search_query": "ISS astronaut pump connector"}
-        reconstruction = Path("output/assets/original_scene_01_shot_01.jpg")
         with (
             patch.object(render_video, "_CURRENT_TOPIC", "ISS spacewalk pump connector repairs"),
             patch("render_video.is_curiosity_topic", return_value=False),
@@ -113,9 +112,6 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
                 "NASA ISS astronaut spacewalk pump connector",
                 "NASA ISS external fluid line repair",
             ]),
-            # This test specifically exercises the emergency reconstruction branch.
-            # Curated Commons archives are an independent motion source and must be
-            # unavailable here so the fallback policy is tested deterministically.
             patch("render_video.nasa_plus_spacewalk_video", return_value=None),
             patch("render_video.iss_curated_archive_video", return_value=None),
             patch("render_video.visual_query_variants", return_value=["ISS astronaut pump connector"]),
@@ -128,13 +124,11 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
             patch("render_video.commons_image", return_value=None),
             patch("render_video.cloudflare_image", return_value=None),
             patch("render_video.gemini_image", return_value=None),
-            patch("render_video.create_fallback_visual", return_value=reconstruction) as fallback,
+            patch("render_video.create_fallback_visual") as fallback,
         ):
-            selected, kind = render_video.get_visual(shot, 1, 1)
-
-        self.assertEqual(selected, reconstruction)
-        self.assertEqual(kind, "image")
-        fallback.assert_called_once_with(shot, 1, 1)
+            with self.assertRaisesRegex(RuntimeError, "No source or generated image passed"):
+                render_video.get_visual(shot, 1, 1)
+        fallback.assert_not_called()
 
     def test_oversized_first_nasa_clip_does_not_block_second_relevant_clip(self):
         search_response = Mock()

@@ -219,7 +219,10 @@ def _publisher_is_promotional(publisher: str, topic: str) -> bool:
         return True
     # The company or institution that is the subject of the story is not
     # counted as an independent publisher of its own announcement.
-    publisher_terms = set(key.split())
+    # Generic publisher words (technology, science, news, review, etc.) do not
+    # mean the outlet is the company/institution being covered. Only distinctive
+    # name tokens can disqualify a source as its own press release.
+    publisher_terms = set(key.split()) - GENERIC_TOPIC_TERMS
     topic_terms = informative_tokens(topic)
     return bool(publisher_terms & topic_terms)
 

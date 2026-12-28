@@ -115,7 +115,7 @@ class TopicScoringTests(unittest.TestCase):
         }], headlines, [], now=NOW)
         self.assertEqual(len(ranked), 1)
         self.assertEqual(ranked[0]["publisher_count"], 3)
-        self.assertEqual(ranked[0]["trusted_publisher_count"], 2)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 3)
 
     def test_single_publisher_candidate_is_rejected(self) -> None:
         headlines = [
