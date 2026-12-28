@@ -857,7 +857,7 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     "license": "Pixabay Content License; item-page terms and any applicable restrictions must be checked before publication",
                     "source_url": page_url,
                     "notes": (
-                        f"Pixabay API tags: {tags}. "
+                        f"Pixabay API tags: {item.get('tags', '')}. "
                         f"Image dimensions: {item.get('imageWidth') or item.get('webformatWidth')}x"
                         f"{item.get('imageHeight') or item.get('webformatHeight')}."
                     ),
