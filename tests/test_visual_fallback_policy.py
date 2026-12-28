@@ -56,6 +56,18 @@ def nasa_plus_credit(filename: str) -> dict:
     }
 
 
+def pixabay_credit(filename: str, image_id: int) -> dict:
+    return {
+        "type": "Pixabay stock image",
+        "filename": filename,
+        "source": "Pixabay",
+        "creator": f"Verified creator {image_id}",
+        "license": "Pixabay Content License; verify current licence and item page before publication",
+        "source_url": f"https://pixabay.com/photos/iss-spacewalk-{image_id}/",
+        "notes": "Pixabay API tags: ISS, astronaut, spacewalk.",
+    }
+
+
 class VisualFallbackPolicyTests(unittest.TestCase):
     def setUp(self):
         self.source_names = [f"nasa_image_scene_{i:02}_shot_01.jpg" for i in range(1, 10)]
@@ -180,6 +192,49 @@ class VisualFallbackPolicyTests(unittest.TestCase):
         ]
         result = validate_visual_asset_policy(self.names, TOPIC, credits)
         self.assertIn("at least 9 independently attributed", result)
+
+    def test_adaptive_eight_visual_edit_scales_source_threshold_and_counts_verified_pixabay(self):
+        nasa_names = self.source_names[:4]
+        pixabay_names = ["pixabay_image_scene_01_shot_02.jpg", "pixabay_image_scene_02_shot_02.jpg"]
+        fallback_names = self.fallback_names[:2]
+        names = nasa_names + pixabay_names + fallback_names
+        credits = (
+            [nasa_credit(name) for name in nasa_names]
+            + [pixabay_credit(name, index + 101) for index, name in enumerate(pixabay_names)]
+            + [reconstruction_credit(name) for name in fallback_names]
+        )
+        self.assertEqual(len(names), 8)
+        result = validate_visual_asset_policy(names, TOPIC, credits)
+        self.assertTrue(result.startswith("ISS visual fallback policy PASS:"), result)
+        self.assertIn("6 attributed source visual(s)", result)
+
+    def test_adaptive_eight_visual_edit_rejects_only_five_verified_sources(self):
+        nasa_names = self.source_names[:4]
+        pixabay_names = ["pixabay_image_scene_01_shot_02.jpg"]
+        fallback_names = self.fallback_names[:3]
+        names = nasa_names + pixabay_names + fallback_names
+        credits = (
+            [nasa_credit(name) for name in nasa_names]
+            + [pixabay_credit(pixabay_names[0], 201)]
+            + [reconstruction_credit(name) for name in fallback_names]
+        )
+        result = validate_visual_asset_policy(names, TOPIC, credits)
+        self.assertIn("at least 6 independently attributed", result)
+
+    def test_invalid_pixabay_item_page_does_not_count_as_source_visual(self):
+        nasa_names = self.source_names[:4]
+        pixabay_names = ["pixabay_image_scene_01_shot_02.jpg", "pixabay_image_scene_02_shot_02.jpg"]
+        fallback_names = self.fallback_names[:2]
+        credits = (
+            [nasa_credit(name) for name in nasa_names]
+            + [pixabay_credit(name, index + 301) for index, name in enumerate(pixabay_names)]
+            + [reconstruction_credit(name) for name in fallback_names]
+        )
+        credits[4]["source_url"] = "https://pixabay.com/"
+        result = validate_visual_asset_policy(
+            nasa_names + pixabay_names + fallback_names, TOPIC, credits
+        )
+        self.assertIn("at least 6 independently attributed", result)
 
     def test_no_original_fallback_needs_no_emergency_exception(self):
         result = validate_visual_asset_policy(
