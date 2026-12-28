@@ -1649,6 +1649,59 @@ class VisualSearchTests(unittest.TestCase):
                 ["gemini-primary", "gemini-fallback", "gemini-last"],
             )
 
+    def test_visual_qa_falls_back_to_next_model_after_persistent_primary_timeout(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival image",
+            "filename": "visual.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA",
+            "license": "Public domain",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-EVA.jpg",
+            "notes": "NASA astronaut performing an EVA outside the ISS.",
+        }
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                model = kwargs["model"]
+                self.calls.append(model)
+                if model == "gemini-primary":
+                    raise TimeoutError("read timed out")
+                return Mock(text=json.dumps({
+                    "relevant": True, "score": 0.93, "visual_quality": 0.88,
+                    "depicted": "ISS astronaut EVA", "reason": "direct match",
+                    "quality_reason": "clear detailed image",
+                }))
+
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "visual.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+            fake_models = FakeModels()
+            client = Mock(models=fake_models)
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", client),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video._VISION_DISABLED_MODELS", {}),
+                patch("render_video.CREDITS", [credit]),
+                patch("render_video.time.sleep"),
+                patch.dict("os.environ", {
+                    "VISUAL_QA_MODEL": "gemini-primary",
+                    "VISUAL_QA_FALLBACK_MODELS": "gemini-fallback",
+                }),
+            ):
+                accepted = render_video.visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+                self.assertIn("gemini-primary", render_video._VISION_DISABLED_MODELS)
+            self.assertTrue(accepted)
+            self.assertEqual(
+                fake_models.calls,
+                ["gemini-primary", "gemini-primary", "gemini-fallback"],
+            )
+
     def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
         credit = {
             "type": "Wikimedia Commons NASA ISS archival image",
