@@ -681,7 +681,12 @@ def score_topic_candidates(
                     ))
                 ):
                     completion_rows.append(item)
-        if completion_rows:
+        current_title_is_preparation = any(term in topic.lower() for term in (
+            "prep", "prepare", "preparing", "plan", "plans", "scheduled", "schedule",
+        )) and not any(term in topic.lower() for term in (
+            "complete", "completed", "installed", "successfully install",
+        ))
+        if completion_rows and current_title_is_preparation:
             completion_rows.sort(
                 key=lambda item: str(item.get("published", "")),
                 reverse=True,
