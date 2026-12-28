@@ -47,6 +47,37 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def test_hbm_scene_visual_variants_are_distinct_across_all_fourteen_beats(self):
+        variants = {
+            render_video.hbm_visual_variant(scene, shot)
+            for scene in range(1, 8)
+            for shot in (1, 2)
+        }
+        self.assertEqual(len(variants), 14)
+
+    def test_verified_contextual_pixabay_video_can_pass_local_multiframe_gate(self):
+        path = Path("output/assets/pixabay_context_scene_01_shot_01.mp4")
+        credit = {
+            "filename": path.name,
+            "type": "Pixabay stock video",
+            "source": "Pixabay",
+            "creator": "VerifiedContributor",
+            "license": "Pixabay Content License",
+            "source_url": "https://pixabay.com/videos/semiconductor-wafer-cleanroom-12345/",
+            "notes": "Pixabay API tags: semiconductor, wafer, cleanroom. Search query: semiconductor wafer fabrication manufacturing cleanroom.",
+        }
+        frames = [Image.new("RGB", (360, 640), (35, 70, 105)) for _ in range(4)]
+        shot = {
+            "search_query": "semiconductor wafer fabrication manufacturing cleanroom",
+            "visual_role": "contextual_semiconductor_broll",
+        }
+        with (
+            patch("render_video.CREDITS", [credit]),
+            patch("render_video.local_source_relevance_score", return_value=3),
+            patch("render_video.local_visual_quality_score", return_value=0.82),
+        ):
+            self.assertTrue(render_video.local_source_visual_gate(path, shot, frames, 1, 1))
+
     def test_hbm_abstract_data_path_gets_quota_free_original_motion_video(self):
         shot = {
             "search_query": "digital data streams narrow junction",
