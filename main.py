@@ -572,7 +572,45 @@ def word_count(scenes: list[dict[str, Any]]) -> int:
     return sum(len(re.findall(r"\b[\w’'-]+\b", scene.get("narration", ""))) for scene in scenes)
 
 
-def validate_script(data: dict[str, Any]) -> int:
+def is_factory_robotics_topic(topic: str) -> bool:
+    """Identify factory-focused robotics stories that must not drift into generic AI scenes."""
+    text = str(topic or "").lower()
+    return "robot" in text and any(
+        term in text for term in ("factory", "manufactur", "industrial", "schaeffler", "humanoid", "europe")
+    )
+
+
+def validate_factory_robotics_alignment(data: dict[str, Any]) -> None:
+    """Every scene and shot in a factory-robotics story must stay visibly about robots at work."""
+    scene_terms = (
+        "robot", "robotic", "humanoid", "actuator", "factory", "manufactur",
+        "assembly", "industrial automation", "production line",
+    )
+    shot_terms = (
+        "robot", "robotic", "humanoid", "actuator", "machine tending",
+        "assembly line", "production line", "factory automation",
+    )
+    for scene_no, scene in enumerate(data.get("scenes", []), 1):
+        scene_text = " ".join(str(scene.get(key, "")) for key in (
+            "narration", "visual_direction", "fact_note"
+        )).lower()
+        if not any(term in scene_text for term in scene_terms):
+            raise ValueError(
+                f"Scene {scene_no} drifts away from the selected factory-robotics story."
+            )
+        for shot_no, shot in enumerate(scene.get("shots", []), 1):
+            shot_text = " ".join(str(shot.get(key, "")) for key in (
+                "search_query", "visual_prompt"
+            )).lower()
+            if not any(term in shot_text for term in shot_terms):
+                raise ValueError(
+                    f"Scene {scene_no}, shot {shot_no} is off-topic: every visual search "
+                    "for this story must show a robot, actuator, machine-tending task, "
+                    "factory automation or a robotic production line."
+                )
+
+
+def validate_script(data: dict[str, Any], topic: str = "") -> int:
     for key in ("title", "hook", "description", "scenes", "tags"):
         if key not in data:
             raise ValueError(f"Script is missing required field: {key}")
@@ -600,6 +638,8 @@ def validate_script(data: dict[str, Any]) -> int:
     if not isinstance(data["tags"], list):
         raise ValueError("tags must be a JSON array")
     data["tags"] = [str(tag).strip() for tag in data["tags"] if str(tag).strip()][:15]
+    if topic and is_factory_robotics_topic(topic):
+        validate_factory_robotics_alignment(data)
     return count
 
 
@@ -941,6 +981,174 @@ def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str
     return unique[:4] or ["science", "research"]
 
 
+def _build_europe_factory_robotics_fallback(
+    topic: str,
+    sources: list[dict[str, str]],
+) -> dict[str, Any]:
+    """A source-linked, tightly on-topic storyboard for Europe's industrial humanoid-robot strategy."""
+    reuters_url = (
+        "https://www.reuters.com/world/china/europe-bets-factory-know-how-ai-robot-race-against-us-china-2026-12-23/"
+    )
+    schaeffler_url = (
+        "https://www.schaeffler.com/en/investor-relations/events-publications/"
+        "ir-releases/ir_releases_detail.jsp?id=88159810"
+    )
+    humanoid_url = (
+        "https://thehumanoid.ai/humanoid-secures-landmark-deal-with-schaeffler-to-deploy-thousands-of-humanoid-robots/"
+    )
+    first_party_sources = [
+        {
+            "title": "Reuters — Europe bets on factory know-how in AI robot race against US, China",
+            "year": "2026",
+            "authors": "Supantha Mukherjee, Paul Sandle and Toby Sterling",
+            "type": "recent independent news reporting; updated deployment status and funding comparison",
+            "url": reuters_url,
+        },
+        {
+            "title": "Schaeffler and Humanoid enter strategic technology partnership",
+            "year": "2026",
+            "authors": "Schaeffler Group",
+            "type": "first-party company announcement; actuator supply and factory integration",
+            "url": schaeffler_url,
+        },
+        {
+            "title": "Humanoid secures deployment and supply agreement with Schaeffler",
+            "year": "2026",
+            "authors": "Humanoid",
+            "type": "first-party company announcement; phased industrial deployment programme",
+            "url": humanoid_url,
+        },
+    ]
+    source_records = [dict(item) for item in sources if isinstance(item, dict)]
+    existing_urls = {
+        str(item.get("url", "")).strip()
+        for item in source_records
+        if str(item.get("url", "")).strip()
+    }
+    for item in first_party_sources:
+        if item["url"] not in existing_urls:
+            source_records.append(item)
+
+    narrations = [
+        "Forget robot backflips. Europe's bet is whether these machines can work on real factory floors.",
+        "At Humanoid's London centre, a wheeled robot picks up metal cylinders and places them on a tray.",
+        "Reuters reports trials at two Schaeffler sites in Germany are planned for January 2027.",
+        "The target is reliable work for sixteen hours each day, tested over three to six months.",
+        "Schaeffler supplies actuators, the joint-moving parts; Bosch handles contract manufacturing.",
+        "Factory data, customers and suppliers give Europe a practical route from prototypes to production.",
+        "Europe's eight-month robotics funding was three billion dollars—seven in America, eleven in China.",
+    ]
+    captions = [
+        "NOT JUST SHOWS", "PICK AND PLACE", "JANUARY 2027 TRIALS",
+        "THE 16-HOUR TEST", "THE MOVING JOINTS", "FACTORY KNOW-HOW",
+        "THE FUNDING GAP",
+    ]
+    deliveries = [
+        "curious", "wonder", "explanatory", "emphatic",
+        "explanatory", "reflective", "urgent",
+    ]
+    directions = [
+        "Establish a modern production floor where industrial robots repeatedly handle real components; avoid robot dance or showreel footage.",
+        "Illustrate a wheeled industrial robot performing a metal-part pick-and-place task; do not imply stock footage is the specific Humanoid prototype.",
+        "Show automotive supplier production cells and industrial robots working inside a real manufacturing facility.",
+        "Show a robot repeating a precise pick-and-place or machine-tending task, emphasising consistent operation rather than speed.",
+        "Show a close mechanical view of a robot actuator, rotary joint or gearbox being assembled or tested.",
+        "Show robots, component handling and automated stations integrated into a working factory production line.",
+        "Close on a wide manufacturing line with industrial robots working; the funding comparison is a reported 2026 snapshot, not a prediction.",
+    ]
+    queries = [
+        [
+            "industrial humanoid robot factory assembly line",
+            "robotic arm handling metal parts manufacturing plant",
+        ],
+        [
+            "industrial robot picking metal cylinders placing tray",
+            "wheeled industrial robot handling metal parts factory",
+        ],
+        [
+            "German automotive supplier factory industrial robots",
+            "automotive parts manufacturing robotic production cell",
+        ],
+        [
+            "industrial robot repeated pick and place factory",
+            "factory robot machine tending metal components",
+        ],
+        [
+            "robot actuator rotary joint gearbox close up",
+            "robotics actuator servo motor component manufacturing",
+        ],
+        [
+            "factory automation robots automotive assembly line",
+            "industrial robots handling parts production station",
+        ],
+        [
+            "humanoid industrial robots working factory production",
+            "industrial robot arms manufacturing production line",
+        ],
+    ]
+    fact_notes = [
+        f"Reuters, published 23 December 2026: European companies are betting on factory expertise and industrial partnerships, but this is a strategy under test, not proof that Europe has won. Source: {reuters_url}",
+        f"Reuters describes a wheeled robot at Humanoid's London training centre picking up metal cylinders and placing them on a tray. Stock visuals are illustrative, not verified footage of that exact prototype. Source: {reuters_url}",
+        f"Status as reported by Reuters on 23 December 2026: deployments at two Schaeffler sites in Germany were planned to begin in January 2027. This is a future plan as of the report date, not a completed deployment. Source: {reuters_url}",
+        f"Reuters reports the planned programme is intended to test reliable operation for 16 hours per day over three to six months. This is a target/test period, not a proven performance result. Source: {reuters_url}",
+        f"Reuters reports Bosch provides contract manufacturing and Schaeffler supplies actuators. Schaeffler's 13 January 2026 announcement confirms its actuator partnership with Humanoid. Sources: {reuters_url} ; {schaeffler_url}",
+        f"Reuters describes Europe's existing factories, suppliers, customers and production data as a practical advantage for training and testing industrial robots. Schaeffler also describes integrating humanoids into production environments. Sources: {reuters_url} ; {schaeffler_url}",
+        f"Reuters cites about $3 billion in European robotics funding in the first eight months of 2026, versus $7 billion in the US and $11 billion in China. These are reported period totals, not full-year figures. Source: {reuters_url}",
+    ]
+
+    scenes: list[dict[str, Any]] = []
+    for index, narration in enumerate(narrations):
+        shot_list = []
+        for query in queries[index]:
+            shot_list.append({
+                "visual_prompt": (
+                    f"Illustrative documentary stock footage of {query}; "
+                    "show the actual robot, actuator or factory process named in the query; "
+                    "cinematic natural industrial lighting, vertical 9:16 composition, "
+                    "clear moving subject, sharp detail, no text, logos or watermarks. "
+                    "Do not present this as footage of a named company's exact prototype."
+                ),
+                "search_query": query,
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": fact_notes[index],
+            "shots": shot_list,
+        })
+
+    data = {
+        "title": "Europe's Robot Bet: Can They Work the Factory Floor?",
+        "hook": narrations[0],
+        "description": (
+            "Europe is betting its industrial know-how can help make AI-powered robots useful in real factories. "
+            "The reported Schaeffler trials were planned for January 2027; illustrative stock visuals are not "
+            "actual footage of Humanoid's prototype or those planned deployments."
+        ),
+        "tags": [
+            "industrial robotics", "humanoid robots", "factory automation",
+            "Schaeffler", "Humanoid", "robot actuators", "AI robotics",
+            "manufacturing", "Beyond Tomorrow",
+        ],
+        "scenes": scenes,
+        "generation_model": "Reuters-and-company-source robotics fallback",
+        "research_sources": [
+            {key: value for key, value in item.items() if key != "abstract"}
+            for item in source_records
+        ],
+    }
+    count = validate_script(data, topic=topic)
+    data["narration_word_count"] = count
+    print(
+        f"Using topic-specific Europe factory-robotics storyboard: {count} words; "
+        "Reuters status and first-party company claims are explicitly distinguished.",
+        flush=True,
+    )
+    return data
+
+
 def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str, Any]:
     """Create a subject-aware, cinematic storyboard when Gemini text generation is unavailable."""
     searchable_topic = (topic + " " + " ".join(
@@ -957,6 +1165,8 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
         term in searchable_topic for term in ("first image", "first light", "telescope")
     ):
         return _build_roman_first_images_fallback(topic)
+    if is_factory_robotics_topic(topic):
+        return _build_europe_factory_robotics_fallback(topic, sources)
 
     topic_terms = _fallback_topic_terms(topic, sources)
     topic_phrase = " ".join(topic.split()[:7]) or "this scientific development"
@@ -1064,6 +1274,19 @@ def build_fallback_script(topic: str, sources: list[dict[str, str]]) -> dict[str
 
 def make_prompt(topic: str, sources: list[dict[str, str]]) -> str:
     source_text = json.dumps(sources, ensure_ascii=False, indent=2)
+    topic_guardrail = ""
+    if is_factory_robotics_topic(topic):
+        topic_guardrail = """
+FACTORY-ROBOTICS STORY LOCK:
+- Every scene must remain specifically about industrial robots, humanoid robots,
+  factory production, robotic actuators, machine tending, assembly lines or robot testing.
+- Every one of the 14 search queries must name a visible robot, robotic arm, actuator,
+  machine-tending task, factory automation process or robotic production line.
+- Do not introduce cloud computing, server rooms, generic software engineers, office
+  corridors, abstract data networks, computer chips or unrelated AI scenes.
+- A factory exterior may be used only as one establishing shot; it cannot replace robot footage.
+- Clearly distinguish illustrative stock footage from the actual named prototype or trial.
+"""
     return f"""
 You are the science AND technology documentary writer and storyboard director for Beyond Tomorrow.
 The channel covers the full world of current science and technology: artificial intelligence,
@@ -1073,6 +1296,7 @@ important discoveries. Do not default to NASA or space unless that is the select
 Create one original, accurate, visually specific, highly engaging vertical documentary short.
 
 TOPIC: {topic}
+{topic_guardrail}
 TARGET LENGTH: {MIN_WORDS}-{MAX_WORDS} spoken words.
 STRUCTURE: exactly {EXPECTED_SCENES} scenes, exactly 2 distinct shots in every scene.
 AUDIENCE: curious general viewers. Language: clear, vivid, intelligent, never childish.
@@ -1185,7 +1409,7 @@ def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str
                     data = extract_json(response.text)
 
                     try:
-                        count = validate_script(data)
+                        count = validate_script(data, topic=topic)
                     except ValueError as validation_error:
                         print(
                             f"Repairing invalid script: {validation_error}",
@@ -1212,6 +1436,7 @@ STRICT REQUIREMENTS:
   concrete filmable nouns/actions that are directly supported by that scene's narration.
 - Preserve scientific accuracy and uncertainty.
 - Do not invent research findings.
+{("- Keep every scene and both shots tightly on industrial robots, factory production, actuators or robotic manufacturing; reject any cloud/server/office/network filler. Every search query must name a robot, robotic arm, actuator or factory automation process. " if is_factory_robotics_topic(topic) else "")}
 - Return ONLY valid JSON.
 
 RESEARCH:
@@ -1234,7 +1459,7 @@ VALIDATION PROBLEM:
                             raise RuntimeError("Gemini returned an empty repair.")
 
                         data = extract_json(repaired.text)
-                        count = validate_script(data)
+                        count = validate_script(data, topic=topic)
 
                     data["generation_model"] = model
                     data["narration_word_count"] = count

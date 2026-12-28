@@ -6,8 +6,8 @@ import requests
 from main import (
     MAX_WORDS, MIN_WORDS, _build_hubble_supernova_fallback,
     _build_iss_spacewalk_thermal_fallback, _build_little_red_dots_fallback,
-    _build_roman_first_images_fallback, build_fallback_script, is_iss_spacewalk_thermal_topic,
-    make_prompt, research_topic,
+    _build_roman_first_images_fallback, build_fallback_script,
+    is_factory_robotics_topic, is_iss_spacewalk_thermal_topic, make_prompt, research_topic, validate_script,
 )
 
 
@@ -99,6 +99,41 @@ class ResearchResilienceTests(unittest.TestCase):
                 self.assertTrue(MIN_WORDS <= script["narration_word_count"] <= MAX_WORDS)
                 self.assertEqual(len(script["scenes"]), 7)
                 self.assertTrue(all(len(scene["shots"]) == 2 for scene in script["scenes"]))
+
+    def test_europe_factory_robotics_fallback_stays_on_topic_and_has_primary_sources(self):
+        topic = "Europe bets on factory know-how in AI robot race against US, China"
+        data = build_fallback_script(topic, [{
+            "title": "OpenAlex scholarly research fallback",
+            "year": "2026",
+            "url": "https://openalex.org/W1234567890;https://openalex.org/W1234567891;https://openalex.org/W1234567892",
+            "type": "scholarly-record synthesis; human fact-check required",
+        }])
+        self.assertEqual(len(data["scenes"]), 7)
+        self.assertTrue(95 <= data["narration_word_count"] <= 110)
+        self.assertEqual(sum(len(scene["shots"]) for scene in data["scenes"]), 14)
+        self.assertTrue(all(
+            any(term in shot["search_query"].lower() for term in (
+                "robot", "robotic", "humanoid", "actuator", "assembly line", "production line",
+                "machine tending", "factory automation",
+            ))
+            for scene in data["scenes"] for shot in scene["shots"]
+        ))
+        urls = {source.get("url") for source in data["research_sources"]}
+        self.assertIn(
+            "https://www.reuters.com/world/china/europe-bets-factory-know-how-ai-robot-race-against-us-china-2026-12-23/",
+            urls,
+        )
+        self.assertIn(
+            "https://www.schaeffler.com/en/investor-relations/events-publications/ir-releases/ir_releases_detail.jsp?id=88159810",
+            urls,
+        )
+
+    def test_factory_robotics_validator_rejects_cloud_computing_visual_drift(self):
+        topic = "Europe bets on factory know-how in AI robot race against US, China"
+        data = build_fallback_script(topic, [])
+        data["scenes"][4]["shots"][0]["search_query"] = "cloud computing data flow network"
+        with self.assertRaisesRegex(ValueError, "Scene 5, shot 1 is off-topic"):
+            validate_script(data, topic=topic)
 
     def test_generation_prompt_uses_the_same_measured_duration_budget(self):
         prompt = make_prompt("A science topic", [])
