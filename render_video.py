@@ -3424,8 +3424,6 @@ def local_source_visual_gate(
         )
         return False
     is_motion_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
-    relevance = local_source_relevance_score(credit, shot)
-    quality = local_visual_quality_score(frames)
     if is_motion_video and not verified_pixabay:
         print(
             f"LOCAL SOURCE QA REJECT scene {scene_no} shot {shot_no}: "
@@ -3433,6 +3431,8 @@ def local_source_visual_gate(
             flush=True,
         )
         return False
+    relevance = local_source_relevance_score(credit, shot)
+    quality = local_visual_quality_score(frames)
     # Pixabay's tag score has already required at least two concrete query terms.
     # The local gate additionally verifies the item page, named creator, licence,
     # four sampled frames, image quality and a two-term match to the shot/context brief.
