@@ -8,6 +8,16 @@ on:
       - feature/canva-brand-system
     paths:
       - '.github/workflows/production-smoke-test.yml'
+      - '.github/workflows/select_trending_topic.yml'
+      - '.github/workflows/generate_script.yml'
+      - 'main.py'
+      - 'render_video.py'
+      - 'topic_selector.py'
+      - 'select_trending_topic.py'
+      - 'requirements.txt'
+      - 'scripts/**'
+      - 'remotion/**'
+      - 'tests/**'
 
 permissions:
   actions: write
