@@ -109,6 +109,7 @@ class TopicScoringTests(unittest.TestCase):
             article(7, "NASA confirms spare pump installed after ISS spacewalk", "Spaceflight Now", 8),
             article(8, "Spacewalkers Successfully Install Spare Pump Module", "NASA", 40),
         ]
+        completion[0]["url"] = "https://news.google.com/rss/articles/nasa-completion-headline"
         completion[-1]["url"] = completion_url
         preparation = [
             article(20, "Astronauts Prep for Spacewalk to Continue Thermal Repairs", "NASA", 1),
