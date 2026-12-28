@@ -16,6 +16,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
             "you have used up your daily free allocation of 10,000 neurons"
         )
         with (
+            patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
             patch("render_video._create_cloudflare_voice", side_effect=quota_error) as cloudflare,
             patch(
                 "render_video._create_edge_tts_voice",
@@ -85,6 +86,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_quota_cloudflare_errors_are_not_silently_hidden(self):
         with (
+            patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
             patch(
                 "render_video._create_cloudflare_voice",
                 side_effect=RuntimeError("invalid Cloudflare credentials"),

@@ -157,6 +157,7 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
         render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
         with (
             patch(
+            patch.object(render_video, "ENABLE_CLOUDFLARE_TTS", True),
                 "render_video._create_cloudflare_voice",
                 side_effect=render_video.AIProviderUnavailable("daily account quota exhausted"),
             ) as cloudflare,
@@ -188,6 +189,10 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
     def test_gemini_image_timeout_disables_further_image_generation_calls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(render_video, "ASSETS", Path(directory)), patch.object(
             render_video, "AI_KEY", "test-key"
+        ), patch.object(
+            render_video, "ENABLE_AI_IMAGES", True
+        ), patch.object(
+            render_video, "ENABLE_NANO_BANANA", True
         ), patch.object(
             render_video._SESSION, "post", side_effect=requests.Timeout("read operation timed out")
         ) as post:
