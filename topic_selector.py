@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.4"
+TOPIC_SELECTOR_VERSION = "2.5"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -496,6 +496,44 @@ def build_fallback_candidates(headlines: list[dict[str, Any]]) -> list[dict[str,
     return candidates
 
 
+NASA_ISS_PUMP_COMPLETION_URL = (
+    "https://www.nasa.gov/blogs/spacestation/2026/12/27/"
+    "spacewalkers-successfully-install-spare-pump-module/"
+)
+
+
+def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]]) -> bool:
+    """Require NASA's item-level completion report before treating prep headlines as stale."""
+    for candidate in ranked_candidates:
+        topic = str(candidate.get("topic", "")).lower()
+        if not ("spacewalk" in topic and "pump" in topic):
+            continue
+        for article in candidate.get("supporting_headlines", []):
+            url = str(article.get("url", "")).strip().rstrip("/")
+            publisher = _publisher_key(str(article.get("publisher", "")))
+            if publisher == "nasa" and url == NASA_ISS_PUMP_COMPLETION_URL.rstrip("/"):
+                return True
+    return False
+
+
+def is_superseded_iss_pump_preparation_candidate(candidate: dict[str, Any]) -> bool:
+    """Detect an old pre-EVA plan after the exact NASA completion report is available."""
+    topic = re.sub(r"[^a-z0-9]+", " ", str(candidate.get("topic", "")).lower()).strip()
+    has_iss_pump_event = (
+        "spacewalk" in topic
+        and "pump" in topic
+        and any(term in topic for term in ("repair", "thermal", "replacement", "module"))
+    )
+    preparation_stage = any(term in topic for term in (
+        "prep", "prepare", "preparing", "plan", "plans", "scheduled", "schedule",
+        "to continue", "will continue", "set for",
+    ))
+    completed_stage = any(term in topic for term in (
+        "complete", "completed", "install", "installed", "replacement complete",
+    ))
+    return bool(has_iss_pump_event and preparation_stage and not completed_stage)
+
+
 def score_topic_candidates(
     candidates: list[dict[str, Any]],
     headlines: list[dict[str, Any]],
@@ -663,6 +701,24 @@ def score_topic_candidates(
             "mean_age_hours": round(mean_age, 1),
             "supporting_headlines": selected_headlines[:6],
         })
+
+    # A later, item-level NASA outcome must supersede stale preparation headlines.
+    # Apply this only when that exact NASA completion report is present in an
+    # independently eligible multi-publisher candidate.
+    if has_authoritative_iss_pump_completion(ranked):
+        before = len(ranked)
+        ranked = [
+            item for item in ranked
+            if not is_superseded_iss_pump_preparation_candidate(item)
+        ]
+        removed = before - len(ranked)
+        if removed:
+            print(
+                "TOPIC STAGE UPDATE: discarded "
+                f"{removed} stale ISS pump preparation candidate(s); NASA's Dec. 27 "
+                "report confirms the spare pump was installed.",
+                flush=True,
+            )
 
     ranked.sort(
         key=lambda item: (
