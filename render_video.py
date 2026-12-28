@@ -57,6 +57,11 @@ _ISS_ARCHIVE_SOURCE_IDS_ATTEMPTED: set[tuple[str, int, int]] = set()
 _ISS_ARCHIVE_SOURCE_IDS_USED: set[str] = set()
 _COMMONS_DISABLED_REASON = ""
 ENABLE_AI_IMAGES = os.environ.get("ENABLE_AI_IMAGES", "true").lower() == "true"
+# Nano Banana Pro via Gemini Developer API has a separate API quota/billing
+# from the consumer Gemini app. Keep it opt-in so a personal app subscription
+# or a quota-exhausted key cannot stall the daily production run.
+ENABLE_NANO_BANANA = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
+ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -1273,7 +1278,7 @@ def cinematic_image_prompt(prompt: str) -> str:
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a high-quality 2K portrait still with Gemini 3 Pro Image (Nano Banana Pro)."""
     global _AI_DISABLED_REASON
-    if not ENABLE_AI_IMAGES or not AI_KEY or _AI_DISABLED_REASON:
+    if not ENABLE_AI_IMAGES or not ENABLE_NANO_BANANA or not AI_KEY or _AI_DISABLED_REASON:
         return None
 
     path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
@@ -4053,15 +4058,25 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected NASA still after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # Nano Banana Pro receives the exact shot prompt, not merely the overall topic.
-    # It is tried before broad stock searches so weak, loosely related imagery
-    # cannot win simply because an image provider is temporarily rate-limited.
+    # Optional paid Gemini API image generation. This is deliberately opt-in:
+    # the consumer Gemini subscription does not grant Gemini Developer API quota.
     generated_image = gemini_image(prompt, scene_no, shot_no)
     if generated_image:
         if visual_matches_narration(generated_image, shot, scene_no, shot_no):
             return generated_image, "image"
         print(f"Rejected Nano Banana Pro image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
+
+    # Daily-budget mode prioritises the Cloudflare FLUX image endpoint before
+    # broad stock searches. This prevents unrelated stock results from winning
+    # while still subjecting every generated image to the same narration QA.
+    if not ENABLE_NANO_BANANA:
+        generated_image = cloudflare_image(prompt, scene_no, shot_no)
+        if generated_image:
+            if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+                return generated_image, "image"
+            print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
+            discard_visual(generated_image)
 
     for query in queries[:3]:
         path = openverse_image(query, scene_no, shot_no)
@@ -4085,13 +4100,15 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # FLUX is secondary generated artwork only when Nano Banana Pro cannot run.
-    generated_image = cloudflare_image(prompt, scene_no, shot_no)
-    if generated_image:
-        if visual_matches_narration(generated_image, shot, scene_no, shot_no):
-            return generated_image, "image"
-        print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
-        discard_visual(generated_image)
+    # If Nano Banana Pro was explicitly enabled but unavailable, retain FLUX
+    # as the final generated-image fallback after the licensed-source searches.
+    if ENABLE_NANO_BANANA:
+        generated_image = cloudflare_image(prompt, scene_no, shot_no)
+        if generated_image:
+            if visual_matches_narration(generated_image, shot, scene_no, shot_no):
+                return generated_image, "image"
+            print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
+            discard_visual(generated_image)
 
 
     raise RuntimeError(
@@ -4709,8 +4726,12 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     """Use Cloudflare Aura-2 until a run-scoped provider breaker opens, then use Edge TTS."""
     global _CLOUDFLARE_TTS_DISABLED_REASON
     disabled_reason = (
-        _CLOUDFLARE_TTS_DISABLED_REASON
-        or cloudflare_provider_disabled_reason(CLOUDFLARE_TTS_MODEL)
+        "Cloudflare narration is disabled in daily-budget mode."
+        if not ENABLE_CLOUDFLARE_TTS
+        else (
+            _CLOUDFLARE_TTS_DISABLED_REASON
+            or cloudflare_provider_disabled_reason(CLOUDFLARE_TTS_MODEL)
+        )
     )
     if disabled_reason:
         _CLOUDFLARE_TTS_DISABLED_REASON = disabled_reason

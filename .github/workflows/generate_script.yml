@@ -236,7 +236,7 @@ jobs:
                   'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
               )
           print('Cloudflare Workers AI credentials are present; token values are never displayed.')
-          print('Deepgram Aura-2 narration, Whisper subtitle timing and FLUX.1 Schnell image generation will be attempted; Edge TTS and local caption timing are the quota-safe voice/subtitle fallbacks.')
+          print('Daily-budget mode: Cloudflare FLUX.1 Schnell is the first AI-image fallback (4 steps); Microsoft Edge TTS and local narration-aligned subtitle timing avoid spending Cloudflare neurons on voice/transcription. Nano Banana Pro is opt-in because Gemini Developer API quotas are separate from consumer Gemini subscriptions.')
           PY
 
       - name: Research topic and generate script/storyboard
@@ -260,9 +260,14 @@ jobs:
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
+          # Daily-budget mode: do not burn Gemini Developer API quota by default.
+          # Set repository variable ENABLE_NANO_BANANA=true only if Gemini API
+          # billing/quota has been deliberately enabled and monitored.
+          ENABLE_NANO_BANANA: 'false'
+          ENABLE_CLOUDFLARE_TTS: 'false'
           AI_IMAGE_MODEL: gemini-3-pro-image
           CLOUDFLARE_IMAGE_MODEL: '@cf/black-forest-labs/flux-1-schnell'
-          CLOUDFLARE_IMAGE_STEPS: '8'
+          CLOUDFLARE_IMAGE_STEPS: '4'
           ENABLE_AI_IMAGES: 'true'
           ENABLE_AI_VIDEO: 'false'
           AI_VIDEO_MAX_CLIPS: '0'
