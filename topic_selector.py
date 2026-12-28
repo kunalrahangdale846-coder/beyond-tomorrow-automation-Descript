@@ -35,6 +35,10 @@ SCIENCE_FEEDS: tuple[tuple[str, str], ...] = (
     ("climate_energy", "(climate science OR renewable energy OR battery OR solar research OR grid storage) when:7d"),
     ("life_sciences", "(biology OR genetics OR neuroscience OR medical research OR gene editing) when:7d"),
     ("artificial_intelligence", "(artificial intelligence OR generative AI OR machine learning OR foundation model) when:7d"),
+    # Search the HBM news lane separately and early: a broad semiconductor feed
+    # can fill its 14-item quota with unrelated GPU/fab stories before a fresh
+    # memory announcement is represented by multiple independent publishers.
+    ("ai_memory_hbm", '(HBM4E OR "high-bandwidth memory" OR "high bandwidth memory" OR "HBM memory") when:7d'),
     ("semiconductors_computing", "(semiconductor OR HBM4 OR AI chip OR GPU OR advanced packaging OR chipmaker) when:7d"),
     ("robotics_automation", "(robotics OR humanoid robot OR autonomous vehicle OR industrial automation) when:7d"),
     ("cybersecurity", "(cybersecurity OR cyber attack OR quantum cryptography OR security vulnerability) when:7d"),

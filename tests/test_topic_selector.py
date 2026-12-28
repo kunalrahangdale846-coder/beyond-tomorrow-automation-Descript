@@ -239,6 +239,13 @@ class TopicScoringTests(unittest.TestCase):
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
 
+    def test_dedicated_hbm_feed_is_prioritized_before_the_broad_semiconductor_feed(self) -> None:
+        names = [name for name, _query in SCIENCE_FEEDS]
+        self.assertLess(names.index("ai_memory_hbm"), names.index("semiconductors_computing"))
+        query = dict(SCIENCE_FEEDS)["ai_memory_hbm"].lower()
+        self.assertIn("hbm4e", query)
+        self.assertIn("high-bandwidth memory", query)
+
     def test_trusted_publisher_allowlist_includes_technology_and_biomedical_press(self) -> None:
         for publisher in (
             "The Robot Report", "Tom's Hardware", "Semiconductor Engineering",
