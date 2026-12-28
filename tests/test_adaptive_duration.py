@@ -1,4 +1,9 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import main
 
@@ -129,6 +134,103 @@ class AdaptiveDurationTests(unittest.TestCase):
                 self._script(),
                 self._coverage(video_scenes=(1, 3)),
             )
+
+    def test_invalid_ai_rewrite_does_not_poison_deterministic_compact_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            scenes = []
+            coverage_scenes = []
+            for index in range(1, 8):
+                narration = (
+                    f"NASA scene {index} explains the station repair using verified mission details "
+                    "and clear scientific context."
+                )
+                shots = [
+                    {"visual_prompt": f"Prompt {index} A", "search_query": f"ISS scene {index} wide"},
+                    {"visual_prompt": f"Prompt {index} B", "search_query": f"ISS scene {index} close"},
+                ]
+                scenes.append({
+                    "narration": narration,
+                    "delivery": "curious",
+                    "caption": f"SCENE {index}",
+                    "visual_direction": f"Verified scene {index} visuals",
+                    "fact_note": f"Source-grounded fact {index}.",
+                    "shots": shots,
+                })
+                coverage_scenes.append({
+                    "scene_no": index,
+                    "video_beats": 1 if index in (1, 3, 5) else 0,
+                    "still_beats": 1 if index in (1, 3, 5) else 2,
+                    "shots": [],
+                })
+
+            original = {
+                "title": "ISS pump repair",
+                "hook": "A pump repair in orbit",
+                "description": "A sourced account of the ISS pump repair.",
+                "tags": ["NASA", "ISS"],
+                "selected_topic": "ISS pump module replacement",
+                "scenes": scenes,
+            }
+            coverage = {
+                "reason": "insufficient_standard_motion_coverage",
+                "motion_beats": 3,
+                "motion_scenes": 3,
+                "scenes": coverage_scenes,
+            }
+            (output / "script.json").write_text(json.dumps(original), encoding="utf-8")
+            (output / "visual_coverage_report.json").write_text(
+                json.dumps(coverage), encoding="utf-8"
+            )
+
+            invalid_candidate = {
+                "title": "Compact ISS pump repair",
+                "hook": "A pump is installed, but the repair is not done.",
+                "description": "A concise, source-grounded update.",
+                "tags": ["NASA", "ISS"],
+                "scenes": [
+                    {
+                        "narration": "NASA astronauts installed the replacement pump during their latest spacewalk.",
+                        "delivery": "cinematic",
+                        "caption": f"COMPACT {index}",
+                        "visual_direction": "Use only the approved source visuals.",
+                        "fact_note": "Preserved source evidence.",
+                        "shots": [],
+                    }
+                    for index in range(4)
+                ],
+            }
+            fake_client = SimpleNamespace(
+                models=SimpleNamespace(
+                    generate_content=Mock(
+                        return_value=SimpleNamespace(text=json.dumps(invalid_candidate))
+                    )
+                ),
+                close=Mock(),
+            )
+
+            with (
+                patch.object(main, "OUT", output),
+                patch.object(main, "SCRIPT_PROFILE", "compact"),
+                patch.object(main, "MIN_WORDS", 42),
+                patch.object(main, "MAX_WORDS", 72),
+                patch.object(main, "EXPECTED_SCENES", 4),
+                patch.object(main, "SCENE_MIN_WORDS", 9),
+                patch.object(main, "SCENE_MAX_WORDS", 18),
+                patch.object(main, "API_KEY", "test-key"),
+                patch.object(main, "SCRIPT_MODELS", ["model-one", "model-two"]),
+                patch.object(main, "make_genai_client", return_value=fake_client),
+            ):
+                main.adapt_script_for_visual_coverage()
+
+            result = json.loads((output / "script.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                result["generation_model"],
+                "deterministic visual-coverage compact edit",
+            )
+            self.assertEqual(len(result["scenes"]), 4)
+            self.assertTrue(all(scene["delivery"] == "curious" for scene in result["scenes"]))
+            self.assertTrue(all(len(scene["shots"]) == 2 for scene in result["scenes"]))
 
 
 if __name__ == "__main__":
