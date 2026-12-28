@@ -23,7 +23,8 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "3.0"
+TOPIC_SELECTOR_VERSION = "3.1"
+MAX_SUPPORTING_HEADLINE_AGE_HOURS = 72.0
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -710,7 +711,18 @@ def score_topic_candidates(
             max(0.0, min(168.0, float(item.get("age_hours", 168.0))))
             for item in supporting
         ]
+        oldest_supporting_age = max(age_values)
         mean_age = sum(age_values) / len(age_values)
+        # A seven-day discovery window is useful for finding candidates, but
+        # a daily Short should not label week-old coverage as a current trend.
+        if oldest_supporting_age > MAX_SUPPORTING_HEADLINE_AGE_HOURS:
+            print(
+                f"TOPIC CANDIDATE REJECTED: {topic!r} has supporting coverage "
+                f"{oldest_supporting_age:.1f}h old; the maximum allowed age is "
+                f"{MAX_SUPPORTING_HEADLINE_AGE_HOURS:.0f}h.",
+                flush=True,
+            )
+            continue
         freshness = max(0.0, 1.0 - mean_age / 168.0)
         source_diversity = min(len(independent_publishers), 4) / 4.0
         trusted_quality = min(len(trusted_publishers), 3) / 3.0
