@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "2.5"
+TOPIC_SELECTOR_VERSION = "2.6"
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
@@ -515,7 +515,26 @@ def has_authoritative_iss_pump_completion(ranked_candidates: list[dict[str, Any]
         for article in evidence_rows:
             url = str(article.get("url", "")).strip().rstrip("/")
             publisher = _publisher_key(str(article.get("publisher", "")))
-            if publisher == "nasa" and url == NASA_ISS_PUMP_COMPLETION_URL.rstrip("/"):
+            article_text = (
+                str(article.get("title", "")) + " " + str(article.get("summary", ""))
+            ).lower()
+            nasa_primary_completion = (
+                publisher == "nasa"
+                and "pump" in article_text
+                and ("spacewalk" in article_text or "eva" in article_text)
+                and any(term in article_text for term in (
+                    "complete", "completed", "successfully install",
+                    "installed", "install spare",
+                ))
+            )
+            exact_nasa_completion_url = (
+                publisher == "nasa"
+                and url == NASA_ISS_PUMP_COMPLETION_URL.rstrip("/")
+            )
+            # Google News may wrap a NASA newsroom item URL while preserving
+            # NASA as the publisher. Accept that only when the headline itself
+            # clearly states the completed pump-installation outcome.
+            if exact_nasa_completion_url or nasa_primary_completion:
                 return True
     return False
 
