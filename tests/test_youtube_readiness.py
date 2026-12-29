@@ -116,31 +116,23 @@ class VisualMixReadinessTests(unittest.TestCase):
         scenes = []
         credits = []
         for scene_no in range(1, 8):
-            nasa_name = f"nasa_plus_scene_{scene_no}.mp4"
-            local_name = f"local_scene_{scene_no}.mp4"
-            scenes.append({"shots": [
-                {"asset": f"assets/{nasa_name}"},
-                {"asset": f"assets/{local_name}"},
-            ]})
-            credits.extend([
-                {
+            shots = []
+            for shot_no in (1, 2):
+                nasa_name = f"nasa_plus_scene_{scene_no}_shot_{shot_no}.mp4"
+                shots.append({"asset": f"assets/{nasa_name}"})
+                credits.append({
                     "filename": nasa_name,
                     "type": "NASA+ official ISS spacewalk video",
                     "source": "NASA+ official video archive",
-                    "source_url": f"https://plus.nasa.gov/scheduled-video/spacewalk-{scene_no}/",
+                    "source_url": f"https://plus.nasa.gov/scheduled-video/spacewalk-{scene_no}-{shot_no}/",
                     "license": "NASA media; check item page for third-party restrictions.",
-                },
-                {
-                    "filename": local_name,
-                    "type": "Original semiconductor explanatory motion graphic",
-                    "source": "Beyond Tomorrow renderer",
-                },
-            ])
+                })
+            scenes.append({"shots": shots})
         passed, details = assess_visual_mix(scenes, credits)
         self.assertTrue(passed, details["detail"])
-        self.assertEqual(details["premium_visual_count"], 7)
-        self.assertEqual(details["premium_motion_count"], 7)
-        self.assertEqual(details["visual_categories"]["source_motion"], 7)
+        self.assertEqual(details["premium_visual_count"], 14)
+        self.assertEqual(details["premium_motion_count"], 14)
+        self.assertEqual(details["visual_categories"]["source_motion"], 14)
 
     def test_renderer_art_cannot_dominate_the_cinematic_mix(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4})
