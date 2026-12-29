@@ -4734,15 +4734,9 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 )
                 discard_visual(candidate)
 
-    # Four distributed, original HBM motion beats guarantee that abstract data-flow
-    # scenes are illustrated as actual video when no relevant live-action clip exists.
-    if requires_hbm_motion_beat(shot, scene_no, shot_no):
-        try:
-            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
-            shot["visual_role"] = "original_explanatory_motion"
-            return motion, "video"
-        except Exception as exc:
-            print(f"Original HBM motion graphic unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
+    # Do not choose procedural line art before trying the premium image providers.
+    # Original explanatory graphics remain a last-resort fallback below, after
+    # Gemini imagery and licensed public-library images have been attempted.
 
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
