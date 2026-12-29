@@ -5880,6 +5880,49 @@ def _parse_srt_for_remotion(path: Path) -> list[dict[str, Any]]:
     return cues
 
 
+def build_scene_sfx_source(scene_no: int, duration: float = 1.25) -> str:
+    """Create a short original electronic whoosh/tick; no external samples or API."""
+    if not 1 <= int(scene_no) <= 12:
+        raise ValueError(f"Unsupported scene number for sound effect: {scene_no}")
+    start_hz = 420 + int(scene_no) * 48
+    sweep_hz = 90 + int(scene_no) * 11
+    tick_hz = 980 + int(scene_no) * 73
+    left = (
+        f"0.13*sin(2*PI*({start_hz}*t-{sweep_hz}*t*t))*exp(-3.8*t)+"
+        f"0.025*sin(2*PI*{tick_hz}*t)*exp(-8.5*t)"
+    )
+    right = (
+        f"0.12*sin(2*PI*({start_hz-24}*t-{sweep_hz-8}*t*t))*exp(-3.8*t)+"
+        f"0.022*sin(2*PI*{tick_hz+44}*t)*exp(-8.5*t)"
+    )
+    return f"aevalsrc=exprs='{left}|{right}':s=48000:d={duration:.3f}"
+
+
+def make_scene_sound_effect(scene_no: int) -> Path:
+    """Render a restrained original whoosh/tick for one scene boundary."""
+    target = ASSETS / f"scene_sfx_{scene_no:02}.mp3"
+    source = build_scene_sfx_source(scene_no)
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", source,
+        "-af", "highpass=f=100,lowpass=f=5200,"
+        "afade=t=in:st=0:d=0.025,afade=t=out:st=0.72:d=0.53,"
+        "volume=0.78",
+        "-ac", "2", "-ar", "48000", "-c:a", "libmp3lame", "-b:a", "128k",
+        str(target),
+    ])
+    if not target.is_file() or target.stat().st_size < 1000:
+        raise RuntimeError(f"Could not create original sound effect for scene {scene_no}.")
+    add_credit(
+        "Original procedurally synthesized sound effect", target.name,
+        "Beyond Tomorrow offline audio renderer", "Beyond Tomorrow",
+        "Original generated audio; no external recording or commercial sample",
+        "Not applicable",
+        "Short scene-opening electronic whoosh and soft transient; mixed below the narration and ambient score.",
+    )
+    return target
+
+
 def render_with_remotion(script: dict, music: Path) -> Path:
     """Copy timeline media and let Remotion perform the final layered editorial cut."""
     if not REMOTION_SCENES:
@@ -5904,10 +5947,14 @@ def render_with_remotion(script: dict, music: Path) -> Path:
 
     props_scenes: list[dict[str, Any]] = []
     for scene in REMOTION_SCENES:
+        scene_no = int(scene["scene_no"])
+        sfx_path = make_scene_sound_effect(scene_no)
+        shutil.copy2(sfx_path, public_assets / sfx_path.name)
         props_scenes.append({
             **scene,
             "voice": "assets/" + Path(scene["voice_asset"]).name,
-            "subtitles": _parse_srt_for_remotion(ASSETS / f"subtitles_{scene['scene_no']:02}.srt"),
+            "sfx": "assets/" + sfx_path.name,
+            "subtitles": _parse_srt_for_remotion(ASSETS / f"subtitles_{scene_no:02}.srt"),
             "shots": [
                 {**shot, "src": "assets/" + Path(shot["asset"]).name}
                 for shot in scene["shots"]

@@ -240,6 +240,7 @@ export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) =
       {scenes.map((scene, index) => (
         <Sequence key={scene.scene_no} from={starts[index]} durationInFrames={scene.duration_in_frames}>
           <Audio src={staticFile(scene.voice)} volume={1}/>
+          {scene.sfx && <Audio src={staticFile(scene.sfx)} volume={0.16}/>}
           <SceneTimeline scene={scene} sceneIndex={index} scenes={scenes}
             title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]}/>
         </Sequence>
