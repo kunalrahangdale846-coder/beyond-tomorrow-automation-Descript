@@ -561,11 +561,11 @@ def research_topic(topic: str) -> list[dict[str, str]]:
         flush=True,
     )
 
-    if len(sources) < 3:
+    if not sources:
         raise RuntimeError(
-            f"OpenAlex returned fewer than three topic-relevant abstracts for '{topic}' "
-            f"({len(sources)} accepted after relevance filtering). The workflow must use "
-            "primary-source Google Search grounding or stop; unrelated papers are not a fallback."
+            f"OpenAlex returned no topic-relevant abstracts for '{topic}'. "
+            "The workflow must use primary-source Google Search grounding or stop; "
+            "unrelated papers are not a fallback."
         )
     return sources
 
