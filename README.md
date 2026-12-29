@@ -1,6 +1,6 @@
-# Beyond Tomorrow — Free-First AI Science Video Automation
+# Beyond Tomorrow — AI Science & Technology Video Automation
 
-A review-first production pipeline for vertical science explainers. It creates a 1080×1920 MP4, thumbnail, visual contact sheet, narration, timed subtitles, research references and asset credits. Generation never publishes to YouTube automatically.
+A review-first production pipeline for original science and technology explainers. It creates a vertical 1080×1920 MP4, 16:9 thumbnail, visual contact sheet, narration, timed subtitles, research references and item-level asset credits. Generation never publishes to YouTube automatically. A green technical run is a preflight result, not a promise of editorial quality, audience growth or YouTube Partner Program approval.
 
 ## Free-first production stack
 
@@ -12,7 +12,7 @@ A review-first production pipeline for vertical science explainers. It creates a
 - Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Stills receive gentle camera movement in the edit. Paid Gemini video generation is disabled in the free configuration. If no relevant visual passes checks, the render fails instead of inserting a generic slide.
 - Editorial visuals: high-resolution NASA originals, complete source-frame preservation, a sharp source panel over a cinematic full-screen fill, restrained Ken Burns motion, smooth cross-dissolves, clean explanatory graphics, timed captions and mastered sound. Landscape charts and telescope video are contained rather than cropped, preserving scientific labels and all data panels.
 - Music: original ambient bed or tracks manually selected from the YouTube Audio Library. Check individual attribution requirements before upload.
-- Quality checks: Gemini vision frame checks where its free quota is available, narration transcript comparison, source credits, vertical format, complete audio, subtitle, clipping and loudness checks.
+- Quality checks: source/scene relevance, optional Gemini vision review when quota is available, frame-level composition diversity, narration transcript comparison, item-level credits, vertical format, caption timing, complete audio, clipping and loudness checks. AI vision is not guaranteed to be available on every run; human review is mandatory before upload.
 
 Cloudflare Workers AI currently documents a shared free allocation of 10,000 Neurons per account per day, reset at 00:00 UTC (05:30 India Standard Time). The allowance is shared across models, not granted separately to each model. If the allowance is exhausted, further requests fail on the Free plan. Actual daily video capacity depends on script length, number of generated images, usage by other workloads, and provider capacity. The workflow must not assume the free quota guarantees one successful video every day.
 
@@ -52,6 +52,12 @@ The selector (and downstream video handoff):
 
 After a successful run, download the `beyond-tomorrow-topic-selection-RUN_ID` artifact to see the chosen topic and its evidence. Headlines are discovery signals only; the video-writing stage must still verify all science claims against primary sources.
 
+## Canva integration status
+
+The repository recognises the Beyond Tomorrow Brand Kit and its navy/purple/blue palette. However, **the GitHub production workflow does not yet create or export designs through Canva**. The OAuth Worker root and authorization route responded successfully, but the probed design/export routes returned HTTP 404 on 2026-12-29. The reference design also has no Autofill fields, and the exact logo file is not bundled in this repository. Until the Worker exposes authenticated Canva design and export routes and the logo asset is available to the workflow, the thumbnail is rendered locally with Pillow using the stored brand layout. Do not describe this as a Canva-generated thumbnail.
+
+The production artifact now includes `youtube_readiness_report.json`. It records machine-checked technical, research, visual, audio, caption and thumbnail checks, the current Canva integration status, and a mandatory human-review checklist. It explicitly marks YouTube Partner Program suitability as not assessed.
+
 ## Generate a review video
 
 1. Open the repository's Actions tab.
@@ -86,7 +92,7 @@ Watch the entire MP4 and verify:
 
 ## YouTube upload
 
-The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manually triggered and requires an approved generation run ID. It never uploads automatically after generation. Keep the first upload unlisted until the video and metadata have been reviewed.
+The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manually triggered and requires a generation run ID, an explicit confirmation that the complete video has been watched and reviewed, and a separate confirmation that commercial-use rights have been checked. Both confirmations default to false. The readiness report must pass, and the visual QA reports must pass. Upload remains Private or Unlisted; review the uploaded video in YouTube Studio before making it Public.
 
 ## Technical notes
 
@@ -105,8 +111,8 @@ The main edit now runs in Remotion 4 using a React-based timeline composition. F
 
 ## Production AI provider profile (budget-capped)
 
-The production workflow now uses the Gemini Developer API key when `GEMINI_API_KEY` is present: topic/script generation and Gemini visual review are enabled, and Nano Banana is available as a fallback for up to **2 generated images per run**. The image cap can be changed with the repository Actions variable `AI_IMAGE_MAX_PER_RUN` (0–4). The repository variables `ENABLE_NANO_BANANA` and `ENABLE_AI_IMAGES` can be set to `false` to disable image generation; they default to enabled only when the Gemini key exists. A consumer Gemini subscription alone does not provide Gemini Developer API quota or billing.
+The production workflow uses the Gemini Developer API key for grounded research, script/storyboard generation and optional scene-frame review when the project has API quota. Nano Banana image generation is budget-capped at **2 attempts per run** by default; the cap can be changed with `AI_IMAGE_MAX_PER_RUN` (0–4). A 429, timeout or authentication error can disable that provider for the rest of the run, so the renderer retains only visuals that pass the available checks or shortens/fails the film. The variables `ENABLE_NANO_BANANA` and `ENABLE_AI_IMAGES` can disable image generation. A consumer Gemini subscription alone does not provide Gemini Developer API quota.
 
 When both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets are present, Cloudflare Deepgram Aura-2 narration and Whisper subtitle timing are enabled, with Microsoft Edge TTS and local sentence timing as fallbacks. If the Workers AI quota is exhausted, the provider breaker switches to fallback instead of repeatedly retrying. Cloudflare FLUX image generation remains opt-in using `ENABLE_CLOUDFLARE_IMAGES=true`, because FLUX, Aura-2 and Whisper share the account's Workers AI allocation. Gemini Omni video generation also remains opt-in using `ENABLE_AI_VIDEO=true` and is limited by `AI_VIDEO_MAX_CLIPS` (default 1).
 
-The upload workflow accepts only **Private** or **Unlisted**. Review the rendered video, the contact sheet, the source credits, the visual QA reports, the title/description and the thumbnail first; change the video's visibility to Public manually in YouTube Studio only after that review. These engineering gates improve consistency but cannot guarantee YouTube Partner Program acceptance or monetization.
+The upload workflow accepts only **Private** or **Unlisted** and now requires two explicit manual attestations: complete editorial review and rights/licence review. Review the MP4, contact sheet, readiness report, sources, title/description and thumbnail; change visibility to Public manually in YouTube Studio only after that review. These engineering gates improve reliability but cannot guarantee YPP eligibility, acceptance, views or earnings.
