@@ -49,6 +49,32 @@ def _slug_tokens(source_url: str) -> set[str]:
     return _tokens(slug.replace("-", " "))
 
 
+def pixabay_semiconductor_context_candidate_allowed(query: str, tags: str) -> bool:
+    """Allow clearly labelled semiconductor-manufacturing B-roll, never generic electronics.
+
+    This is a separate contextual-media rule. Exact HBM product imagery still
+    has to pass pixabay_hbm_candidate_allowed; contextual clips must identify
+    at least two semiconductor subjects plus a manufacturing/wafer process.
+    """
+    query_terms = _tokens(query)
+    tag_terms = _tokens(tags)
+    semantic_subject_terms = tag_terms.intersection(SEMICONDUCTOR_TERMS)
+    manufacturing_terms = {
+        "wafer", "cleanroom", "fabrication", "manufacturing", "assembly",
+        "production", "packaging", "inspection", "processing",
+    }
+    matched_process_terms = tag_terms.intersection(manufacturing_terms)
+    query_is_contextual = bool(query_terms.intersection({
+        "semiconductor", "silicon", "wafer", "cleanroom", "fabrication",
+        "manufacturing", "assembly", "packaging", "inspection", "processing",
+    }))
+    return (
+        query_is_contextual
+        and len(semantic_subject_terms) >= 2
+        and bool(matched_process_terms)
+    )
+
+
 def pixabay_hbm_candidate_allowed(
     query: str,
     tags: str,
@@ -147,11 +173,19 @@ def validate_visual_semantic_delivery(
 
             if not tags_text:
                 errors.append("provider tags missing; semantic relevance cannot be verified")
-            elif hbm_topic and not pixabay_hbm_candidate_allowed(
-                query, tags_text, str(credit.get("source_url", "")),
-                kind=asset_kind, hbm_topic=True,
+            elif hbm_topic and (
+                not pixabay_semiconductor_context_candidate_allowed(query, tags_text)
+                if shot.get("visual_role") == "contextual_semiconductor_broll"
+                else not pixabay_hbm_candidate_allowed(
+                    query, tags_text, str(credit.get("source_url", "")),
+                    kind=asset_kind, hbm_topic=True,
+                )
             ):
-                if asset_kind == "image" and _slug_tokens(str(credit.get("source_url", ""))).intersection(HBM_BAD_IMAGE_SLUG_TERMS):
+                if shot.get("visual_role") == "contextual_semiconductor_broll":
+                    errors.append(
+                        "Contextual semiconductor B-roll lacks two semiconductor subject tags and a manufacturing/wafer-process tag"
+                    )
+                elif asset_kind == "image" and _slug_tokens(str(credit.get("source_url", ""))).intersection(HBM_BAD_IMAGE_SLUG_TERMS):
                     errors.append("Pixabay image title contradicts the HBM story subject")
                 elif asset_kind == "image":
                     errors.append(
@@ -166,6 +200,10 @@ def validate_visual_semantic_delivery(
                 errors.append(
                     "provider tags do not sufficiently match this scene's search intent "
                     f"(matched terms={matched}; at least two are required)"
+                )
+            elif hbm_topic and shot.get("visual_role") == "contextual_semiconductor_broll" and len(matched) < 2:
+                errors.append(
+                    "contextual semiconductor B-roll does not match at least two terms in its contextual shot brief"
                 )
 
             source_url = str(credit.get("source_url", ""))
