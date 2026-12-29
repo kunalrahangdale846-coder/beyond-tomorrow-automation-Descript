@@ -67,7 +67,7 @@ ENABLE_CLOUDFLARE_IMAGES = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").l
 ENABLE_NANO_BANANA = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
 # Hard cap paid Nano Banana image generations so a single daily run cannot fan out
 # across every storyboard shot. Source media remains preferred; AI images are rescue assets.
-AI_IMAGE_MAX_PER_RUN = max(0, min(7, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "7"))))
+AI_IMAGE_MAX_PER_RUN = max(0, min(7, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "0"))))
 _AI_IMAGE_ATTEMPTS = 0
 ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
