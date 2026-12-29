@@ -2810,6 +2810,8 @@ def write_visual_coverage_report(
         shots = []
         video_beats = 0
         still_beats = 0
+        verified_motion_beats = 0
+        renderer_motion_beats = 0
         for shot in scene.get("shots", []):
             kind = str(shot.get("kind", "image")).lower()
             if kind == "video":
@@ -2821,6 +2823,11 @@ def write_visual_coverage_report(
                 (dict(item) for item in CREDITS if str(item.get("filename", "")) == asset_name),
                 {},
             )
+            if kind == "video":
+                if _is_independent_source_or_ai_video_credit(credit):
+                    verified_motion_beats += 1
+                else:
+                    renderer_motion_beats += 1
             shots.append({
                 "asset": str(shot.get("asset", "")),
                 "kind": kind,
@@ -2828,12 +2835,15 @@ def write_visual_coverage_report(
                 "visual_prompt": str(shot.get("visual_prompt", "")),
                 "source_label": str(shot.get("source_label", "")),
                 "credit": credit,
+                "counts_as_cinematic_motion": kind == "video" and _is_independent_source_or_ai_video_credit(credit),
             })
         scene_items.append({
             "scene_no": int(scene.get("scene_no", 0)),
             "narration": str(scene.get("narration", "")),
             "caption": str(scene.get("caption", "")),
             "video_beats": video_beats,
+            "verified_source_or_ai_motion_beats": verified_motion_beats,
+            "local_renderer_animation_beats": renderer_motion_beats,
             "still_beats": still_beats,
             "shots": shots,
         })
@@ -2928,7 +2938,13 @@ def should_adapt_to_ultra_short_cut(
         shots = scene.get("shots", [])
         if len(shots) != 2:
             continue
-        video_count = sum(str(shot.get("kind", "")).lower() == "video" for shot in shots)
+        video_count = sum(
+            str(shot.get("kind", "")).lower() == "video"
+            and _is_independent_source_or_ai_video_credit(
+                by_filename.get(Path(str(shot.get("asset", ""))).name, {})
+            )
+            for shot in shots
+        )
         independent_stills = [
             shot for shot in shots
             if str(shot.get("kind", "")).lower() == "image"
@@ -2957,6 +2973,7 @@ def validate_visual_delivery_manifest(
     root = output_root.resolve()
     expected_video_suffixes = {".mp4", ".mov", ".m4v"}
     seen_assets: set[str] = set()
+    renderer_assets = 0
     for scene_index, scene in enumerate(scenes, 1):
         if int(scene.get("scene_no", 0)) != scene_index:
             return f"Visual delivery scene numbering is invalid at position {scene_index}."
@@ -3003,6 +3020,15 @@ def validate_visual_delivery_manifest(
                     f"found {len(matching)}."
                 )
             credit = matching[0]
+            credit_type = str(credit.get("type", "")).lower()
+            credit_source = str(credit.get("source", "")).strip().lower()
+            if (
+                credit_source == "beyond tomorrow renderer"
+                or "programmatic illustration" in credit_type
+                or "programmatic infographic" in credit_type
+                or "original semiconductor explanatory motion graphic" in credit_type
+            ):
+                renderer_assets += 1
             required_fields = ("type", "source", "creator", "license", "source_url", "notes")
             missing_fields = [
                 field for field in required_fields
@@ -3068,6 +3094,13 @@ def validate_visual_delivery_manifest(
     motion_report = validate_cinematic_motion_coverage(scenes)
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
+    renderer_share = renderer_assets / max(1, expected_assets)
+    if renderer_share > 0.35:
+        return (
+            f"Renderer-made illustrations account for {renderer_assets}/{expected_assets} selected visuals "
+            f"({renderer_share:.0%}); the maximum is 35%. Replace them with topic-matched, reviewed source "
+            "footage or AI-generated visuals before producing a publishable video."
+        )
     return None
 
 
@@ -6684,6 +6717,12 @@ async def main() -> None:
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
+
+    early_visual_delivery_error = validate_visual_delivery_manifest(
+        REMOTION_SCENES, CREDITS, OUT
+    )
+    if early_visual_delivery_error:
+        raise RuntimeError("PRE-RENDER VISUAL DELIVERY QA FAILED: " + early_visual_delivery_error)
 
     total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
     music = make_ambient_bed(total_voice_seconds)
