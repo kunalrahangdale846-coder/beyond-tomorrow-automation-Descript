@@ -80,9 +80,15 @@ def filter_relevant_scholarly_records(
     """Keep only abstracts that substantively match the selected science topic."""
     accepted: list[dict[str, Any]] = []
     rejected: list[str] = []
+    topic_tokens = _tokens(topic)
+    topic_tokens -= {
+        "nasa", "esa", "webb", "jwst", "space", "station", "iss", "telescope",
+        "science", "scientific", "research", "study", "studies",
+    }
+    minimum_score = 2 if _is_brain_interface_topic(topic) or len(topic_tokens) > 1 else 1
     for source in sources:
         score = scholarly_topic_match_score(topic, source)
-        if score >= 2:
+        if score >= minimum_score:
             accepted.append(source)
         else:
             rejected.append(str(source.get("title", "Untitled scholarly record")))
