@@ -244,13 +244,13 @@ jobs:
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Budget-capped AI use: image generation is limited to two requests by default.
-          # Missing keys or exhausted providers automatically use the verified fallback path.
+          # Paid image generation is disabled unless the owner explicitly sets ALLOW_PAID_GEMINI_IMAGE_GENERATION=true.
+          # On the no-spend path the image budget stays at zero; free source-media search remains active.
           ENABLE_NANO_BANANA: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
           ENABLE_CLOUDFLARE_TTS: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' && (vars.ENABLE_CLOUDFLARE_TTS || 'true') || 'false' }}
           ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
           ENABLE_AI_IMAGES: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
-          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '0' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && (vars.AI_IMAGE_MAX_PER_RUN || '7') || '0' }}
           ENABLE_AI_VIDEO: ${{ vars.ENABLE_AI_VIDEO || 'false' }}
           AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
           CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
