@@ -49,7 +49,9 @@ def _slug_tokens(source_url: str) -> set[str]:
     return _tokens(slug.replace("-", " "))
 
 
-def pixabay_semiconductor_context_candidate_allowed(query: str, tags: str) -> bool:
+def pixabay_semiconductor_context_candidate_allowed(
+    query: str, tags: str, source_url: str = ""
+) -> bool:
     """Allow clearly labelled semiconductor-manufacturing B-roll, never generic electronics.
 
     This is a separate contextual-media rule. Exact HBM product imagery still
@@ -58,6 +60,9 @@ def pixabay_semiconductor_context_candidate_allowed(query: str, tags: str) -> bo
     """
     query_terms = _tokens(query)
     tag_terms = _tokens(tags)
+    title_terms = _slug_tokens(source_url) if source_url else set()
+    if title_terms.intersection(HBM_BAD_IMAGE_SLUG_TERMS):
+        return False
     semantic_subject_terms = tag_terms.intersection(SEMICONDUCTOR_TERMS)
     manufacturing_terms = {
         "wafer", "cleanroom", "fabrication", "manufacturing", "assembly",
@@ -174,7 +179,7 @@ def validate_visual_semantic_delivery(
             if not tags_text:
                 errors.append("provider tags missing; semantic relevance cannot be verified")
             elif hbm_topic and (
-                not pixabay_semiconductor_context_candidate_allowed(query, tags_text)
+                not pixabay_semiconductor_context_candidate_allowed(query, tags_text, str(credit.get('source_url', '')))
                 if shot.get("visual_role") == "contextual_semiconductor_broll"
                 else not pixabay_hbm_candidate_allowed(
                     query, tags_text, str(credit.get("source_url", "")),
