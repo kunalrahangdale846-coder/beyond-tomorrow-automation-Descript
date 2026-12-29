@@ -129,6 +129,80 @@ def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
     return True, f"{len(scenes)} scenes, {words} narration words and two distinct visual briefs per scene."
 
 
+def assess_visual_mix(
+    timeline_scenes: list[dict[str, Any]], credits: list[dict[str, Any]]
+) -> tuple[bool, dict[str, Any]]:
+    """Reject an all-template/all-renderer visual package.
+
+    Count only externally sourced media with item-level provenance or explicitly
+    credited AI-generated imagery/video. Original vector explainers remain useful
+    supporting visuals, but cannot make up the entire cinematic package.
+    """
+    credit_by_name = {
+        Path(str(item.get("filename", ""))).name: item
+        for item in credits if isinstance(item, dict) and item.get("filename")
+    }
+    premium_files: list[str] = []
+    premium_scenes: set[int] = set()
+    premium_motion_files: list[str] = []
+    for scene_index, scene in enumerate(timeline_scenes, start=1):
+        for shot in scene.get("shots", []):
+            name = Path(str(shot.get("asset", ""))).name
+            credit = credit_by_name.get(name, {})
+            kind = str(credit.get("type", "")).lower()
+            source = str(credit.get("source", "")).lower()
+            local_renderer_asset = (
+                source == "beyond tomorrow renderer"
+                or "original semiconductor explanatory motion graphic" in kind
+            )
+            externally_sourced_or_ai = (
+                not local_renderer_asset
+                and (
+                    any(token in source for token in (
+                        "nasa", "pixabay", "wikimedia", "openverse",
+                        "gemini", "cloudflare workers ai",
+                    ))
+                    or any(token in kind for token in (
+                        "nasa", "pixabay", "wikimedia", "openverse",
+                        "ai-generated image", "ai-generated video",
+                    ))
+                )
+            )
+            if externally_sourced_or_ai:
+                premium_files.append(name)
+                premium_scenes.add(scene_index)
+                if Path(name).suffix.lower() in {".mp4", ".mov", ".m4v"}:
+                    premium_motion_files.append(name)
+
+    scene_count = len(timeline_scenes)
+    required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
+        scene_count, (4, 4)
+    )
+    enough_visuals = (
+        len(premium_files) >= required_assets
+        and len(premium_scenes) >= required_scenes
+    )
+    has_premium_motion = scene_count < 4 or bool(premium_motion_files)
+    passed = enough_visuals and has_premium_motion
+    detail = (
+        f"{len(premium_files)} externally sourced/AI-generated visual beats across "
+        f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips. "
+        f"Required: {required_assets} beats across {required_scenes} scenes"
+        + (" plus one source/AI motion clip." if scene_count >= 4 else ".")
+    )
+    return passed, {
+        "passed": passed,
+        "premium_visual_count": len(premium_files),
+        "premium_scene_count": len(premium_scenes),
+        "premium_motion_count": len(premium_motion_files),
+        "premium_visual_files": premium_files,
+        "premium_motion_files": premium_motion_files,
+        "required_visual_count": required_assets,
+        "required_scene_count": required_scenes,
+        "detail": detail,
+    }
+
+
 def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     errors: list[str] = []
     checks: list[dict[str, Any]] = []
@@ -231,6 +305,9 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     record("item_level_asset_credits", credits_ok,
            f"{len(visual_names)} selected visuals; {len(credits)} credit records.")
 
+    visual_mix_ok, visual_mix = assess_visual_mix(timeline_scenes, credits)
+    record("cinematic_visual_mix", visual_mix_ok, visual_mix["detail"])
+
     diversity_ok = diversity.get("passed") is True
     semantic_ok = semantic.get("passed") is True
     record("visual_diversity_report", diversity_ok, "Passed." if diversity_ok else "Missing or failed.")
@@ -311,6 +388,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
             "still_count": sum(Path(name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"} for name in visual_names),
             "unique_visual_count": len(set(visual_names)),
             "asset_credit_count": len(credits),
+            "visual_mix": visual_mix,
             "narration_provider": voice_provider,
             "audio_loudness": loudness,
             "video_streams": media,
