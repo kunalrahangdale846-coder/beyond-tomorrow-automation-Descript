@@ -1739,6 +1739,132 @@ class SemiconductorVisualFallbackTests(unittest.TestCase):
         self.assertTrue(accepted)
 
 
+class HBMContextualMediaTests(unittest.TestCase):
+    def test_commons_image_credit_includes_description_and_categories(self):
+        from tempfile import TemporaryDirectory
+
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            "query": {
+                "pages": {
+                    "1": {
+                        "title": "File:Chip ram.jpg",
+                        "categories": [
+                            {"title": "Category:RAM chips"},
+                            {"title": "Category:Computer memory"},
+                        ],
+                        "imageinfo": [{
+                            "thumburl": "https://upload.wikimedia.org/example.jpg",
+                            "url": "https://upload.wikimedia.org/example.jpg",
+                            "extmetadata": {
+                                "LicenseShortName": {"value": "CC BY-SA 3.0"},
+                                "Artist": {"value": "Laserlicht"},
+                                "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/3.0/"},
+                                "ImageDescription": {
+                                    "value": "<div>This image shows a chip on a RAM.</div>"
+                                },
+                            },
+                        }],
+                    }
+                }
+            }
+        }
+        with TemporaryDirectory() as directory:
+            target_dir = Path(directory)
+            image = Image.new("RGB", (1200, 900), (40, 60, 90))
+            image_path = target_dir / "candidate.jpg"
+            image.save(image_path, "JPEG")
+            def fake_download(url, destination, **kwargs):
+                Path(destination).write_bytes(image_path.read_bytes())
+                return Path(destination)
+            with (
+                patch("render_video.ASSETS", target_dir),
+                patch("render_video._COMMONS_DISABLED_REASON", ""),
+                patch.object(render_video._SESSION, "get", return_value=response),
+                patch("render_video.safe_download", side_effect=fake_download),
+                patch("render_video.CREDITS", []),
+                patch("render_video._CREDITED", set()),
+            ):
+                candidate = render_video.commons_image("RAM chip on memory module", 1, 2)
+            self.assertIsNotNone(candidate)
+            credit = next(item for item in render_video.CREDITS if item["filename"] == candidate.name)
+            self.assertIn("chip on a RAM", credit["notes"])
+            self.assertIn("RAM chips", credit["notes"])
+            self.assertIn("Computer memory", credit["notes"])
+
+    def test_hbm_ram_chip_description_matches_as_context_not_exact_hbm_product(self):
+        shot = {
+            "search_query": "high bandwidth memory semiconductor package",
+            "visual_prompt": "A real RAM chip and memory package, contextual image only.",
+            "narration": "Contextual RAM chip photo, not the exact HBM4E product.",
+            "visual_role": "contextual_semiconductor_broll",
+        }
+        credit = {
+            "type": "Wikimedia Commons image",
+            "source": "Wikimedia Commons",
+            "creator": "Laserlicht",
+            "source_url": "https://commons.wikimedia.org/wiki/File:Chip_ram.jpg",
+            "notes": (
+                "File title: Chip ram.jpg. Image description: This image shows a chip on a RAM. "
+                "Commons categories: RAM chips, Computer memory."
+            ),
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", "SK hynix HBM4E memory production"):
+            self.assertGreaterEqual(local_source_relevance_score(credit, shot), 3)
+
+    def test_hbm_wafer_context_requires_semiconductor_and_process_metadata(self):
+        shot = {
+            "search_query": "semiconductor wafer fabrication cleanroom",
+            "visual_prompt": "Contextual wafer processing photo, not an HBM4E product.",
+            "narration": "Show a silicon wafer in a semiconductor cleanroom.",
+            "visual_role": "contextual_semiconductor_broll",
+        }
+        relevant = {
+            "type": "Wikimedia Commons image",
+            "source": "Wikimedia Commons",
+            "creator": "ResearchFrontier",
+            "source_url": "https://commons.wikimedia.org/wiki/File:Precision_Wafer_Processing.png",
+            "notes": (
+                "File title: Precision Wafer Processing in a Cleanroom.png. "
+                "Image description: A silicon wafer being processed by precision machinery "
+                "in a semiconductor cleanroom. Commons categories: Semiconductor fabrication."
+            ),
+        }
+        unrelated = {
+            **relevant,
+            "notes": "File title: Factory worker. Image description: Factory workers in a warehouse.",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", "SK hynix HBM4E memory production"):
+            self.assertGreaterEqual(local_source_relevance_score(relevant, shot), 2)
+            self.assertEqual(local_source_relevance_score(unrelated, shot), 0)
+
+    def test_hbm_get_visual_uses_contextual_commons_still_with_explicit_label(self):
+        shot = {
+            "search_query": "HBM stacked DRAM memory chip package",
+            "visual_prompt": "A high-bandwidth memory package close-up.",
+            "narration": "HBM stacks memory dies next to the AI accelerator.",
+        }
+        candidate = Path("output/assets/commons_scene_01_shot_02.jpg")
+        with (
+            patch.object(render_video, "_CURRENT_TOPIC", "SK hynix HBM4E memory production"),
+            patch("render_video.visual_query_variants", return_value=["HBM stacked DRAM memory chip package"]),
+            patch("render_video.pixabay_video", return_value=None),
+            patch("render_video.gemini_video", return_value=None),
+            patch("render_video.nasa_image", return_value=None),
+            patch("render_video.gemini_image", return_value=None),
+            patch("render_video.openverse_image", return_value=None),
+            patch("render_video.pixabay_image", return_value=None),
+            patch("render_video.commons_image", return_value=candidate),
+            patch("render_video.visual_matches_narration", return_value=True),
+        ):
+            asset, kind = render_video.get_visual(shot, 1, 2)
+        self.assertEqual(asset, candidate)
+        self.assertEqual(kind, "image")
+        self.assertEqual(shot["visual_role"], "contextual_semiconductor_broll")
+        self.assertIn("not an HBM4E product photo", shot["visual_prompt"])
+
+
 class GeminiQuotaCircuitBreakerTests(unittest.TestCase):
     def test_nano_banana_429_disables_gemini_vision_for_the_rest_of_the_render(self):
         from tempfile import TemporaryDirectory
