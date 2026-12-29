@@ -2703,6 +2703,7 @@ def validate_cinematic_motion_coverage(
     scenes: list[dict[str, Any]],
     minimum_motion_beats: int | None = None,
     minimum_motion_scenes: int | None = None,
+    credits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Require independently sourced or explicitly AI-generated moving footage.
 
@@ -2737,9 +2738,10 @@ def validate_cinematic_motion_coverage(
         minimum_motion_scenes = {2: 1, 4: 3, 7: 4}[scene_count]
 
     video_extensions = {".mp4", ".mov", ".m4v", ".webm"}
+    credit_items = CREDITS if credits is None else credits
     credit_by_name = {
         Path(str(item.get("filename", ""))).name.lower(): item
-        for item in CREDITS if isinstance(item, dict) and item.get("filename")
+        for item in credit_items if isinstance(item, dict) and item.get("filename")
     }
     moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
     renderer_moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -3091,7 +3093,7 @@ def validate_visual_delivery_manifest(
     expected_assets = len(scenes) * 2
     if len(seen_assets) != expected_assets:
         return f"Visual delivery manifest expected {expected_assets} unique assets; found {len(seen_assets)}."
-    motion_report = validate_cinematic_motion_coverage(scenes)
+    motion_report = validate_cinematic_motion_coverage(scenes, credits=credits)
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
     renderer_share = renderer_assets / max(1, expected_assets)
@@ -3787,7 +3789,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             raise RuntimeError("Visual QA did not return a usable verdict.")
         score = float(verdict.get("score", 0))
         quality = float(verdict.get("visual_quality", 0.70))
-        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
+        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.68
         print(
             f"VISUAL QA scene {scene_no} shot {shot_no}: "
             f"{'PASS' if relevant else 'REJECT'} "
@@ -6606,7 +6608,7 @@ async def main() -> None:
         final_scenes.append(
             await render_scene(scene, scene_no, len(scenes), voice=voice_track)
         )
-    motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES)
+    motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES, credits=CREDITS)
     report_path = write_visual_coverage_report(motion_report, REMOTION_SCENES)
     print(f"Visual coverage report saved: {report_path}", flush=True)
     print(motion_report["message"], flush=True)
