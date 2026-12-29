@@ -26,6 +26,10 @@
   },
   "logo_file": "branding/beyond_tomorrow_logo.png",
   "logo_available_in_repository": false,
+  "logo_canva_asset_id": "MAHe8ZUR-gc",
+  "logo_source_design_id": "DAHfCkimwZA",
+  "logo_source_element_locator": "PBkDNPK7RXvFKM0D-LBY9MyWjZ5PbKx3d",
+  "logo_source_asset_name": "IMG-20261227-WA0002.jpg",
   "automation": {
     "local_brand_renderer": true,
     "canva_api_autofill_export": false,
