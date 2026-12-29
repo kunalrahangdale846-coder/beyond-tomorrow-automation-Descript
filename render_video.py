@@ -6146,15 +6146,33 @@ def extract_video_still(video_path: Path, label: str) -> Path:
     return destination
 
 
+def create_scene_preview_frame(
+    source: Path, scene_no: int, shot_no: int, kind: str
+) -> Path:
+    """Create the exact named JPEG preview required by frame-level visual QA."""
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    preview = ASSETS / f"preview_frame_scene_{scene_no:02}_shot_{shot_no:02}.jpg"
+    if kind == "video":
+        return extract_video_still(source, f"scene_{scene_no:02}_shot_{shot_no:02}")
+    if kind != "image":
+        raise ValueError(f"Unsupported preview kind for scene {scene_no} shot {shot_no}: {kind!r}")
+    with Image.open(source) as opened:
+        opened.convert("RGB").save(preview, format="JPEG", quality=94, optimize=True)
+    if not preview.is_file() or preview.stat().st_size < 1000:
+        raise RuntimeError(
+            f"Could not create review frame for scene {scene_no}, shot {shot_no} from {source}."
+        )
+    return preview
+
+
 def create_contact_sheet() -> Path:
     """Create a timeline-ordered contact sheet with readable labels."""
     tiles: list[tuple[Path, str, str]] = []
     for scene in REMOTION_SCENES:
         for shot_no, shot in enumerate(scene["shots"], 1):
             source = OUT / shot["asset"]
-            preview = (
-                extract_video_still(source, f"scene_{scene['scene_no']:02}_shot_{shot_no:02}")
-                if shot["kind"] == "video" else source
+            preview = create_scene_preview_frame(
+                source, int(scene["scene_no"]), shot_no, str(shot["kind"])
             )
             tiles.append((
                 preview,
