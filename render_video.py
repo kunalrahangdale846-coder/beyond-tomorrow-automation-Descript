@@ -3508,7 +3508,7 @@ def local_source_visual_gate(
     # The local gate additionally verifies the item page, named creator, licence,
     # four sampled frames, image quality and a two-term match to the shot/context brief.
     minimum_relevance = 2 if shot.get("visual_role") == "contextual_semiconductor_broll" else 3
-    accepted = relevance >= minimum_relevance and quality >= 0.58
+    accepted = relevance >= minimum_relevance and quality >= 0.68
     print(
         f"LOCAL SOURCE QA scene {scene_no} shot {shot_no}: "
         f"{'PASS' if accepted else 'REJECT'} metadata_matches={relevance}; quality={quality:.2f}; "
@@ -3640,7 +3640,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "visibility, sharpness, resolution, composition, depth, lighting and colour. Reject text-heavy "
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
-            "relevance and visual_quality >= 0.58 in every frame.\n"
+            "relevance and visual_quality >= 0.68 in every frame.\n"
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
