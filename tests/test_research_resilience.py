@@ -46,6 +46,23 @@ class ResearchResilienceTests(unittest.TestCase):
         self.assertEqual(sources[0]["url"], "https://example.org/paper")
 
 
+    def test_hbm4e_fallback_fits_the_safe_edge_tts_short_duration_budget(self):
+        from main import _build_hbm4e_fallback
+
+        script = _build_hbm4e_fallback(
+            "SK hynix starts HBM4E chip production as Samsung rivalry intensifies"
+        )
+        self.assertEqual(len(script["scenes"]), 7)
+        self.assertTrue(95 <= script["narration_word_count"] <= 110)
+        self.assertLessEqual(script["narration_word_count"], 110)
+        narration = " ".join(scene["narration"] for scene in script["scenes"]).lower()
+        self.assertIn("not a customer shipment", narration)
+        self.assertIn("company", narration)
+        self.assertIn("customer shipment timetable", narration)
+        self.assertIn("company-reported figures", narration)
+        self.assertEqual(len(script["research_sources"]), 3)
+        self.assertTrue(all(len(scene["shots"]) == 2 for scene in script["scenes"]))
+
     def test_spacewalk_topic_uses_nasa_primary_source_fallback(self):
         topic = "Astronauts Complete First Spacewalk for Thermal Repairs"
         self.assertTrue(is_iss_spacewalk_thermal_topic(topic))
