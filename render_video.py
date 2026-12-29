@@ -3576,13 +3576,14 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
     # BCI sources use varied language: "cortical microelectrode array" may
     # describe the same subject as "brain-computer interface". Require both
     # an anatomical target and a specific interface/recording technology.
-    if (
+    is_bci_visual = (
         is_brain_computer_interface_topic()
         or any(term in query_text.lower() for term in (
             "brain computer interface", "brain-computer interface",
             "neural electrode", "cortical electrode", "neural implant",
         ))
-    ):
+    )
+    if is_bci_visual:
         anatomy_terms = {
             "brain", "cerebral", "cortex", "cortical", "neural", "neuron",
             "neurons", "neuro", "intracortical", "nervous",
@@ -3593,8 +3594,12 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
             "probes", "array", "arrays", "decoding", "neuroprosthetic",
             "neuroprosthetics", "electrophysiology", "electroencephalography", "bci",
         }
-        if metadata_tokens & anatomy_terms and metadata_tokens & interface_terms:
-            overlap = max(overlap, 3)
+        # Do not let several generic brain/anatomy words alone pass this gate.
+        # The source itself must identify a brain/neural subject AND an
+        # interface/electrode/implant technology.
+        if not (metadata_tokens & anatomy_terms and metadata_tokens & interface_terms):
+            return 0
+        overlap = max(overlap, 3)
     return overlap
 
 
