@@ -174,9 +174,19 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
         },
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "implementation_revision": "2026-12-30-cinematic-source-provenance-gates",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "channel": "Beyond Tomorrow",
+        "release_rules": {
+            "minimum_source_or_ai_motion_beats": { "2_scene": 1, "4_scene": 3, "7_scene": 4 },
+            "max_local_renderer_visual_share": 0.35,
+            "video_review_sample_points": [0.12, 0.36, 0.62, 0.88],
+            "nano_banana_output": "2K portrait",
+            "nano_banana_default_max_requests_per_run": 2,
+            "cloudflare_flux_opt_in_only": True,
+            "human_and_rights_review_required_before_upload": True,
+        },
         "checkpoints": checkpoints,
         "release_state": "ready_for_human_review" if machine_pass else "blocked_or_not_yet_checked",
         "note": "Implementation checkpoints do not guarantee YouTube Partner Program acceptance or monetization.",
