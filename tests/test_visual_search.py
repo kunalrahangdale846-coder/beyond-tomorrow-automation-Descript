@@ -652,7 +652,7 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_cinematic_motion_policy_accepts_four_moving_beats_across_four_scenes(self):
         scenes = self._motion_scenes({1, 3, 5, 7})
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 4)
@@ -669,14 +669,14 @@ class VisualSearchTests(unittest.TestCase):
             for shot in scenes[scene_index]["shots"]:
                 shot["kind"] = "video"
                 shot["asset"] = f"assets/scene_{scene_index + 1:02}_{shot['asset'].split('_shot_')[1].split('.')[0]}.mp4"
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 2)
 
     def test_compact_cut_accepts_three_moving_beats_across_three_of_four_scenes(self):
         scenes = self._motion_scenes({1, 2, 4}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["expected_visual_beats"], 8)
         self.assertEqual(report["motion_beats"], 3)
@@ -684,14 +684,14 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_compact_cut_rejects_two_clips_or_motion_concentrated_in_two_scenes(self):
         scenes = self._motion_scenes({1, 2}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 2)
         self.assertIn("requires at least 3 moving beats across 3 different scenes", report["message"])
 
     def test_standard_cut_can_retry_compact_only_when_three_scenes_have_accepted_motion(self):
         scenes = self._motion_scenes({1, 3, 5})
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(render_video.should_adapt_to_compact_cut(report, scenes))
         self.assertFalse(
@@ -701,13 +701,13 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_ultra_short_motion_policy_accepts_one_real_clip_in_two_scenes(self):
         scenes = self._motion_scenes({1}, scene_count=2)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 1)
         self.assertEqual(report["motion_scenes"], 1)
 
     def test_ultra_short_retry_requires_one_motion_scene_and_three_real_stills(self):
-        scenes = self._motion_scenes({1})
+        scenes = VisualSearchTests._motion_scenes({1})
         credits = []
         for scene_no, scene in enumerate(scenes, 1):
             for shot_no, shot in enumerate(scene["shots"], 1):
@@ -723,8 +723,8 @@ class VisualSearchTests(unittest.TestCase):
                         "source_url": f"https://images.nasa.gov/details/{filename}",
                         "notes": "NASA source image.",
                     })
-        credits.extend(self._motion_credits(scenes))
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        credits.extend(VisualSearchTests._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(
             render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
@@ -1862,8 +1862,8 @@ class HBMContextualMediaTests(unittest.TestCase):
                 )
 
     def test_ultra_short_cut_accepts_one_clip_and_three_distinct_commons_stills(self):
-        scenes = self._motion_scenes({1})
-        credits = self._motion_credits(scenes)
+        scenes = VisualSearchTests._motion_scenes({1})
+        credits = VisualSearchTests._motion_credits(scenes)
         still_records = [
             ("scene_01_shot_02.jpg", "File:RAM_module_A.jpg"),
             ("scene_02_shot_01.jpg", "File:RAM_module_B.jpg"),
@@ -1886,8 +1886,8 @@ class HBMContextualMediaTests(unittest.TestCase):
         )
 
     def test_ultra_short_cut_does_not_count_the_same_commons_page_three_times(self):
-        scenes = self._motion_scenes({1})
-        credits = self._motion_credits(scenes)
+        scenes = VisualSearchTests._motion_scenes({1})
+        credits = VisualSearchTests._motion_credits(scenes)
         duplicate_page = "https://commons.wikimedia.org/wiki/File:One_RAM_module.jpg"
         for filename in (
             "scene_01_shot_02.jpg",
