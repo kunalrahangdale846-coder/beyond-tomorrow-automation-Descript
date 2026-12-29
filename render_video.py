@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import edge_tts
 import requests
@@ -714,7 +714,7 @@ def pixabay_video(
             ):
                 contextual_semiconductor_ok = (
                     context_only
-                    and pixabay_semiconductor_context_candidate_allowed(query, tags)
+                    and pixabay_semiconductor_context_candidate_allowed(query, tags, page_url)
                 )
                 if not contextual_semiconductor_ok:
                     continue
@@ -1179,7 +1179,23 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
         )
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", {})
-        for page in list(pages.values())[:4]:
+        existing_commons_urls = {
+            unquote(str(item.get("source_url", ""))).rstrip("/").casefold()
+            for item in CREDITS
+            if str(item.get("source", "")).strip().lower() == "wikimedia commons"
+        }
+        for page in list(pages.values())[:8]:
+            title = str(page.get("title", "Unknown file"))
+            page_url = "https://commons.wikimedia.org/wiki/" + quote(
+                title.replace(" ", "_"), safe=":"
+            )
+            normalized_page_url = unquote(page_url).rstrip("/").casefold()
+            if normalized_page_url in existing_commons_urls:
+                print(
+                    f"Commons duplicate item skipped: {title} already selected earlier in this episode.",
+                    flush=True,
+                )
+                continue
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata", {})
             license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
@@ -1203,8 +1219,6 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     image.verify()
                 with Image.open(path) as image:
                     image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
-                title = page.get("title", "Unknown file")
-                page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"))
                 creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
                 license_url = clean_html((meta.get("LicenseUrl") or {}).get("value", ""))
                 description = clean_html(
@@ -1227,6 +1241,7 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     "Wikimedia Commons image", path.name, "Wikimedia Commons",
                     creator, f"{license_name}; {license_url}", page_url, source_notes,
                 )
+                existing_commons_urls.add(normalized_page_url)
                 print(f"COMMONS IMAGE READY: {path}", flush=True)
                 return path
             except Exception as exc:
@@ -2952,7 +2967,7 @@ def _is_independent_source_image_credit(credit: dict[str, Any]) -> bool:
     source = str(credit.get("source", "")).lower()
     creator = str(credit.get("creator", "")).strip()
     license_text = str(credit.get("license", "")).strip()
-    url = str(credit.get("source_url", "")).strip().lower()
+    url = unquote(str(credit.get("source_url", "")).strip()).lower()
     if not (creator and license_text and url.startswith("https://")):
         return False
     if any(token in " ".join((kind, source)) for token in (
@@ -2999,6 +3014,7 @@ def should_adapt_to_ultra_short_cut(
     video_scene_found = False
     still_only_scene_found = False
     independent_still_total = 0
+    seen_still_source_pages: set[str] = set()
     for scene in scenes:
         shots = scene.get("shots", [])
         if len(shots) != 2:
@@ -3010,13 +3026,20 @@ def should_adapt_to_ultra_short_cut(
             )
             for shot in shots
         )
-        independent_stills = [
-            shot for shot in shots
-            if str(shot.get("kind", "")).lower() == "image"
-            and _is_independent_source_image_credit(
-                by_filename.get(Path(str(shot.get("asset", ""))).name, {})
-            )
-        ]
+        independent_stills = []
+        for shot in shots:
+            if str(shot.get("kind", "")).lower() != "image":
+                continue
+            credit = by_filename.get(Path(str(shot.get("asset", ""))).name, {})
+            source_page = unquote(str(credit.get("source_url", "")).strip()).rstrip("/").casefold()
+            if (
+                not source_page
+                or source_page in seen_still_source_pages
+                or not _is_independent_source_image_credit(credit)
+            ):
+                continue
+            seen_still_source_pages.add(source_page)
+            independent_stills.append(shot)
         independent_still_total += len(independent_stills)
         if video_count >= 1 and len(independent_stills) >= 1:
             video_scene_found = True

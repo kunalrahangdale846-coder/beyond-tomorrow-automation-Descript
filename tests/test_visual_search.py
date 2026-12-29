@@ -652,7 +652,7 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_cinematic_motion_policy_accepts_four_moving_beats_across_four_scenes(self):
         scenes = self._motion_scenes({1, 3, 5, 7})
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 4)
@@ -669,14 +669,14 @@ class VisualSearchTests(unittest.TestCase):
             for shot in scenes[scene_index]["shots"]:
                 shot["kind"] = "video"
                 shot["asset"] = f"assets/scene_{scene_index + 1:02}_{shot['asset'].split('_shot_')[1].split('.')[0]}.mp4"
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 2)
 
     def test_compact_cut_accepts_three_moving_beats_across_three_of_four_scenes(self):
         scenes = self._motion_scenes({1, 2, 4}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["expected_visual_beats"], 8)
         self.assertEqual(report["motion_beats"], 3)
@@ -684,14 +684,14 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_compact_cut_rejects_two_clips_or_motion_concentrated_in_two_scenes(self):
         scenes = self._motion_scenes({1, 2}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 2)
         self.assertIn("requires at least 3 moving beats across 3 different scenes", report["message"])
 
     def test_standard_cut_can_retry_compact_only_when_three_scenes_have_accepted_motion(self):
         scenes = self._motion_scenes({1, 3, 5})
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(render_video.should_adapt_to_compact_cut(report, scenes))
         self.assertFalse(
@@ -701,13 +701,13 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_ultra_short_motion_policy_accepts_one_real_clip_in_two_scenes(self):
         scenes = self._motion_scenes({1}, scene_count=2)
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 1)
         self.assertEqual(report["motion_scenes"], 1)
 
     def test_ultra_short_retry_requires_one_motion_scene_and_three_real_stills(self):
-        scenes = self._motion_scenes({1})
+        scenes = VisualSearchTests._motion_scenes({1})
         credits = []
         for scene_no, scene in enumerate(scenes, 1):
             for shot_no, shot in enumerate(scene["shots"], 1):
@@ -723,8 +723,8 @@ class VisualSearchTests(unittest.TestCase):
                         "source_url": f"https://images.nasa.gov/details/{filename}",
                         "notes": "NASA source image.",
                     })
-        credits.extend(self._motion_credits(scenes))
-        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
+        credits.extend(VisualSearchTests._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=VisualSearchTests._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(
             render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
@@ -1792,6 +1792,121 @@ class HBMContextualMediaTests(unittest.TestCase):
                 self.assertIn("chip on a RAM", credit["notes"])
                 self.assertIn("RAM chips", credit["notes"])
                 self.assertIn("Computer memory", credit["notes"])
+
+    def test_commons_search_skips_previously_selected_file_and_keeps_canonical_file_url(self):
+        from tempfile import TemporaryDirectory
+
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            "query": {
+                "pages": {
+                    "1": {
+                        "title": "File:Already selected RAM chip.jpg",
+                        "imageinfo": [{
+                            "thumburl": "https://upload.wikimedia.org/first.jpg",
+                            "extmetadata": {
+                                "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                "Artist": {"value": "Contributor One"},
+                                "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0/"},
+                                "ImageDescription": {"value": "RAM chip."},
+                            },
+                        }],
+                    },
+                    "2": {
+                        "title": "File:Second RAM chip.jpg",
+                        "imageinfo": [{
+                            "thumburl": "https://upload.wikimedia.org/second.jpg",
+                            "extmetadata": {
+                                "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                "Artist": {"value": "Contributor Two"},
+                                "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0/"},
+                                "ImageDescription": {"value": "A second RAM chip photograph."},
+                            },
+                        }],
+                    },
+                }
+            }
+        }
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed = {
+                "type": "Wikimedia Commons image",
+                "filename": "previous.jpg",
+                "source": "Wikimedia Commons",
+                "creator": "Contributor One",
+                "license": "CC BY-SA 4.0",
+                "source_url": "https://commons.wikimedia.org/wiki/File:Already_selected_RAM_chip.jpg",
+                "notes": "Previously selected item.",
+            }
+            def fake_download(url, destination, **kwargs):
+                Image.new("RGB", (1200, 900), (40, 80, 120)).save(destination, "JPEG")
+                return Path(destination)
+            with (
+                patch("render_video.ASSETS", root),
+                patch("render_video._COMMONS_DISABLED_REASON", ""),
+                patch.object(render_video._SESSION, "get", return_value=response),
+                patch("render_video.safe_download", side_effect=fake_download),
+                patch("render_video.CREDITS", [seed]) as captured_credits,
+                patch("render_video._CREDITED", set()),
+            ):
+                candidate = render_video.commons_image("RAM chip on memory module", 2, 1)
+                self.assertIsNotNone(candidate)
+                new_credit = next(
+                    item for item in captured_credits if item.get("filename") == candidate.name
+                )
+                self.assertEqual(new_credit["creator"], "Contributor Two")
+                self.assertEqual(
+                    new_credit["source_url"],
+                    "https://commons.wikimedia.org/wiki/File:Second_RAM_chip.jpg",
+                )
+
+    def test_ultra_short_cut_accepts_one_clip_and_three_distinct_commons_stills(self):
+        scenes = VisualSearchTests._motion_scenes({1})
+        credits = VisualSearchTests._motion_credits(scenes)
+        still_records = [
+            ("scene_01_shot_02.jpg", "File:RAM_module_A.jpg"),
+            ("scene_02_shot_01.jpg", "File:RAM_module_B.jpg"),
+            ("scene_02_shot_02.jpg", "File:Semiconductor_wafer_C.jpg"),
+        ]
+        for filename, title in still_records:
+            credits.append({
+                "type": "Wikimedia Commons image",
+                "filename": filename,
+                "source": "Wikimedia Commons",
+                "creator": "Verified Commons contributor",
+                "license": "CC BY-SA 4.0",
+                "source_url": "https://commons.wikimedia.org/wiki/" + title.replace(" ", "_"),
+                "notes": "Independent, licensed, topic-relevant source still.",
+            })
+        report = validate_cinematic_motion_coverage(scenes, credits=credits)
+        self.assertFalse(report["passed"])
+        self.assertTrue(
+            render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
+        )
+
+    def test_ultra_short_cut_does_not_count_the_same_commons_page_three_times(self):
+        scenes = VisualSearchTests._motion_scenes({1})
+        credits = VisualSearchTests._motion_credits(scenes)
+        duplicate_page = "https://commons.wikimedia.org/wiki/File:One_RAM_module.jpg"
+        for filename in (
+            "scene_01_shot_02.jpg",
+            "scene_02_shot_01.jpg",
+            "scene_02_shot_02.jpg",
+        ):
+            credits.append({
+                "type": "Wikimedia Commons image",
+                "filename": filename,
+                "source": "Wikimedia Commons",
+                "creator": "Verified Commons contributor",
+                "license": "CC BY-SA 4.0",
+                "source_url": duplicate_page,
+                "notes": "The same Commons image repeated under different filenames.",
+            })
+        report = validate_cinematic_motion_coverage(scenes, credits=credits)
+        self.assertFalse(
+            render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
+        )
 
     def test_hbm_ram_chip_description_matches_as_context_not_exact_hbm_product(self):
         shot = {
