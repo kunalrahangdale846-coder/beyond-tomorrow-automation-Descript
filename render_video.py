@@ -64,6 +64,10 @@ ENABLE_CLOUDFLARE_IMAGES = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").l
 # from the consumer Gemini app. Keep it opt-in so a personal app subscription
 # or a quota-exhausted key cannot stall the daily production run.
 ENABLE_NANO_BANANA = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
+# Hard cap paid Nano Banana image generations so a single daily run cannot fan out
+# across every storyboard shot. Source media remains preferred; AI images are rescue assets.
+AI_IMAGE_MAX_PER_RUN = max(0, min(4, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "2"))))
+_AI_IMAGE_ATTEMPTS = 0
 ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -1368,14 +1372,22 @@ def cinematic_image_prompt(prompt: str) -> str:
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a high-quality 2K portrait still with Gemini 3 Pro Image (Nano Banana Pro)."""
-    global _AI_DISABLED_REASON
+    global _AI_DISABLED_REASON, _AI_IMAGE_ATTEMPTS
     if not ENABLE_AI_IMAGES or not ENABLE_NANO_BANANA or not AI_KEY or _AI_DISABLED_REASON:
         return None
 
     path = ASSETS / f"ai_scene_{scene_no:02}_shot_{shot_no:02}.png"
     if path.is_file() and path.stat().st_size > 10_000:
         return path
+    if _AI_IMAGE_ATTEMPTS >= AI_IMAGE_MAX_PER_RUN:
+        print(
+            f"Nano Banana image budget reached ({AI_IMAGE_MAX_PER_RUN} attempts); "
+            "continuing with approved source footage and locally authored explanatory motion.",
+            flush=True,
+        )
+        return None
 
+    _AI_IMAGE_ATTEMPTS += 1
     detailed_prompt = cinematic_image_prompt(prompt)
     try:
         print(
