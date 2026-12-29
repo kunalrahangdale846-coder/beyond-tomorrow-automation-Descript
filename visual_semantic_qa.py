@@ -56,8 +56,12 @@ def pixabay_hbm_candidate_allowed(
         return True
 
     tag_terms = _tokens(tags)
-    if not tag_terms.intersection(HBM_MEMORY_TERMS):
-        return False
+    matched_memory_terms = tag_terms.intersection(HBM_MEMORY_TERMS)
+    if kind == "video":
+        # Video item URLs expose only a numeric ID, so require multiple explicit
+        # memory-family tags rather than accepting a generic chip clip tagged
+        # with one broad term.
+        return len(matched_memory_terms) >= 2
 
     if kind == "image":
         title_terms = _slug_tokens(source_url)
@@ -68,6 +72,7 @@ def pixabay_hbm_candidate_allowed(
             return False
         if not title_terms.intersection(HBM_MEMORY_TERMS):
             return False
+        return bool(matched_memory_terms)
     return True
 
 
@@ -148,7 +153,7 @@ def validate_visual_semantic_delivery(
                         "Pixabay video lacks explicit HBM/DRAM/memory/RAM/DIMM tags; "
                         "generic processor/PCB footage is not accepted for this story"
                     )
-            elif not hbm_topic and not (set(tags_text.lower().split()) & SEMICONDUCTOR_TERMS):
+            elif not hbm_topic and not (_tokens(tags_text) & SEMICONDUCTOR_TERMS):
                 errors.append("provider tags do not identify the semiconductor subject")
 
             source_url = str(credit.get("source_url", ""))

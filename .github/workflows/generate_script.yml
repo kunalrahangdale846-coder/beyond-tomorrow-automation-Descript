@@ -576,7 +576,10 @@ jobs:
           write_visual_semantic_report(semantic, Path('output/visual_semantic_qa_report.json'))
           if not semantic.get('passed'):
               raise SystemExit('Visual semantic/source diversity gate failed: ' + '; '.join(semantic.get('errors', [])))
-          print(f"Visual semantic/source diversity: {semantic['checked_pixabay_videos']} Pixabay videos checked; PASS")
+          print(
+              f"Visual semantic/source diversity: {semantic['checked_pixabay_assets']} Pixabay assets "
+              f"({semantic['checked_pixabay_videos']} videos, {semantic['checked_pixabay_images']} images) checked; PASS"
+          )
 
           # Different filenames and video containers are not proof of different shots.
           # Compare the actual sampled frames so a repeated diagram cannot pass QA.
