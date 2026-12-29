@@ -200,28 +200,6 @@ class ThumbnailQualityTests(unittest.TestCase):
             self.assertTrue(passed, detail)
 
 
-class ThumbnailQualityTests(unittest.TestCase):
-    def test_rejects_blank_thumbnail(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "blank.jpg"
-            Image.new("RGB", (1280, 720), (10, 10, 10)).save(path)
-            passed, detail = assess_thumbnail_quality(path)
-            self.assertFalse(passed)
-            self.assertIn("contrast", detail)
-
-    def test_accepts_high_detail_thumbnail(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "hero.jpg"
-            image = Image.new("RGB", (1280, 720), (8, 20, 38))
-            draw = ImageDraw.Draw(image)
-            for x in range(60, 1220, 22):
-                draw.line((x, 80, 1280 - x, 680), fill=(90, 155, 220), width=4)
-            draw.rectangle((70, 100, 620, 610), outline=(230, 240, 255), width=12)
-            draw.text((100, 300), "BEYOND TOMORROW", fill=(255, 255, 255))
-            image.save(path)
-            passed, detail = assess_thumbnail_quality(path)
-            self.assertTrue(passed, detail)
-
 
 if __name__ == "__main__":
     unittest.main()
