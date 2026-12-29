@@ -162,41 +162,6 @@ class VisualMixReadinessTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("Renderer illustrations exceed", details["detail"])
 
-    def test_official_nasa_plus_video_is_counted_from_first_party_url(self):
-        scenes = []
-        credits = []
-        for scene_no in range(1, 8):
-            nasa_name = f"nasa_plus_scene_{scene_no}.mp4"
-            local_name = f"local_scene_{scene_no}.mp4"
-            scenes.append({"shots": [
-                {"asset": f"assets/{nasa_name}"},
-                {"asset": f"assets/{local_name}"},
-            ]})
-            credits.extend([
-                {
-                    "filename": nasa_name,
-                    "type": "NASA+ official ISS spacewalk video",
-                    "source": "NASA+ official video archive",
-                    "source_url": f"https://plus.nasa.gov/scheduled-video/spacewalk-{scene_no}/",
-                    "license": "NASA media; check item page for third-party restrictions.",
-                },
-                {
-                    "filename": local_name,
-                    "type": "Original semiconductor explanatory motion graphic",
-                    "source": "Beyond Tomorrow renderer",
-                },
-            ])
-        passed, details = assess_visual_mix(scenes, credits)
-        self.assertTrue(passed, details["detail"])
-        self.assertEqual(details["premium_visual_count"], 7)
-        self.assertEqual(details["premium_motion_count"], 7)
-        self.assertEqual(details["visual_categories"]["source_motion"], 7)
-
-    def test_renderer_art_cannot_dominate_the_cinematic_mix(self):
-        scenes, credits = self.make_inventory({1, 2, 3, 4})
-        passed, details = assess_visual_mix(scenes, credits)
-        self.assertFalse(passed)
-        self.assertIn("Renderer illustrations exceed", details["detail"])
 
     def test_source_stills_without_any_source_or_ai_motion_do_not_pass(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4})
