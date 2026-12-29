@@ -120,7 +120,9 @@ class VisualDeliveryManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scenes, credits, _ = self._build_package(root)
-            credits[0].update({
+            # A single renderer-made explanatory still is permitted; the
+            # cinematic motion quota must still be met by actual sourced footage.
+            credits[1].update({
                 "type": "Original explanatory science diagram",
                 "source": "Beyond Tomorrow renderer",
                 "creator": "Beyond Tomorrow",
@@ -128,7 +130,7 @@ class VisualDeliveryManifestTests(unittest.TestCase):
                 "source_url": "Not applicable",
                 "notes": "Original conceptual diagram; not an observation or archival image.",
             })
-            scenes[0]["shots"][0]["source_label"] = "Beyond Tomorrow renderer"
+            scenes[0]["shots"][1]["source_label"] = "Beyond Tomorrow renderer"
             with patch("render_video.media_duration", return_value=5.5):
                 result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
         self.assertIsNone(result)
