@@ -221,13 +221,13 @@ jobs:
       - name: Report quota-free production mode
         if: github.event_name != 'pull_request'
         run: |
-          echo "::notice title=Quota-safe mode::Core production does not require Gemini Developer API or Cloudflare Workers AI. It uses public research/media sources, Microsoft Edge TTS, locally timed subtitles, and original explanatory motion graphics when source footage is unavailable."
+          echo "::notice title=Budgeted AI production::Gemini research/vision and up to two Nano Banana stills run when GEMINI_API_KEY is configured. Cloudflare Aura-2/Whisper run when Cloudflare credentials exist. FLUX and Gemini Omni video stay opt-in. Quota, authentication, or provider failures fall back to the verified source-media and Edge TTS path."
 
       - name: Research topic and generate script/storyboard
         if: github.event_name != 'pull_request'
         timeout-minutes: 20
         env:
-          GEMINI_API_KEY: ''
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           # Pull-request QA stays deterministic; a blank manual dispatch means auto-select a current trend.
           VIDEO_TOPIC: ${{ github.event_name == 'pull_request' && 'NASA Webb Little Red Dots and the QSO1 black hole' || inputs.topic }}
           SCRIPT_MODEL: gemini-3.5-flash-lite
@@ -238,19 +238,22 @@ jobs:
         if: github.event_name != 'pull_request'
         timeout-minutes: 35
         env:
-          GEMINI_API_KEY: ''
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
-          # Quota-free default: AI generation and hosted vision are disabled.
-          # Public licensed sources and authored motion graphics remain available.
-          ENABLE_NANO_BANANA: 'false'
-          ENABLE_CLOUDFLARE_TTS: 'false'
-          ENABLE_CLOUDFLARE_IMAGES: 'false'
-          ENABLE_AI_IMAGES: 'false'
-          ENABLE_AI_VIDEO: 'false'
-          AI_VIDEO_MAX_CLIPS: '0'
-          CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Budget-capped AI use: image generation is limited to two requests by default.
+          # Missing keys or exhausted providers automatically use the verified fallback path.
+          ENABLE_NANO_BANANA: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_NANO_BANANA || 'true') || 'false' }}
+          ENABLE_CLOUDFLARE_TTS: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' && (vars.ENABLE_CLOUDFLARE_TTS || 'true') || 'false' }}
+          ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
+          ENABLE_AI_IMAGES: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_AI_IMAGES || 'true') || 'false' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '2' }}
+          ENABLE_AI_VIDEO: ${{ vars.ENABLE_AI_VIDEO || 'false' }}
+          AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: python -u render_video.py
 
