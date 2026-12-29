@@ -135,7 +135,7 @@ class VisualSemanticQATests(unittest.TestCase):
         timeline=[{"scene_no":1,"shots":[shot("one.mp4","HBM memory package"),shot("two.jpg","HBM memory package")]}]
         credits=[
             credit("one.mp4","same-creator","https://pixabay.com/videos/id-10001/","HBM, DRAM",kind="video"),
-            credit("two.jpg","same-creator","https://pixabay.com/photos/ram-memory-module-10002/","RAM, DRAM",kind="image"),
+            credit("two.jpg","same-creator","https://pixabay.com/photos/hbm-stacked-dram-memory-package-10002/","RAM, DRAM, memory, HBM, stacked",kind="image"),
         ]
         report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
         self.assertTrue(report["passed"], report["errors"])
