@@ -3519,13 +3519,13 @@ def pixabay_credit_validation_error(credit: dict[str, str]) -> str | None:
     path = parsed.path.lower()
     if kind == "pixabay stock video":
         valid_item_path = re.fullmatch(
-            r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\\d+/?", path
+            r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\d+/?", path
         ) is not None
     else:
         # The API may return a slugged item URL or a numeric-only canonical item
         # path. Neither form accepts search/category URLs.
         valid_item_path = re.fullmatch(
-            r"/photos/(?:[a-z0-9][a-z0-9-]*-)?\\d+/?", path
+            r"/photos/(?:[a-z0-9][a-z0-9-]*-)?\d+/?", path
         ) is not None
     if not valid_item_path:
         return "source URL does not identify a specific Pixabay image/video item"
