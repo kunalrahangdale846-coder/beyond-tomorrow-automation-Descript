@@ -20,6 +20,7 @@ class FullPipelineFailureMatrixTests(unittest.TestCase):
         render_video._PIXABAY_DISABLED_REASON = ""
         render_video._PIXABAY_IMAGE_IDS_USED.clear()
         render_video._PIXABAY_VIDEO_IDS_USED.clear()
+        render_video._PIXABAY_CREATOR_COUNTS.clear()
         render_video._NASA_VIDEO_IDS_USED.clear()
 
     def tearDown(self):

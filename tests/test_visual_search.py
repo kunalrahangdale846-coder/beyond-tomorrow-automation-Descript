@@ -47,6 +47,9 @@ from render_video import (
 
 
 class VisualSearchTests(unittest.TestCase):
+    def setUp(self):
+        render_video._PIXABAY_CREATOR_COUNTS.clear()
+
     def test_hbm_scene_visual_variants_are_distinct_across_all_fourteen_beats(self):
         variants = {
             render_video.hbm_visual_variant(scene, shot)

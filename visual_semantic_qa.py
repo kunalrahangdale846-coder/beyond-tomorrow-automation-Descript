@@ -97,7 +97,7 @@ def validate_visual_semantic_delivery(
                 errors.append("provider tags missing; semantic relevance cannot be verified")
             elif query_subject and not matched:
                 errors.append(
-                    "provider tags do not identify semiconductor/memory subject matter "
+                    "provider tags do not match semiconductor/memory subject matter "
                     f"(query terms={sorted(query_subject)}, provider terms={sorted(tag_subject)})"
                 )
 
