@@ -4734,15 +4734,9 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                 )
                 discard_visual(candidate)
 
-    # Four distributed, original HBM motion beats guarantee that abstract data-flow
-    # scenes are illustrated as actual video when no relevant live-action clip exists.
-    if requires_hbm_motion_beat(shot, scene_no, shot_no):
-        try:
-            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
-            shot["visual_role"] = "original_explanatory_motion"
-            return motion, "video"
-        except Exception as exc:
-            print(f"Original HBM motion graphic unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
+    # Do not choose procedural line art before trying the premium image providers.
+    # Original explanatory graphics remain a last-resort fallback below, after
+    # Gemini imagery and licensed public-library images have been attempted.
 
     prompt = str(shot.get("visual_prompt") or shot.get("search_query") or "science documentary")
     generated_video = gemini_video(prompt, scene_no, shot_no)
@@ -4796,15 +4790,6 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # If public libraries did not provide a relevant HBM image, use a clearly
-    # credited original animation instead of a quota-based image request or slide.
-    if is_semiconductor_motion_eligible(shot):
-        try:
-            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
-            shot["visual_role"] = "original_explanatory_motion"
-            return motion, "video"
-        except Exception as exc:
-            print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
 
     # Hosted generation is hard-disabled unless both explicit opt-in flags are set.
     generated_image = cloudflare_image(prompt, scene_no, shot_no)
@@ -4814,6 +4799,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
 
+    # Final local visual fallback: use a labelled, credited original chip animation
+    # only after motion generation, Nano Banana, licensed stock/archives, and FLUX
+    # all failed to provide a verified topic-matched image or clip.
+    if is_semiconductor_motion_eligible(shot):
+        try:
+            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
 
     raise RuntimeError(
         f"No source or generated image passed visual relevance checks for scene {scene_no}, "
@@ -6268,8 +6263,21 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
     purple = tuple(int(purple_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
     blue = tuple(int(blue_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
     topic = str(script.get("selected_topic", "")).lower()
+    first_name = Path(first_visual).name.lower()
+    first_credit = next(
+        (item for item in CREDITS if Path(str(item.get("filename", ""))).name == Path(first_visual).name),
+        {},
+    )
+    first_credit_type = str(first_credit.get("type", "")).lower()
+    first_credit_source = str(first_credit.get("source", "")).lower()
+    renderer_made_hero = (
+        first_name.startswith("original_scene_")
+        or first_credit_source == "beyond tomorrow renderer"
+        or "original semiconductor explanatory motion graphic" in first_credit_type
+    )
+    use_topic_photo_hero = Path(first_visual).is_file() and not renderer_made_hero
 
-    if is_hbm4e_topic(topic):
+    if is_hbm4e_topic(topic) and not use_topic_photo_hero:
         # Build a separate, uncluttered 16:9 hero image. This avoids cropping
         # a labelled frame from the vertical explainer behind the thumbnail text.
         background = Image.new("RGB", (width, height), (5, 12, 27))
@@ -6319,6 +6327,9 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
             art.ellipse((x-2,y-2,x+2,y+2),fill=(80,149,202))
         background=background.convert("RGBA")
     else:
+        # Prefer the selected genuine/AI-generated hero image for every topic,
+        # including HBM4E. The custom line-art thumbnail is reserved for the
+        # last-resort renderer graphic, never used to overwrite a good photo.
         with Image.open(first_visual) as source:
             background = ImageOps.fit(
                 source.convert("RGB"), (width, height),

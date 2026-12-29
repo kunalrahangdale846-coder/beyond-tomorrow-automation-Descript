@@ -52,7 +52,8 @@ def main() -> None:
             "- Edit reference: " + profile["reference_design"]["edit_url"],
             "- Palette: navy " + profile["palette"]["navy"] + ", purple " + profile["palette"]["purple"] + ", blue " + profile["palette"]["blue"] + ", white " + profile["palette"]["white"],
             "- Current workflow thumbnail: output/thumbnail.jpg (generated locally using the Canva layout; not video-rendered in Canva)",
-            "- Direct Canva Autofill/export is disabled because the reference design has no Autofill fields and the OAuth Worker URL is invalid.",
+            "- Canva OAuth authorization redirects successfully, but the current Worker design/export routes returned HTTP 404; this workflow creates no Canva design.",
+            "- The reference design has no Autofill data fields, and the exact logo file is not bundled in the repository."
             "",
         ]
         with open(summary, "a", encoding="utf-8") as handle:
