@@ -13,8 +13,9 @@ from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from PIL import Image
+from PIL import Image, ImageFilter, ImageStat
 
 ROOT = Path("output")
 
@@ -132,64 +133,112 @@ def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
 def assess_visual_mix(
     timeline_scenes: list[dict[str, Any]], credits: list[dict[str, Any]]
 ) -> tuple[bool, dict[str, Any]]:
-    """Reject an all-template/all-renderer visual package.
+    """Count external/AI visuals from item-level provenance, including NASA+ URLs.
 
-    Count only externally sourced media with item-level provenance or explicitly
-    credited AI-generated imagery/video. Original vector explainers remain useful
-    supporting visuals, but cannot make up the entire cinematic package.
+    Older code relied mainly on the free-form source label. This normalizes
+    filename, type, source and source URL so credited official NASA clips are
+    not accidentally classified as local renderer graphics.
     """
     credit_by_name = {
-        Path(str(item.get("filename", ""))).name: item
+        Path(str(item.get("filename", ""))).name.lower(): item
         for item in credits if isinstance(item, dict) and item.get("filename")
     }
     premium_files: list[str] = []
     premium_scenes: set[int] = set()
     premium_motion_files: list[str] = []
+    categories: dict[str, int] = {}
+    renderer_files: list[str] = []
+    missing_provenance: list[str] = []
+
+    def classify(credit: dict[str, Any], filename: str) -> str | None:
+        kind = str(credit.get("type", "")).strip().lower()
+        source = str(credit.get("source", "")).strip().lower()
+        license_text = str(credit.get("license", "")).strip()
+        source_url = str(credit.get("source_url", "")).strip()
+        combined = f"{kind} {source}".lower()
+        suffix = Path(filename).suffix.lower()
+        is_motion = suffix in {".mp4", ".mov", ".m4v", ".webm"}
+
+        if (
+            source == "beyond tomorrow renderer"
+            or "original semiconductor explanatory motion graphic" in combined
+            or "programmatic illustration" in combined
+            or "programmatic infographic" in combined
+        ):
+            return "renderer_motion" if is_motion else "renderer_still"
+
+        try:
+            parsed = urlparse(source_url)
+            host = (parsed.hostname or "").lower()
+        except ValueError:
+            host = ""
+
+        # AI images/videos are explicitly labelled as generated, not represented
+        # as documentary footage.
+        if any(term in combined for term in (
+            "ai-generated image", "ai-generated video", "gemini",
+            "nano banana", "cloudflare workers ai", "flux",
+        )):
+            return "ai_motion" if is_motion else "ai_still"
+
+        # Accept source media only when the provider/item URL and licence fields
+        # identify a traceable asset. NASA+ is a first-party nasa.gov subdomain.
+        nasa_url = host == "nasa.gov" or host.endswith(".nasa.gov")
+        pixabay_url = host == "pixabay.com" or host.endswith(".pixabay.com")
+        commons_url = host == "commons.wikimedia.org"
+        openverse_marked = "openverse" in combined
+
+        if nasa_url and ("nasa" in combined or "nasa" in source_url.lower()) and license_text:
+            return "source_motion" if is_motion else "source_still"
+        if pixabay_url and "pixabay" in combined and license_text:
+            return "source_motion" if is_motion else "source_still"
+        if commons_url and "wikimedia" in combined and license_text:
+            return "source_motion" if is_motion else "source_still"
+        if openverse_marked and source_url.startswith("https://") and license_text:
+            return "source_motion" if is_motion else "source_still"
+        return None
+
     for scene_index, scene in enumerate(timeline_scenes, start=1):
         for shot in scene.get("shots", []):
             name = Path(str(shot.get("asset", ""))).name
-            credit = credit_by_name.get(name, {})
-            kind = str(credit.get("type", "")).lower()
-            source = str(credit.get("source", "")).lower()
-            local_renderer_asset = (
-                source == "beyond tomorrow renderer"
-                or "original semiconductor explanatory motion graphic" in kind
-            )
-            externally_sourced_or_ai = (
-                not local_renderer_asset
-                and (
-                    any(token in source for token in (
-                        "nasa", "pixabay", "wikimedia", "openverse",
-                        "gemini", "cloudflare workers ai",
-                    ))
-                    or any(token in kind for token in (
-                        "nasa", "pixabay", "wikimedia", "openverse",
-                        "ai-generated image", "ai-generated video",
-                    ))
-                )
-            )
-            if externally_sourced_or_ai:
-                premium_files.append(name)
-                premium_scenes.add(scene_index)
-                if Path(name).suffix.lower() in {".mp4", ".mov", ".m4v"}:
-                    premium_motion_files.append(name)
+            credit = credit_by_name.get(name.lower())
+            if not credit:
+                missing_provenance.append(name or f"scene-{scene_index}-unknown")
+                continue
+            category = classify(credit, name)
+            if category is None:
+                continue
+            categories[category] = categories.get(category, 0) + 1
+            if category.startswith("renderer_"):
+                renderer_files.append(name)
+                continue
+            premium_files.append(name)
+            premium_scenes.add(scene_index)
+            if category.endswith("_motion") or Path(name).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"}:
+                premium_motion_files.append(name)
 
     scene_count = len(timeline_scenes)
     required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
         scene_count, (4, 4)
     )
-    enough_visuals = (
-        len(premium_files) >= required_assets
-        and len(premium_scenes) >= required_scenes
-    )
+    enough_visuals = len(premium_files) >= required_assets and len(premium_scenes) >= required_scenes
     has_premium_motion = scene_count < 4 or bool(premium_motion_files)
-    passed = enough_visuals and has_premium_motion
+    # Renderer-made line art may support an explanation, but cannot dominate
+    # the delivered film. This fails closed if the whole package is local art.
+    total_visuals = sum(len(scene.get("shots", [])) for scene in timeline_scenes)
+    renderer_dominance_ok = total_visuals == 0 or len(renderer_files) / total_visuals <= 0.35
+    passed = enough_visuals and has_premium_motion and renderer_dominance_ok
     detail = (
-        f"{len(premium_files)} externally sourced/AI-generated visual beats across "
-        f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips. "
+        f"{len(premium_files)} traceable external/AI visual beats across "
+        f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips; "
+        f"{len(renderer_files)}/{total_visuals} renderer illustrations; categories={categories}. "
         f"Required: {required_assets} beats across {required_scenes} scenes"
         + (" plus one source/AI motion clip." if scene_count >= 4 else ".")
     )
+    if not renderer_dominance_ok:
+        detail += " Renderer illustrations exceed the 35% maximum."
+    if missing_provenance:
+        detail += f" Missing item-level provenance for {len(missing_provenance)} selected assets."
     return passed, {
         "passed": passed,
         "premium_visual_count": len(premium_files),
@@ -197,10 +246,87 @@ def assess_visual_mix(
         "premium_motion_count": len(premium_motion_files),
         "premium_visual_files": premium_files,
         "premium_motion_files": premium_motion_files,
+        "renderer_visual_count": len(renderer_files),
+        "visual_categories": categories,
+        "missing_provenance_files": missing_provenance,
         "required_visual_count": required_assets,
         "required_scene_count": required_scenes,
         "detail": detail,
     }
+
+
+def assess_still_asset_quality(
+    timeline_scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    output_dir: Path,
+) -> tuple[bool, dict[str, Any]]:
+    """Reject visibly soft/undersized AI stills and all-renderer visual packages."""
+    credit_by_name = {
+        Path(str(item.get("filename", ""))).name.lower(): item
+        for item in credits if isinstance(item, dict) and item.get("filename")
+    }
+    checked: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for scene_index, scene in enumerate(timeline_scenes, start=1):
+        for shot in scene.get("shots", []):
+            name = Path(str(shot.get("asset", ""))).name
+            path = output_dir / str(shot.get("asset", ""))
+            credit = credit_by_name.get(name.lower(), {})
+            kind = str(credit.get("type", "")).lower()
+            source = str(credit.get("source", "")).lower()
+            is_ai = any(term in f"{kind} {source}" for term in (
+                "ai-generated", "gemini", "nano banana", "cloudflare workers ai", "flux"
+            ))
+            is_still = path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+            if not is_still or not is_ai:
+                continue
+            try:
+                with Image.open(path) as image:
+                    image.verify()
+                with Image.open(path) as image:
+                    rgb = image.convert("RGB")
+                    width, height = rgb.size
+                    gray = rgb.convert("L")
+                    contrast = ImageStat.Stat(gray).stddev[0]
+                    edge_mean = ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).mean[0]
+                passed = width >= 1000 and height >= 1500 and contrast >= 12 and edge_mean >= 0.7
+                checked.append({
+                    "asset": name, "scene": scene_index, "width": width, "height": height,
+                    "contrast_stddev": round(contrast, 2), "edge_mean": round(edge_mean, 2),
+                    "passed": passed,
+                })
+                if not passed:
+                    errors.append(
+                        f"{name}: AI still quality below threshold "
+                        f"({width}x{height}, contrast={contrast:.1f}, edge={edge_mean:.2f})."
+                    )
+            except (OSError, ValueError) as exc:
+                errors.append(f"{name}: generated still is unreadable ({exc}).")
+    return not errors, {
+        "passed": not errors, "checked_ai_stills": len(checked),
+        "checked": checked, "errors": errors,
+        "detail": f"{len(checked)} AI still(s) checked for resolution, contrast and sharpness.",
+    }
+
+
+def assess_thumbnail_quality(path: Path) -> tuple[bool, str]:
+    """Check that a thumbnail is not blank, muddy or edge-free."""
+    try:
+        with Image.open(path) as source:
+            image = source.convert("RGB")
+            if image.size != (1280, 720):
+                return False, f"Thumbnail dimensions are {image.width}x{image.height}; expected 1280x720."
+            gray = image.convert("L")
+            contrast = ImageStat.Stat(gray).stddev[0]
+            edge_mean = ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).mean[0]
+            color_spread = sum(ImageStat.Stat(image).stddev) / 3
+        passed = contrast >= 14 and edge_mean >= 0.65 and color_spread >= 12
+        return passed, (
+            f"1280x720; luminance contrast={contrast:.1f}; edge detail={edge_mean:.2f}; "
+            f"colour spread={color_spread:.1f}."
+        )
+    except (OSError, ValueError) as exc:
+        return False, f"Thumbnail is unreadable: {exc}."
 
 
 def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
@@ -307,6 +433,13 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
 
     visual_mix_ok, visual_mix = assess_visual_mix(timeline_scenes, credits)
     record("cinematic_visual_mix", visual_mix_ok, visual_mix["detail"])
+
+    still_quality_ok, still_quality = assess_still_asset_quality(timeline_scenes, credits, output_dir)
+    record("ai_still_resolution_and_sharpness", still_quality_ok, still_quality["detail"]
+           if still_quality_ok else "; ".join(still_quality["errors"]))
+
+    thumbnail_quality_ok, thumbnail_quality_detail = assess_thumbnail_quality(output_dir / "thumbnail.jpg")
+    record("thumbnail_composition_quality", thumbnail_quality_ok, thumbnail_quality_detail)
 
     diversity_ok = diversity.get("passed") is True
     semantic_ok = semantic.get("passed") is True
