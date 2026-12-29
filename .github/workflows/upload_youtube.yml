@@ -136,6 +136,7 @@ jobs:
         env:
           YOUTUBE_CLIENT_SECRETS_JSON: ${{ secrets.YOUTUBE_CLIENT_SECRETS_JSON }}
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          YOUTUBE_CHANNEL_ID: ${{ secrets.YOUTUBE_CHANNEL_ID }}
           YOUTUBE_PRIVACY_STATUS: ${{ inputs.privacy_status }}
           YOUTUBE_MADE_FOR_KIDS: ${{ inputs.made_for_kids }}
           YOUTUBE_CONTAINS_SYNTHETIC_MEDIA: ${{ inputs.contains_synthetic_media }}
