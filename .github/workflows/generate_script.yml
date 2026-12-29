@@ -535,6 +535,30 @@ jobs:
           credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
           if not credits:
               raise SystemExit('Asset credits are empty; refusing to publish an untraceable video')
+
+          # Every scene must carry its own original scene-opening sound effect.
+          expected_sfx_paths = [
+              f'assets/scene_sfx_{index:02}.mp3' for index in range(1, len(scenes) + 1)
+          ]
+          actual_sfx_paths = [scene.get('sfx') for scene in timeline_scenes]
+          if actual_sfx_paths != expected_sfx_paths:
+              raise SystemExit(
+                  f'Remotion timeline must contain one correctly numbered SFX per scene; found {actual_sfx_paths}.'
+              )
+          sfx_files = [Path('output') / name for name in expected_sfx_paths]
+          missing_sfx = [str(path) for path in sfx_files if not path.is_file() or path.stat().st_size < 1000]
+          if missing_sfx:
+              raise SystemExit('Missing or empty per-scene sound effects: ' + ', '.join(missing_sfx))
+          credited_sfx = {
+              str(item.get('filename', ''))
+              for item in credits
+              if item.get('type') == 'Original procedurally synthesized sound effect'
+          }
+          missing_sfx_credits = [Path(name).name for name in expected_sfx_paths
+                                 if Path(name).name not in credited_sfx]
+          if missing_sfx_credits:
+              raise SystemExit('Per-scene sound effects are missing source credits: ' + ', '.join(missing_sfx_credits))
+          print(f'Audio effects QA: {len(sfx_files)} original, per-scene, credited SFX tracks: PASS')
           from render_video import (
               validate_visual_asset_policy,
               validate_visual_delivery_manifest,
