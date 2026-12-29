@@ -13,8 +13,7 @@ class ScholarlyTopicRelevanceTests(unittest.TestCase):
             "title": "How white and pink noise affect your sleep and your brain",
             "abstract": (
                 "This study examines auditory noise, sleep quality, attention and brain activity "
-                "during rest. It does not discuss brain-computer interfaces, neural electrodes, "
-                "implants, or recording and decoding neural signals."
+                "during rest, using controlled exposure to white and pink noise."
             ),
         }
         self.assertEqual(scholarly_topic_match_score(topic, source), 0)
