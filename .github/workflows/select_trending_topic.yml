@@ -10,6 +10,9 @@ on:
       - 'select_trending_topic.py'
       - 'topic_selector.py'
       - 'render_video.py'
+      - 'visual_diversity.py'
+      - 'scripts/write_canva_brand_handoff.py'
+      - 'branding/**'
       - 'requirements.txt'
       - 'tests/**'
   schedule:
@@ -35,12 +38,12 @@ jobs:
         uses: actions/checkout@v7
       - name: Probe Canva Worker and Cloudflare deployment
         env:
-          CANVA_CLIENT_ID: \${{ secrets.CANVA_CLIENT_ID }}
-          CANVA_CLIENT_SECRET: \${{ secrets.CANVA_CLIENT_SECRET }}
-          CANVA_WORKER_SHARED_SECRET: \${{ secrets.CANVA_WORKER_SHARED_SECRET }}
-          CANVA_WORKER_URL: \${{ secrets.CANVA_WORKER_URL }}
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CANVA_CLIENT_ID: ${{ secrets.CANVA_CLIENT_ID }}
+          CANVA_CLIENT_SECRET: ${{ secrets.CANVA_CLIENT_SECRET }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python -u scripts/probe_canva_worker.py
       - name: Upload Canva Worker diagnostic
         if: always()
