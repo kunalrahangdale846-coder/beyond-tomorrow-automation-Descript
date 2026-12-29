@@ -1740,6 +1740,28 @@ class SemiconductorVisualFallbackTests(unittest.TestCase):
 
 
 class BrainComputerInterfaceVisualTests(unittest.TestCase):
+    def test_bci_video_search_does_not_query_nasa_for_neural_interface_footage(self):
+        shot = {
+            "search_query": "brain computer interface neural implant",
+            "visual_prompt": "Cortical electrode array connected to neural recording equipment.",
+            "narration": "Researchers are testing a brain-computer interface.",
+        }
+        with (
+            patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"),
+            patch("render_video.visual_query_variants", return_value=["brain computer interface neural implant"]),
+            patch("render_video.nasa_video") as nasa_video,
+            patch("render_video.pixabay_video", return_value=None),
+            patch("render_video.gemini_video", return_value=None),
+            patch("render_video.gemini_image", return_value=None),
+            patch("render_video.openverse_image", return_value=None),
+            patch("render_video.pixabay_image", return_value=None),
+            patch("render_video.commons_image", return_value=None),
+            patch("render_video.cloudflare_image", return_value=None),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "No source or generated image passed"):
+                render_video.get_visual(shot, 1, 1)
+        nasa_video.assert_not_called()
+
     def test_bci_visual_queries_include_specific_neural_interface_terms(self):
         with patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"):
             variants = visual_query_variants({
