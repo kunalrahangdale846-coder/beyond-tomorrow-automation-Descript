@@ -101,15 +101,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Fail visibly when no qualifying topic is available
+      - name: Report when no qualifying topic is available
         if: steps.select.outputs.topic == ''
         run: |
-          echo "::error title=No qualified science or technology topic::The selector found no topic meeting the current evidence and freshness rules. No video was generated. Review the topic-selection artifact or retry when fresh coverage is available."
-          exit 1
+          echo "::notice title=No qualified topic today::The selector found no story with enough recent, directly relevant independent coverage. No video or YouTube upload was started; this is an intentional quality hold, not a rendering failure."
+          {
+            echo "## No video generated"
+            echo ""
+            echo "No science or technology topic met the evidence and freshness requirements. The pipeline stopped before research, image generation, narration and rendering."
+            echo ""
+            echo "No video was uploaded. The topic-selection artifact contains the reason."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   generate-video:
     name: Generate and QA the selected topic in this run
     needs: select-topic
+    if: needs.select-topic.outputs.topic != ''
     uses: ./.github/workflows/generate_script.yml
     with:
       topic: ${{ needs.select-topic.outputs.topic }}
