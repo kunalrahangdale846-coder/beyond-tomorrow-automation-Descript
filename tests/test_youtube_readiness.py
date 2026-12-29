@@ -79,21 +79,31 @@ class VisualMixReadinessTests(unittest.TestCase):
         for scene_no in range(1, 8):
             shots = []
             for shot_no in range(1, 3):
-                name = f"scene_{scene_no}_shot_{shot_no}.mp4"
-                shots.append({"asset": f"assets/{name}"})
-                if scene_no in premium_scenes and shot_no == 1:
+                use_source_video = scene_no in premium_scenes and shot_no == 1
+                filename = (
+                    f"scene_{scene_no}_shot_{shot_no}.mp4"
+                    if use_source_video else f"scene_{scene_no}_shot_{shot_no}.jpg"
+                )
+                shots.append({"asset": f"assets/{filename}"})
+                if use_source_video:
                     credits.append({
-                        "filename": name,
+                        "filename": filename,
                         "type": "Pixabay stock video",
                         "source": "Pixabay",
+                        "creator": "Verified stock contributor",
+                        "license": "Pixabay Content License.",
                         "source_url": f"https://pixabay.com/videos/id-{scene_no}01/",
-                        "license": "Pixabay Content License; item page must be checked.",
+                        "notes": "Item-level source record for test moving footage.",
                     })
                 else:
                     credits.append({
-                        "filename": name,
-                        "type": "Original semiconductor explanatory motion graphic",
+                        "filename": filename,
+                        "type": "Original programmatic explanatory illustration",
                         "source": "Beyond Tomorrow renderer",
+                        "creator": "Beyond Tomorrow",
+                        "license": "Original code-generated illustration.",
+                        "source_url": "Not applicable",
+                        "notes": "Original conceptual illustration, not documentary footage.",
                     })
             scenes.append({"shots": shots})
         return scenes, credits
@@ -107,9 +117,19 @@ class VisualMixReadinessTests(unittest.TestCase):
 
     def test_four_source_clips_across_four_scenes_pass(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4})
+        for credit in credits:
+            if credit["source"] == "Beyond Tomorrow renderer":
+                credit.update({
+                    "type": "AI-generated image (Gemini Nano Banana Pro)",
+                    "source": "Google Gemini",
+                    "creator": "Google Gemini Developer API",
+                    "license": "AI-generated original visual.",
+                    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+                    "notes": "Scene-specific generated supporting still.",
+                })
         passed, details = assess_visual_mix(scenes, credits)
-        self.assertTrue(passed)
-        self.assertEqual(details["premium_visual_count"], 4)
+        self.assertTrue(passed, details["detail"])
+        self.assertEqual(details["premium_visual_count"], 14)
         self.assertEqual(details["premium_motion_count"], 4)
 
     def test_official_nasa_plus_video_is_counted_from_first_party_url(self):
@@ -126,6 +146,8 @@ class VisualMixReadinessTests(unittest.TestCase):
                     "source": "NASA+ official video archive",
                     "source_url": f"https://plus.nasa.gov/scheduled-video/spacewalk-{scene_no}-{shot_no}/",
                     "license": "NASA media; check item page for third-party restrictions.",
+                    "creator": "NASA",
+                    "notes": "NASA+ item-level video record.",
                 })
             scenes.append({"shots": shots})
         passed, details = assess_visual_mix(scenes, credits)
