@@ -34,6 +34,34 @@ class PixabaySubjectFilterTests(unittest.TestCase):
         self.assertTrue(pixabay_creator_is_allowed("different-creator", counts))
         self.assertFalse(pixabay_creator_is_allowed("", counts))
 
+    def test_rejecting_a_provisional_clip_releases_its_creator_slot(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import render_video
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pixabay_scene_01_shot_01.mp4"
+            path.write_bytes(b"candidate-video")
+            credit = {
+                "type": "Pixabay stock video",
+                "filename": path.name,
+                "creator": "Same-Creator",
+                "source_url": "https://pixabay.com/videos/id-123456/",
+            }
+            credits = [credit]
+            credited = {(credit["type"], credit["filename"])}
+            counts = {"same-creator": 2}
+            with (
+                patch.object(render_video, "CREDITS", credits),
+                patch.object(render_video, "_CREDITED", credited),
+                patch.object(render_video, "_PIXABAY_CREATOR_COUNTS", counts),
+            ):
+                render_video.discard_visual(path)
+            self.assertFalse(path.exists())
+            self.assertEqual(counts, {"same-creator": 1})
+            self.assertTrue(render_video.pixabay_creator_is_allowed("same-creator", counts))
+
 
 if __name__ == "__main__":
     unittest.main()

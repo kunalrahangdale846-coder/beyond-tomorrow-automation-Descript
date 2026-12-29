@@ -3706,6 +3706,19 @@ def discard_visual(path: Path) -> None:
         if item.get("filename") == path.name:
             CREDITS.remove(item)
             _CREDITED.discard((item.get("type", ""), item.get("filename", "")))
+            # A candidate only consumes a contributor slot while it remains in
+            # the selected asset pool. If the frame-level visual reviewer rejects
+            # it, release that provisional slot so a later candidate from the
+            # same creator can be evaluated. The final delivery gate independently
+            # limits the number of selected clips per creator.
+            if item.get("type") == "Pixabay stock video":
+                creator_key = str(item.get("creator", "")).strip().lower()
+                if creator_key and creator_key in _PIXABAY_CREATOR_COUNTS:
+                    remaining = max(0, _PIXABAY_CREATOR_COUNTS[creator_key] - 1)
+                    if remaining:
+                        _PIXABAY_CREATOR_COUNTS[creator_key] = remaining
+                    else:
+                        _PIXABAY_CREATOR_COUNTS.pop(creator_key, None)
 
 
 
