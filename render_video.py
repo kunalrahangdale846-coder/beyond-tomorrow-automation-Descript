@@ -3556,7 +3556,6 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
         str(credit.get("type", "")),
         str(credit.get("source", "")),
         str(credit.get("creator", "")),
-        str(credit.get("source_url", "")),
         notes,
     ]).lower()
     # Search libraries often describe a wafer image as "precision wafer
