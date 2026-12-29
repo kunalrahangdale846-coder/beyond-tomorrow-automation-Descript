@@ -1,0 +1,354 @@
+"""Independent, machine-readable release preflight for Beyond Tomorrow videos.
+
+This report records technical/editorial evidence and explicitly leaves human
+review and YouTube Partner Program suitability undecided. A passing report is
+not a promise of audience performance, copyright clearance, or monetization.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+ROOT = Path("output")
+
+
+def _load_json(path: Path, errors: list[str]) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("expected a JSON object")
+        return value
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        errors.append(f"{path}: {exc}")
+        return {}
+
+
+def _probe_mp4(path: Path) -> tuple[dict[str, Any], list[str]]:
+    errors: list[str] = []
+    if not path.is_file() or path.stat().st_size < 100_000:
+        return {}, [f"Missing or undersized MP4: {path}"]
+    try:
+        raw = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries",
+                "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,duration,avg_frame_rate,pix_fmt,sample_rate,channels",
+                "-of", "json", str(path),
+            ],
+            capture_output=True, text=True, check=True, timeout=30,
+        )
+        payload = json.loads(raw.stdout)
+        streams = payload.get("streams", [])
+        video = next((item for item in streams if item.get("codec_type") == "video"), {})
+        audio = next((item for item in streams if item.get("codec_type") == "audio"), {})
+        duration = float(payload.get("format", {}).get("duration", 0) or 0)
+        video_duration = float(video.get("duration", duration) or 0)
+        audio_duration = float(audio.get("duration", 0) or 0)
+        try:
+            fps = float(Fraction(video.get("avg_frame_rate", "0/1")))
+        except (ValueError, ZeroDivisionError):
+            fps = 0.0
+        details = {
+            "duration_seconds": round(duration, 2),
+            "file_size_bytes": int(payload.get("format", {}).get("size", path.stat().st_size)),
+            "bit_rate_bps": int(payload.get("format", {}).get("bit_rate", 0) or 0),
+            "video": {
+                "codec": video.get("codec_name"),
+                "width": video.get("width"),
+                "height": video.get("height"),
+                "fps": round(fps, 3),
+                "pixel_format": video.get("pix_fmt"),
+                "duration_seconds": round(video_duration, 2),
+            },
+            "audio": {
+                "codec": audio.get("codec_name"),
+                "sample_rate_hz": int(audio.get("sample_rate", 0) or 0),
+                "channels": int(audio.get("channels", 0) or 0),
+                "duration_seconds": round(audio_duration, 2),
+            },
+        }
+        if not video or not audio or duration <= 0:
+            errors.append("MP4 must contain valid video and audio streams.")
+        if abs(video_duration - audio_duration) > 0.5:
+            errors.append("Video and audio stream durations differ by more than 0.5 seconds.")
+        return details, errors
+    except (subprocess.SubprocessError, OSError, ValueError, json.JSONDecodeError) as exc:
+        return {}, [f"ffprobe could not inspect the MP4: {exc}"]
+
+
+def _measure_loudness(path: Path) -> tuple[dict[str, float], str | None]:
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-i", str(path), "-map", "0:a:0",
+                "-af", "ebur128=peak=true", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, check=True, timeout=90,
+        )
+        integrated = re.findall(r"I:\\s*(-?\\d+(?:\\.\\d+)?) LUFS", result.stderr)
+        true_peak = re.findall(r"Peak:\\s*(-?\\d+(?:\\.\\d+)?) dBFS", result.stderr)
+        if not integrated or not true_peak:
+            return {}, "FFmpeg did not return integrated loudness and true-peak measurements."
+        return {
+            "integrated_lufs": round(float(integrated[-1]), 1),
+            "true_peak_dbfs": round(float(true_peak[-1]), 1),
+        }, None
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        return {}, f"Audio loudness analysis failed: {exc}"
+
+
+def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
+    scenes = script.get("scenes")
+    if not isinstance(scenes, list) or len(scenes) not in {2, 4, 7}:
+        return False, "Storyboard must contain 2, 4, or 7 complete scenes."
+    all_queries: list[str] = []
+    for index, scene in enumerate(scenes, start=1):
+        narration = str(scene.get("narration", "")).strip()
+        caption = str(scene.get("caption", "")).strip()
+        shots = scene.get("shots")
+        if not narration or not caption or not isinstance(shots, list) or len(shots) != 2:
+            return False, f"Scene {index} is missing narration/caption or its two planned visual beats."
+        queries = [str(shot.get("search_query", "")).strip().lower() for shot in shots]
+        if not all(queries) or queries[0] == queries[1]:
+            return False, f"Scene {index} needs two different, specific visual searches."
+        all_queries.extend(queries)
+    captions = [str(scene.get("caption", "")).strip().lower() for scene in scenes]
+    if len(set(captions)) != len(captions):
+        return False, "Scene headings repeat; the story needs distinct chapter beats."
+    words = len(re.findall(r"\\b[\\w’'-]+\\b", " ".join(
+        str(scene.get("narration", "")) for scene in scenes
+    )))
+    if words < 60:
+        return False, f"Narration is too short to support a developed explainer ({words} words)."
+    return True, f"{len(scenes)} scenes, {words} narration words and two distinct visual briefs per scene."
+
+
+def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
+    errors: list[str] = []
+    checks: list[dict[str, Any]] = []
+
+    def record(name: str, passed: bool, detail: str) -> None:
+        checks.append({"name": name, "passed": bool(passed), "detail": str(detail)})
+
+    required = [
+        "beyond_tomorrow_short.mp4", "script.json", "video_metadata.json",
+        "asset_credits.json", "asset_credits.txt", "thumbnail.jpg",
+        "visual_contact_sheet.jpg", "visual_coverage_report.json",
+        "visual_diversity_report.json", "visual_semantic_qa_report.json",
+        "remotion_timeline.json",
+    ]
+    missing = [name for name in required if not (output_dir / name).is_file()
+               or (output_dir / name).stat().st_size == 0]
+    record("required_review_package", not missing, "All required files are present." if not missing
+           else "Missing: " + ", ".join(missing))
+
+    script = _load_json(output_dir / "script.json", errors)
+    metadata = _load_json(output_dir / "video_metadata.json", errors)
+    diversity = _load_json(output_dir / "visual_diversity_report.json", errors)
+    semantic = _load_json(output_dir / "visual_semantic_qa_report.json", errors)
+    timeline = _load_json(output_dir / "remotion_timeline.json", errors)
+
+    script_ok, script_detail = validate_script_structure(script)
+    record("editorial_story_structure", script_ok, script_detail)
+
+    sources = script.get("research_sources", [])
+    try:
+        from research_evidence import approve_research_package
+        source_urls, research_mode = approve_research_package(sources)
+    except Exception as exc:
+        source_urls, research_mode = [], f"Research validation error: {exc}"
+    record("source_evidence", bool(source_urls),
+           f"{len(source_urls)} approved source links; mode={research_mode}." if source_urls
+           else "No approved evidence package; check primary and independent sources.")
+
+    mp4 = output_dir / "beyond_tomorrow_short.mp4"
+    media, media_errors = _probe_mp4(mp4)
+    errors.extend(media_errors)
+    video = media.get("video", {})
+    audio = media.get("audio", {})
+    format_ok = (
+        video.get("codec") == "h264" and video.get("width") == 1080
+        and video.get("height") == 1920 and abs(float(video.get("fps", 0)) - 30) < 0.01
+        and video.get("pixel_format") == "yuv420p"
+        and audio.get("codec") == "aac" and audio.get("sample_rate_hz") == 48000
+        and audio.get("channels") == 2
+    )
+    duration_ok = 12 <= float(media.get("duration_seconds", 0)) <= 75
+    record("video_format_and_duration", format_ok and duration_ok,
+           f"{media.get('duration_seconds', 0)}s; {video.get('width')}x{video.get('height')} "
+           f"at {video.get('fps')} fps; {video.get('codec')}; audio {audio.get('codec')} "
+           f"{audio.get('sample_rate_hz')} Hz/{audio.get('channels')}ch.")
+    
+    loudness, loudness_error = _measure_loudness(mp4) if mp4.is_file() else ({}, "Video is missing.")
+    loudness_ok = (
+        not loudness_error and -19.5 <= loudness.get("integrated_lufs", -99) <= -16.5
+        and loudness.get("true_peak_dbfs", 99) <= -1.0
+    )
+    record("audio_loudness", loudness_ok,
+           f"{loudness}" if not loudness_error else loudness_error)
+    if loudness_error:
+        errors.append(loudness_error)
+
+    thumbnail_ok = False
+    thumbnail_detail = "Thumbnail is missing or unreadable."
+    try:
+        with Image.open(output_dir / "thumbnail.jpg") as image:
+            image.verify()
+        with Image.open(output_dir / "thumbnail.jpg") as image:
+            thumbnail_ok = image.size == (1280, 720)
+            thumbnail_detail = f"{image.width}x{image.height}; expected 1280x720."
+    except (OSError, ValueError) as exc:
+        thumbnail_detail = str(exc)
+    record("thumbnail_file", thumbnail_ok, thumbnail_detail)
+
+    timeline_scenes = timeline.get("scenes", [])
+    visual_names = [
+        str(shot.get("asset", "")) for scene in timeline_scenes
+        for shot in scene.get("shots", []) if isinstance(shot, dict)
+    ]
+    visual_paths_ok = (
+        len(visual_names) > 0 and len(set(visual_names)) == len(visual_names)
+        and all(name.startswith("assets/") and (output_dir / name).is_file() for name in visual_names)
+        and len(timeline_scenes) == len(script.get("scenes", []))
+    )
+    record("visual_inventory", visual_paths_ok,
+           f"{len(visual_names)} unique files in {len(timeline_scenes)} timeline scenes.")
+
+    credits = []
+    try:
+        raw_credits = json.loads((output_dir / "asset_credits.json").read_text(encoding="utf-8"))
+        credits = raw_credits if isinstance(raw_credits, list) else []
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append(f"Asset credits could not be read: {exc}")
+    credit_names = [str(item.get("filename", "")) for item in credits if isinstance(item, dict)]
+    credits_ok = bool(visual_names) and all(credit_names.count(Path(name).name) == 1 for name in visual_names)
+    record("item_level_asset_credits", credits_ok,
+           f"{len(visual_names)} selected visuals; {len(credits)} credit records.")
+
+    diversity_ok = diversity.get("passed") is True
+    semantic_ok = semantic.get("passed") is True
+    record("visual_diversity_report", diversity_ok, "Passed." if diversity_ok else "Missing or failed.")
+    record("visual_semantic_source_report", semantic_ok, "Passed." if semantic_ok else "Missing or failed.")
+
+    scenes = script.get("scenes", [])
+    assets_dir = output_dir / "assets"
+    expected_srt = [f"subtitles_{index:02}.srt" for index in range(1, len(scenes) + 1)]
+    actual_srt = sorted(path.name for path in assets_dir.glob("subtitles_*.srt"))
+    captions_ok = expected_srt == actual_srt
+    subtitle_errors: list[str] = []
+    if captions_ok:
+        try:
+            from render_video import validate_subtitle_content
+            for index, name in enumerate(expected_srt):
+                text = (assets_dir / name).read_text(encoding="utf-8")
+                error = validate_subtitle_content(text, str(scenes[index].get("narration", "")))
+                if error:
+                    subtitle_errors.append(f"{name}: {error}")
+        except Exception as exc:
+            subtitle_errors.append(str(exc))
+    captions_ok = captions_ok and not subtitle_errors
+    record("timed_narration_captions", captions_ok,
+           f"{len(actual_srt)} subtitle tracks." if captions_ok else
+           "; ".join(subtitle_errors) or f"Expected {expected_srt}; found {actual_srt}.")
+
+    voice_sources = [
+        str(item.get("source", "")) for item in credits
+        if item.get("type") in {"AI-generated human-style narration", "AI text-to-speech narration"}
+    ]
+    voice_provider = (
+        "Deepgram Aura-2 via Cloudflare Workers AI"
+        if voice_sources and all("Deepgram Aura-2" in item for item in voice_sources)
+        else "Microsoft Edge TTS fallback"
+        if voice_sources and all("Microsoft Edge TTS" in item for item in voice_sources)
+        else "unknown or mixed"
+    )
+    narration_ok = len(voice_sources) == len(scenes) and voice_provider != "unknown or mixed"
+    record("consistent_narration_provider", narration_ok,
+           f"{len(voice_sources)} tracks; {voice_provider}.")
+
+    brand_profile = {}
+    try:
+        brand_profile = json.loads(Path("branding/canva_brand_reference.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pass
+    canva_config = {
+        "brand_kit_id": brand_profile.get("brand_kit_id"),
+        "thumbnail_renderer": "local Pillow renderer using stored Beyond Tomorrow palette",
+        "canva_design_export_integrated": False,
+        "exact_logo_bundled_in_repository": bool(brand_profile.get("logo_available_in_repository", False)),
+        "note": "Canva OAuth is reachable, but the current Worker has no confirmed design/export API route. The thumbnail is not rendered/exported by Canva.",
+    }
+
+    failed = [item["name"] for item in checks if not item["passed"]]
+    if errors:
+        failed.extend(f"diagnostic: {item}" for item in errors)
+    passed = not failed
+    narration_words = len(re.findall(r"\\b[\\w’'-]+\\b", " ".join(
+        str(scene.get("narration", "")) for scene in scenes
+    )))
+    report = {
+        "schema_version": 1,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "channel": "Beyond Tomorrow",
+        "video_title": metadata.get("title", script.get("title", "")),
+        "topic": script.get("selected_topic", metadata.get("selected_topic", "")),
+        "automated_checks_passed": passed,
+        "release_state": "ready_for_human_review" if passed else "blocked",
+        "machine_checks": checks,
+        "machine_check_failures": failed,
+        "production_summary": {
+            "duration_seconds": media.get("duration_seconds"),
+            "scene_count": len(scenes),
+            "narration_word_count": narration_words,
+            "research_source_count": len(source_urls),
+            "visual_clip_count": sum(Path(name).suffix.lower() in {".mp4", ".mov", ".m4v"} for name in visual_names),
+            "still_count": sum(Path(name).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"} for name in visual_names),
+            "unique_visual_count": len(set(visual_names)),
+            "asset_credit_count": len(credits),
+            "narration_provider": voice_provider,
+            "audio_loudness": loudness,
+            "video_streams": media,
+        },
+        "canva": canva_config,
+        "human_review": {
+            "required": True,
+            "status": "not_reviewed",
+            "checklist": [
+                "Watch the complete MP4, not only the contact sheet.",
+                "Confirm every shot accurately illustrates its narration and no AI or stock scene is misleading.",
+                "Verify every factual claim, publication date, caveat and source link.",
+                "Inspect mobile readability, captions, transitions, voice quality and music balance.",
+                "Check every asset's commercial-use licence and any attribution obligations, including AI voice and music terms.",
+                "Confirm title, description, thumbnail and synthetic-media disclosure are accurate.",
+                "Confirm this episode contributes distinct educational value and is not a repetitive, interchangeable template.",
+            ],
+        },
+        "youtube_partner_program": {
+            "assessment": "not_assessed",
+            "reason": "YouTube reviews channel-level eligibility and originality. Automated render checks cannot predict or guarantee YPP approval or earnings.",
+        },
+    }
+    return report
+
+
+def main() -> None:
+    report = build_readiness_report()
+    ROOT.mkdir(parents=True, exist_ok=True)
+    target = ROOT / "youtube_readiness_report.json"
+    target.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Automated readiness report: {report['release_state']}")
+    print(f"Machine checks: {sum(item['passed'] for item in report['machine_checks'])}/{len(report['machine_checks'])} passed.")
+    print(f"Human review: {report['human_review']['status']} (mandatory before YouTube upload).")
+    print("YouTube Partner Program suitability: not assessed.")
+    if not report["automated_checks_passed"]:
+        raise SystemExit("Automated YouTube package preflight failed: " + "; ".join(report["machine_check_failures"]))
+
+
+if __name__ == "__main__":
+    main()
