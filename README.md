@@ -69,14 +69,16 @@ One-time setup:
 4. Create an OAuth client of type **Desktop app** and download its JSON file.
 5. Save it in the repository working folder as `client_secret.json`, then run `python authorize_youtube.py --client-secrets client_secret.json --output youtube_token.json`.
 6. Complete Google's consent screen using the Google account that owns or manages the intended YouTube channel. The script prints the channel names and IDs visible to that account. Confirm the exact Beyond Tomorrow channel.
-7. In GitHub repository Settings → Secrets and variables → Actions, add:
+7. In GitHub repository Settings → Environments, create the protected environment `youtube-publish` (see the upload approval setup below), then add these as **environment secrets** there:
    - `YOUTUBE_CLIENT_SECRETS_JSON` — complete contents of the downloaded OAuth client JSON.
    - `YOUTUBE_TOKEN_JSON` — complete contents of `youtube_token.json`.
    - `YOUTUBE_CHANNEL_ID` — exact channel ID printed by the authorization script.
 
 Never upload these JSON files to the repository, paste them into issues, or share them in chat. The uploader fails closed if `YOUTUBE_CHANNEL_ID` is missing or does not match the authenticated account's visible channels.
 
-The upload workflow currently runs separately from video generation. It loads the generated `video_metadata.json` and `thumbnail.jpg`, uploads the title, description, tags and video, then attempts to set the custom thumbnail. The video is initially Private or Unlisted. A future approval-gated release job can make the generated recommendation/preview actionable without removing the human approval requirement.
+The upload workflow loads the generated `video_metadata.json` and `thumbnail.jpg`, uploads the title, description, tags and video, then attempts to set the custom thumbnail. Its job references the protected `youtube-publish` environment, so GitHub waits for a required reviewer before exposing the environment secrets or continuing. The automated post-generation recommendation and approval card will be wired into the production run as the next workflow change.
+
+Create the protected environment in GitHub: Repository Settings → Environments → New environment → enter `youtube-publish`. Under deployment protection rules, select **Required reviewers** and add your GitHub account. Leave **Prevent self-review** disabled if you are the only person who will trigger and approve the release; otherwise add a second reviewer and enable it. Keep the environment public-repository protection rules active. Add the three YouTube secrets to this environment, not to workflow files or commits.
 
 The Analytics permission enables an evidence-based feedback loop; it does not itself confer monetization eligibility. Channel analytics and YPP requirements must be evaluated separately.
 
