@@ -723,6 +723,7 @@ class VisualSearchTests(unittest.TestCase):
                         "source_url": f"https://images.nasa.gov/details/{filename}",
                         "notes": "NASA source image.",
                     })
+        credits.extend(self._motion_credits(scenes))
         report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(
