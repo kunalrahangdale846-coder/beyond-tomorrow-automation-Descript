@@ -110,7 +110,7 @@ jobs:
 
       - name: Check Python syntax and research fallback
         run: |
-          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
@@ -257,7 +257,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: python -u render_video.py
 
-      - name: Attach Canva brand and editable-design handoff
+      - name: Write Canva brand-reference metadata (not a Canva design export)
         if: success() && github.event_name != 'pull_request'
         run: python -u scripts/write_canva_brand_handoff.py
 
@@ -672,6 +672,11 @@ jobs:
           print('Review package passed. Nothing has been uploaded to YouTube.')
           PY
 
+      - name: Build independent YouTube readiness report
+        if: success() && github.event_name != 'pull_request'
+        timeout-minutes: 4
+        run: python -u youtube_readiness.py
+
       - name: Upload failed render package for diagnosis
         if: failure() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
@@ -699,6 +704,7 @@ jobs:
             output/script.json
             output/video_metadata.json
             output/canva_branding_handoff.json
+            output/youtube_readiness_report.json
             output/asset_credits.txt
             output/asset_credits.json
             output/thumbnail.jpg
