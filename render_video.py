@@ -1374,7 +1374,7 @@ def cinematic_image_prompt(prompt: str) -> str:
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a high-quality 2K portrait still with Gemini 3 Pro Image (Nano Banana Pro)."""
-    global _AI_DISABLED_REASON, _AI_IMAGE_ATTEMPTS
+    global _AI_DISABLED_REASON, _AI_IMAGE_ATTEMPTS, _VISION_DISABLED_REASON
     if not ENABLE_AI_IMAGES or not ENABLE_NANO_BANANA or not AI_KEY or _AI_DISABLED_REASON:
         return None
 
