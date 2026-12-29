@@ -937,8 +937,9 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                         f"{item.get('imageHeight') or item.get('webformatHeight')}."
                     ),
                 }
-                if not is_verified_pixabay_credit(credit):
-                    raise ValueError("Pixabay image lacks a verified item page, creator or licence.")
+                validation_error = pixabay_credit_validation_error(credit)
+                if validation_error:
+                    raise ValueError(f"Pixabay image attribution rejected: {validation_error}.")
                 add_credit(
                     credit["type"], credit["filename"], credit["source"],
                     credit["creator"], credit["license"], credit["source_url"], credit["notes"],
@@ -1443,6 +1444,19 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return path
     except Exception as exc:
         _AI_DISABLED_REASON = str(exc)[:300]
+        detail = str(exc).lower()
+        if _http_status_code(exc) == 429 or any(term in detail for term in (
+            "resource_exhausted", "quota exceeded", "daily quota", "rate limit",
+            "too many requests", "requests per day",
+        )):
+            _VISION_DISABLED_REASON = (
+                "Gemini API quota/rate limit exhausted during Nano Banana image generation; "
+                "using conservative source-metadata plus local image-quality review for the rest of this run."
+            )
+            print(
+                "GEMINI QUOTA CIRCUIT BREAKER: skipping further Gemini vision requests this render.",
+                flush=True,
+            )
         path.unlink(missing_ok=True)
         print(
             f"Nano Banana Pro image generation unavailable for this run: {_AI_DISABLED_REASON}. "
@@ -1915,6 +1929,19 @@ def is_semiconductor_topic(topic: str) -> bool:
     ))
 
 
+def is_brain_computer_interface_topic(topic: str | None = None) -> bool:
+    """Recognize brain-computer-interface / neural implant stories without matching generic AI."""
+    value = str(_CURRENT_TOPIC if topic is None else topic).lower()
+    has_brain_target = any(term in value for term in (
+        "brain", "cerebral", "cortex", "cortical", "neural", "neuro",
+    ))
+    has_interface_technology = any(term in value for term in (
+        "brain-computer", "brain computer", "interface", "bci", "electrode",
+        "implant", "neurotechnology", "computer", "ai",
+    ))
+    return has_brain_target and has_interface_technology
+
+
 def visual_query_variants(shot: dict) -> list[str]:
     """Turn scene-specific language into compact, subject-faithful stock-footage searches."""
     raw = str(shot.get("search_query", "")).strip()
@@ -1933,6 +1960,12 @@ def visual_query_variants(shot: dict) -> list[str]:
     lower = clean.lower()
     raw_lower = raw.lower()
     candidates: list[str] = [clean]
+    if is_brain_computer_interface_topic():
+        candidates.extend([
+            "brain computer interface neural implant",
+            "cortical electrode array neuroscience",
+            "brain computer interface research laboratory",
+        ])
     if any(term in lower for term in ("black hole", "black holes", "blackhole")):
         candidates.extend([
             "M87 Event Horizon Telescope black hole image",
@@ -3457,34 +3490,51 @@ def iss_curated_archive_video(source_id: str, scene_no: int, shot_no: int) -> Pa
 
 
 
-def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
-    """Require a real Pixabay item page, creator and licence before local QA can trust the asset."""
+def pixabay_credit_validation_error(credit: dict[str, str]) -> str | None:
+    """Explain which required part of an official Pixabay item attribution is missing."""
     kind = str(credit.get("type", "")).strip().lower()
     source = str(credit.get("source", "")).strip().lower()
     creator = str(credit.get("creator", "")).strip()
     license_text = str(credit.get("license", "")).strip().lower()
     source_url = str(credit.get("source_url", "")).strip()
+    if source != "pixabay":
+        return "source is not Pixabay"
+    if kind not in {"pixabay stock video", "pixabay stock image"}:
+        return f"unsupported asset type {kind!r}"
+    if not creator or creator.lower() in {
+        "unknown", "unknown contributor", "pixabay contributor",
+        "creator not identified", "anonymous",
+    }:
+        return "creator is missing or unidentified"
+    if "pixabay content license" not in license_text:
+        return "Pixabay Content License attribution is missing"
     parsed = urlparse(source_url)
     if (
-        source != "pixabay"
-        or kind not in {"pixabay stock video", "pixabay stock image"}
-        or not creator
-        or creator.lower() in {
-            "unknown", "unknown contributor", "pixabay contributor",
-            "creator not identified", "anonymous",
-        }
-        or "pixabay content license" not in license_text
-        or parsed.scheme != "https"
+        parsed.scheme != "https"
         or parsed.netloc.lower() not in {"pixabay.com", "www.pixabay.com"}
         or parsed.query
         or parsed.fragment
     ):
-        return False
-
+        return "source URL is not a canonical HTTPS Pixabay item page"
     path = parsed.path.lower()
     if kind == "pixabay stock video":
-        return re.fullmatch(r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\d+/?", path) is not None
-    return re.fullmatch(r"/photos/[a-z0-9][a-z0-9-]*-\d+/?", path) is not None
+        valid_item_path = re.fullmatch(
+            r"/videos/(?:[a-z0-9][a-z0-9-]*-)?\\d+/?", path
+        ) is not None
+    else:
+        # The API may return a slugged item URL or a numeric-only canonical item
+        # path. Neither form accepts search/category URLs.
+        valid_item_path = re.fullmatch(
+            r"/photos/(?:[a-z0-9][a-z0-9-]*-)?\\d+/?", path
+        ) is not None
+    if not valid_item_path:
+        return "source URL does not identify a specific Pixabay image/video item"
+    return None
+
+
+def is_verified_pixabay_credit(credit: dict[str, str]) -> bool:
+    """Require a real Pixabay item page, creator and licence before local QA can trust the asset."""
+    return pixabay_credit_validation_error(credit) is None
 
 
 def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
@@ -3521,7 +3571,31 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
             "fabrication", "processing", "precision", "chip", "packaging",
         })
     metadata_tokens = set(re.findall(r"[a-z0-9]+", metadata))
-    return len(query_tokens & metadata_tokens)
+    overlap = len(query_tokens & metadata_tokens)
+
+    # BCI sources use varied language: "cortical microelectrode array" may
+    # describe the same subject as "brain-computer interface". Require both
+    # an anatomical target and a specific interface/recording technology.
+    if (
+        is_brain_computer_interface_topic()
+        or any(term in query_text.lower() for term in (
+            "brain computer interface", "brain-computer interface",
+            "neural electrode", "cortical electrode", "neural implant",
+        ))
+    ):
+        anatomy_terms = {
+            "brain", "cerebral", "cortex", "cortical", "neural", "neuron",
+            "neurons", "neuro", "intracortical", "nervous",
+        }
+        interface_terms = {
+            "interface", "interfaces", "computer", "electrode", "electrodes",
+            "microelectrode", "microelectrodes", "implant", "implants", "probe",
+            "probes", "array", "arrays", "decoding", "neuroprosthetic",
+            "neuroprosthetics", "electrophysiology", "electroencephalography", "bci",
+        }
+        if metadata_tokens & anatomy_terms and metadata_tokens & interface_terms:
+            overlap = max(overlap, 3)
+    return overlap
 
 
 def local_visual_quality_score(frames: list[Image.Image]) -> float:
@@ -3605,7 +3679,9 @@ def local_source_visual_gate(
     # Pixabay's tag score has already required at least two concrete query terms.
     # The local gate additionally verifies the item page, named creator, licence,
     # four sampled frames, image quality and a two-term match to the shot/context brief.
-    minimum_relevance = 2 if shot.get("visual_role") == "contextual_semiconductor_broll" else 3
+    minimum_relevance = 2 if shot.get("visual_role") in {
+        "contextual_semiconductor_broll", "contextual_bci_broll"
+    } else 3
     accepted = relevance >= minimum_relevance and quality >= 0.68
     print(
         f"LOCAL SOURCE QA scene {scene_no} shot {shot_no}: "
@@ -4811,6 +4887,48 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                     return path, "video"
                 print(f"Rejected externally sourced video after frame inspection: {path.name}", flush=True)
                 discard_visual(path)
+
+    # Use clearly disclosed generic BCI/neuroscience footage when exact device
+    # imagery is not indexed. Require both a neural/anatomical and interface/
+    # electrode metadata match when Gemini's visual reviewer is unavailable.
+    if is_brain_computer_interface_topic():
+        contextual_queries = [
+            "brain computer interface research laboratory",
+            "cortical electrode array neuroscience laboratory",
+            "neural probe brain research",
+            "brain computer interface neural signal decoding",
+        ]
+        for context_query in contextual_queries:
+            context_shot = {
+                **shot,
+                "narration": (
+                    "Contextual brain-computer-interface research footage showing "
+                    "neuroscience equipment, neural electrodes or interface research; "
+                    "not the exact company, device, patient or trial."
+                ),
+                "search_query": context_query,
+                "visual_prompt": (
+                    "Context-only licensed B-roll of brain-computer-interface or neural "
+                    "electrode research. Do not imply this is a specific company's device, "
+                    "patient, clinical trial or measured outcome."
+                ),
+                "visual_role": "contextual_bci_broll",
+            }
+            candidate = pixabay_video(context_query, scene_no, shot_no, context_only=True)
+            if candidate:
+                if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
+                    shot["visual_role"] = "contextual_bci_broll"
+                    print(
+                        f"CONTEXTUAL BCI MOTION PASS scene {scene_no} shot {shot_no}: "
+                        f"{candidate.name} | query={context_query}",
+                        flush=True,
+                    )
+                    return candidate, "video"
+                print(
+                    f"Rejected contextual BCI clip after four-frame review: {candidate.name}",
+                    flush=True,
+                )
+                discard_visual(candidate)
 
     # When exact HBM product footage is not indexed, use clearly disclosed and
     # item-licensed semiconductor-industry context clips. The scene direction is
