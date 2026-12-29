@@ -101,3 +101,12 @@ The production workflow must generate seven consistent narration tracks, seven s
 ## New editing engine
 
 The main edit now runs in Remotion 4 using a React-based timeline composition. FFmpeg remains for media preparation, audio utilities and diagnostics. The composition uses animated scene typography, two distinct source shots per scene, caption cues and layered soundtrack. Remotion's free licence is for individuals and teams of up to three; review the current licence for your use case before commercial production.
+
+
+## Production AI provider profile (budget-capped)
+
+The production workflow now uses the Gemini Developer API key when `GEMINI_API_KEY` is present: topic/script generation and Gemini visual review are enabled, and Nano Banana is available as a fallback for up to **2 generated images per run**. The image cap can be changed with the repository Actions variable `AI_IMAGE_MAX_PER_RUN` (0–4). The repository variables `ENABLE_NANO_BANANA` and `ENABLE_AI_IMAGES` can be set to `false` to disable image generation; they default to enabled only when the Gemini key exists. A consumer Gemini subscription alone does not provide Gemini Developer API quota or billing.
+
+When both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets are present, Cloudflare Deepgram Aura-2 narration and Whisper subtitle timing are enabled, with Microsoft Edge TTS and local sentence timing as fallbacks. If the Workers AI quota is exhausted, the provider breaker switches to fallback instead of repeatedly retrying. Cloudflare FLUX image generation remains opt-in using `ENABLE_CLOUDFLARE_IMAGES=true`, because FLUX, Aura-2 and Whisper share the account's Workers AI allocation. Gemini Omni video generation also remains opt-in using `ENABLE_AI_VIDEO=true` and is limited by `AI_VIDEO_MAX_CLIPS` (default 1).
+
+The upload workflow accepts only **Private** or **Unlisted**. Review the rendered video, the contact sheet, the source credits, the visual QA reports, the title/description and the thumbnail first; change the video's visibility to Public manually in YouTube Studio only after that review. These engineering gates improve consistency but cannot guarantee YouTube Partner Program acceptance or monetization.
