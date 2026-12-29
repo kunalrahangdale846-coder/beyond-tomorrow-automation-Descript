@@ -1547,6 +1547,39 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(client.models.calls, 1)
 
 
+    def test_visual_qa_rejects_relevant_but_soft_low_quality_image(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival image",
+            "filename": "soft.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA",
+            "license": "Public domain",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-EVA.jpg",
+            "notes": "NASA astronaut performing an EVA outside the ISS.",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "soft.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+
+            class FakeModels:
+                def generate_content(self, **kwargs):
+                    return Mock(text=json.dumps({
+                        "relevant": True, "score": 0.94, "visual_quality": 0.60,
+                        "depicted": "ISS astronaut EVA", "reason": "direct match",
+                        "quality_reason": "slightly soft, low-detail image",
+                    }))
+
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", Mock(models=FakeModels())),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video.CREDITS", [credit]),
+            ):
+                accepted = visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+        self.assertFalse(accepted)
+
     def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
         credit = {
             "type": "Wikimedia Commons NASA ISS archival image",
