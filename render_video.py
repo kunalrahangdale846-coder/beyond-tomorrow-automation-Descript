@@ -24,6 +24,7 @@ from google.genai import types
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+from visual_semantic_qa import pixabay_hbm_candidate_allowed
 
 
 class AIProviderUnavailable(RuntimeError):
@@ -699,6 +700,11 @@ def pixabay_video(
             if not video_id or video_id in _PIXABAY_VIDEO_IDS_USED:
                 continue
             tags = str(item.get("tags") or "").strip()
+            page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
+            if not pixabay_hbm_candidate_allowed(
+                query, tags, page_url, kind="video", hbm_topic=is_hbm4e_topic(_CURRENT_TOPIC)
+            ):
+                continue
             tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
             score = len(query_terms & tag_tokens)
             subject_score = pixabay_subject_match_score(query, tags)
@@ -754,7 +760,6 @@ def pixabay_video(
             if not pixabay_creator_is_allowed(creator, _PIXABAY_CREATOR_COUNTS):
                 print(f"Pixabay candidate skipped: creator quota reached or attribution missing ({creator or 'unknown'}).", flush=True)
                 continue
-            page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
             if not is_verified_pixabay_credit({
                 "type": "Pixabay stock video",
                 "source": "Pixabay",
@@ -875,6 +880,11 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             if not image_id or image_id in _PIXABAY_IMAGE_IDS_USED:
                 continue
             tags = str(item.get("tags", ""))
+            page_url = str(item.get("pageURL") or "").strip()
+            if not pixabay_hbm_candidate_allowed(
+                query, tags, page_url, kind="image", hbm_topic=is_hbm4e_topic(_CURRENT_TOPIC)
+            ):
+                continue
             relevance = pixabay_tag_match_score(query, tags)
             width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
             height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
@@ -909,7 +919,6 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     raise ValueError("Converted Pixabay image is unexpectedly small.")
                 image_id = str(item.get("id", "")).strip()
                 creator = str(item.get("user") or "").strip()
-                page_url = str(item.get("pageURL") or "").strip()
                 credit = {
                     "type": "Pixabay stock image",
                     "filename": target.name,

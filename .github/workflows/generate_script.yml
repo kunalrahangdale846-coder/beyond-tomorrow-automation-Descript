@@ -572,7 +572,7 @@ jobs:
           # Reject unrelated stock footage, repeated provider IDs, and a single creator
           # dominating the visual package before checking frame-level diversity.
           from visual_semantic_qa import validate_visual_semantic_delivery, write_visual_semantic_report
-          semantic = validate_visual_semantic_delivery(timeline_scenes, credits)
+          semantic = validate_visual_semantic_delivery(timeline_scenes, credits, topic=topic)
           write_visual_semantic_report(semantic, Path('output/visual_semantic_qa_report.json'))
           if not semantic.get('passed'):
               raise SystemExit('Visual semantic/source diversity gate failed: ' + '; '.join(semantic.get('errors', [])))

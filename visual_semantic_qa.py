@@ -1,8 +1,9 @@
 """Semantic and source-diversity gates for delivered visual assets.
 
-This gate uses provider-supplied tags and source identity, not filename variety.
-It is deliberately conservative for stock footage: unrelated generic B-roll must
-not be allowed through just because the search query that found it was relevant.
+HBM stories require explicit memory-family evidence in provider tags. Generic
+processor, PCB, factory or electronics footage is not treated as HBM footage.
+For still images, the descriptive item-page URL is cross-checked as a second
+independent signal because stock tags can be noisy or contradictory.
 """
 from __future__ import annotations
 
@@ -11,19 +12,22 @@ import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 PIXABAY_VIDEO_ID = re.compile(r"/videos/id-(\d+)")
+PIXABAY_IMAGE_ID = re.compile(r"/photos/[^?#]*?-(\d+)(?:/|$)")
 TOKEN = re.compile(r"[a-z0-9]+")
-
-# Terms that identify the actual subject matter for semiconductor/AI-memory
-# visuals. Broad production words such as factory, machine, manufacturing,
-# worker, metal, or technology are intentionally excluded.
-SUBJECT_TERMS = {
-    "hbm", "hbm4", "hbm4e", "dram", "memory", "semiconductor", "wafer",
-    "silicon", "chip", "microchip", "processor", "cpu", "accelerator",
-    "microelectronics", "integrated", "circuit", "circuitry", "motherboard",
-    "pcb", "die", "packaging", "package", "transistor", "chipset",
+HBM_MEMORY_TERMS = {"hbm", "hbm4", "hbm4e", "dram", "memory", "ram", "dimm"}
+HBM_BAD_IMAGE_SLUG_TERMS = {
+    "gift", "gifts", "present", "presents", "christmas", "holiday", "ornament",
+    "celebration", "wedding", "cake", "food", "fruit", "flower", "flowers",
+    "telescope", "observatory", "astronomy", "spacesuit", "galaxy", "nebula",
+    "gyroscope", "gimbal", "rotor", "aircraft", "car", "vehicle", "portrait",
+}
+SEMICONDUCTOR_TERMS = {
+    "chip", "microchip", "processor", "cpu", "semiconductor", "silicon",
+    "circuit", "circuitry", "pcb", "transistor", "die", "accelerator",
+    "memory", "dram", "wafer", "package", "packaging", "ram", "dimm", "hbm",
 }
 
 
@@ -31,8 +35,45 @@ def _tokens(value: str) -> set[str]:
     return set(TOKEN.findall(value.lower()))
 
 
-def _asset_id(source_url: str) -> str | None:
-    match = PIXABAY_VIDEO_ID.search(urlparse(source_url).path)
+def _slug_tokens(source_url: str) -> set[str]:
+    parts = [part for part in urlparse(source_url).path.split("/") if part]
+    slug = parts[1] if len(parts) >= 2 and parts[0] in {"photos", "videos"} else (parts[-1] if parts else "")
+    slug = unquote(slug).lower()
+    slug = re.sub(r"-?\d+$", "", slug)
+    return _tokens(slug.replace("-", " "))
+
+
+def pixabay_hbm_candidate_allowed(
+    query: str,
+    tags: str,
+    source_url: str,
+    *,
+    kind: str,
+    hbm_topic: bool,
+) -> bool:
+    """Fail closed on HBM stock assets without memory-specific provider evidence."""
+    if not hbm_topic:
+        return True
+
+    tag_terms = _tokens(tags)
+    if not tag_terms.intersection(HBM_MEMORY_TERMS):
+        return False
+
+    if kind == "image":
+        title_terms = _slug_tokens(source_url)
+        # Pixabay image titles are a useful second signal. Generic chip/PCB
+        # images are not specific enough for an HBM story, and unrelated titles
+        # such as gifts/christmas must never pass because tags contain 'memory'.
+        if title_terms.intersection(HBM_BAD_IMAGE_SLUG_TERMS):
+            return False
+        if not title_terms.intersection(HBM_MEMORY_TERMS):
+            return False
+    return True
+
+
+def _asset_id(source_url: str, kind: str) -> str | None:
+    path = urlparse(source_url).path
+    match = PIXABAY_VIDEO_ID.search(path) if kind == "video" else PIXABAY_IMAGE_ID.search(path)
     return match.group(1) if match else None
 
 
@@ -40,12 +81,16 @@ def validate_visual_semantic_delivery(
     timeline_scenes: list[dict[str, Any]],
     credits: list[dict[str, Any]],
     *,
+    topic: str = "",
     max_assets_per_creator: int = 2,
 ) -> dict[str, Any]:
-    """Reject unrelated Pixabay footage, repeated clips, and overused creators."""
+    """Reject irrelevant stock, repeated provider IDs and contributor overuse."""
     result: dict[str, Any] = {
         "passed": False,
+        "topic": topic,
         "checked_pixabay_videos": 0,
+        "checked_pixabay_images": 0,
+        "checked_pixabay_assets": 0,
         "max_assets_per_creator": max_assets_per_creator,
         "errors": [],
         "asset_results": [],
@@ -59,62 +104,69 @@ def validate_visual_semantic_delivery(
     }
     source_ids: dict[str, str] = {}
     creators: Counter[str] = Counter()
+    topic_tokens = _tokens(topic)
+    hbm_topic = bool(topic_tokens.intersection({"hbm", "hbm4", "hbm4e", "dram", "memory"}))
 
     for scene in timeline_scenes:
         scene_no = int(scene.get("scene_no", 0))
         for shot_no, shot in enumerate(scene.get("shots", []), 1):
             asset_name = Path(str(shot.get("asset", ""))).name
             credit = credits_by_name.get(asset_name)
-            if not credit or credit.get("type") != "Pixabay stock video":
+            if not credit or credit.get("type") not in {"Pixabay stock video", "Pixabay stock image"}:
                 continue
 
-            result["checked_pixabay_videos"] += 1
+            asset_kind = "video" if credit.get("type") == "Pixabay stock video" else "image"
+            result["checked_pixabay_assets"] += 1
+            if asset_kind == "video":
+                result["checked_pixabay_videos"] += 1
+            else:
+                result["checked_pixabay_images"] += 1
+
             notes = str(credit.get("notes", ""))
-            tag_match = re.search(r"Pixabay API tags:\s*(.*?)\s*\. Selected rendition:", notes, re.I)
+            tag_match = re.search(r"Pixabay API tags:\s*(.*?)\s*\. (?:Selected rendition|Image dimensions):", notes, re.I)
             tags_text = tag_match.group(1) if tag_match else ""
             query = str(shot.get("search_query", ""))
-            query_subject = _tokens(query) & SUBJECT_TERMS
-            tag_subject = _tokens(tags_text) & SUBJECT_TERMS
-            # Accept a small set of close equivalents (e.g. microchip for chip,
-            # integrated-circuit for circuit) without accepting generic factory B-roll.
-            aliases = {
-                "microchip": "chip", "integrated": "circuit", "circuitry": "circuit",
-                "motherboard": "pcb", "hbm4e": "hbm", "hbm4": "hbm",
-            }
-            query_canonical = {aliases.get(token, token) for token in query_subject}
-            tag_canonical = {aliases.get(token, token) for token in tag_subject}
-            # Semiconductor contributors frequently describe related chip visuals
-            # as CPU, processor, circuit or PCB rather than HBM/DRAM. Accept
-            # those subject equivalents, but never generic factory/welder tags.
-            semiconductor_visual_terms = {
-                "chip", "processor", "cpu", "semiconductor", "silicon", "circuit",
-                "pcb", "transistor", "die", "accelerator", "memory", "dram",
-                "wafer", "packaging", "package",
-            }
-            matched = sorted(tag_canonical & semiconductor_visual_terms)
+            query_terms = _tokens(query)
+            tag_terms = _tokens(tags_text)
+            matched = sorted(query_terms & tag_terms & SEMICONDUCTOR_TERMS)
             errors = []
+
             if not tags_text:
                 errors.append("provider tags missing; semantic relevance cannot be verified")
-            elif query_subject and not matched:
-                errors.append(
-                    "provider tags do not match semiconductor/memory subject matter "
-                    f"(query terms={sorted(query_subject)}, provider terms={sorted(tag_subject)})"
-                )
+            elif hbm_topic and not pixabay_hbm_candidate_allowed(
+                query, tags_text, str(credit.get("source_url", "")),
+                kind=asset_kind, hbm_topic=True,
+            ):
+                if asset_kind == "image" and _slug_tokens(str(credit.get("source_url", ""))).intersection(HBM_BAD_IMAGE_SLUG_TERMS):
+                    errors.append("Pixabay image title contradicts the HBM story subject")
+                elif asset_kind == "image":
+                    errors.append(
+                        "Pixabay still lacks memory-specific evidence in both provider tags and item-page title"
+                    )
+                else:
+                    errors.append(
+                        "Pixabay video lacks explicit HBM/DRAM/memory/RAM/DIMM tags; "
+                        "generic processor/PCB footage is not accepted for this story"
+                    )
+            elif not hbm_topic and not (set(tags_text.lower().split()) & SEMICONDUCTOR_TERMS):
+                errors.append("provider tags do not identify the semiconductor subject")
 
             source_url = str(credit.get("source_url", ""))
-            video_id = _asset_id(source_url)
-            if video_id:
-                if video_id in source_ids:
+            source_id = _asset_id(source_url, asset_kind)
+            source_key = f"{asset_kind}:{source_id}" if source_id else ""
+            if source_id:
+                if source_key in source_ids:
                     result["duplicate_source_ids"].append({
-                        "source_id": video_id,
-                        "first_asset": source_ids[video_id],
+                        "source_id": source_id,
+                        "asset_kind": asset_kind,
+                        "first_asset": source_ids[source_key],
                         "reused_asset": asset_name,
                     })
-                    errors.append(f"Pixabay video source ID {video_id} is reused")
+                    errors.append(f"Pixabay {asset_kind} source ID {source_id} is reused")
                 else:
-                    source_ids[video_id] = asset_name
+                    source_ids[source_key] = asset_name
             else:
-                errors.append("Pixabay video source ID is missing or unrecognized")
+                errors.append(f"Pixabay {asset_kind} source ID is missing or unrecognized")
 
             creator = str(credit.get("creator", "")).strip().lower()
             if creator:
@@ -126,9 +178,11 @@ def validate_visual_semantic_delivery(
                 "scene_no": scene_no,
                 "shot_no": shot_no,
                 "asset": asset_name,
+                "asset_kind": asset_kind,
                 "creator": creator,
-                "source_id": video_id,
+                "source_id": source_id,
                 "matched_subject_terms": matched,
+                "matched_memory_terms": sorted(tag_terms & HBM_MEMORY_TERMS),
                 "passed": not errors,
                 "errors": errors,
             })
@@ -142,7 +196,7 @@ def validate_visual_semantic_delivery(
     result["creator_overuse"] = overused
     for creator, count in overused.items():
         result["errors"].append(
-            f"Creator '{creator}' supplies {count} selected clips; maximum is {max_assets_per_creator}."
+            f"Creator '{creator}' supplies {count} selected clips/images; maximum is {max_assets_per_creator}."
         )
 
     result["passed"] = not result["errors"]

@@ -1,71 +1,126 @@
+
 import unittest
 
-from visual_semantic_qa import validate_visual_semantic_delivery
+from visual_semantic_qa import (
+    pixabay_hbm_candidate_allowed,
+    validate_visual_semantic_delivery,
+)
 
 
 def shot(asset, query):
     return {"asset": "assets/" + asset, "search_query": query}
 
 
-def credit(filename, creator, video_id, tags):
+def credit(filename, creator, source_url, tags, kind="video"):
+    media_type = "Pixabay stock video" if kind == "video" else "Pixabay stock image"
+    note_prefix = "Pixabay API tags: " + tags + ". "
+    note_suffix = "Selected rendition: large; dimensions: 1920x1080; duration: 10s." if kind == "video" else "Image dimensions: 1920x1080."
     return {
-        "type": "Pixabay stock video",
+        "type": media_type,
         "filename": filename,
         "creator": creator,
-        "source_url": f"https://pixabay.com/videos/id-{video_id}/",
-        "notes": f"Pixabay API tags: {tags}. Selected rendition: large; dimensions: 1920x1080; duration: 10s.",
+        "source_url": source_url,
+        "notes": note_prefix + note_suffix,
     }
 
 
 class VisualSemanticQATests(unittest.TestCase):
-    def test_unrelated_welding_footage_is_rejected(self):
-        timeline = [{"scene_no": 1, "shots": [shot(
-            "welding.mp4", "HBM memory stack beside AI accelerator chip package"
-        )]}]
-        credits = [credit(
-            "welding.mp4", "welder", "135849",
-            "welder, welding, steel, metal, sparks, factory, manufacturing, worker"
-        )]
-        report = validate_visual_semantic_delivery(timeline, credits)
-        self.assertFalse(report["passed"])
-        self.assertIn("do not match", report["errors"][0])
+    def test_generic_welding_video_rejected_for_hbm_story(self):
+        self.assertFalse(pixabay_hbm_candidate_allowed(
+            "HBM memory stack DRAM package",
+            "welder, welding, steel, sparks, factory, manufacturing",
+            "https://pixabay.com/videos/id-135849/",
+            kind="video", hbm_topic=True,
+        ))
 
-    def test_relevant_semiconductor_clip_passes(self):
-        timeline = [{"scene_no": 1, "shots": [shot(
-            "chip.mp4", "high bandwidth memory semiconductor package close up"
-        )]}]
-        credits = [credit(
-            "chip.mp4", "chipmaker", "27593",
-            "cpu, processor, electronics, chip, microprocessor, semiconductor, silicon"
-        )]
-        report = validate_visual_semantic_delivery(timeline, credits)
+    def test_generic_processor_broll_rejected_for_hbm_story(self):
+        self.assertFalse(pixabay_hbm_candidate_allowed(
+            "HBM memory stack DRAM package",
+            "CPU, processor, motherboard, microchip, circuit board",
+            "https://pixabay.com/videos/id-18031/",
+            kind="video", hbm_topic=True,
+        ))
+
+    def test_memory_specific_video_tags_pass(self):
+        self.assertTrue(pixabay_hbm_candidate_allowed(
+            "HBM memory stack DRAM package",
+            "HBM, DRAM, memory, silicon, stacked die",
+            "https://pixabay.com/videos/id-18032/",
+            kind="video", hbm_topic=True,
+        ))
+
+    def test_christmas_gifts_photo_blocked_even_with_false_memory_tags(self):
+        self.assertFalse(pixabay_hbm_candidate_allowed(
+            "HBM stacked DRAM memory package hero",
+            "DIMM, RAM, memory, chip, semiconductor, DRAM",
+            "https://pixabay.com/photos/gifts-presents-shiny-christmas-2178635/",
+            kind="image", hbm_topic=True,
+        ))
+
+    def test_generic_cpu_macro_image_without_memory_title_blocked(self):
+        self.assertFalse(pixabay_hbm_candidate_allowed(
+            "HBM memory package fine pin connections",
+            "microchip, chip, semiconductor, processor, silicon, package, pin",
+            "https://pixabay.com/photos/cpu-processor-macro-pen-pin-564771/",
+            kind="image", hbm_topic=True,
+        ))
+
+    def test_ram_page_with_memory_tags_allowed_as_context(self):
+        self.assertTrue(pixabay_hbm_candidate_allowed(
+            "HBM memory chip",
+            "RAM, memory, chip, semiconductor",
+            "https://pixabay.com/photos/tech-ram-gpu-technology-computer-1137487/",
+            kind="image", hbm_topic=True,
+        ))
+
+    def test_non_hbm_topic_keeps_existing_source_search(self):
+        self.assertTrue(pixabay_hbm_candidate_allowed(
+            "robot welding arm",
+            "welding, industrial robot",
+            "https://pixabay.com/videos/id-12345/",
+            kind="video", hbm_topic=False,
+        ))
+
+    def test_final_qa_rejects_irrelevant_christmas_image(self):
+        timeline=[{"scene_no":1,"shots":[shot("gift.jpg","HBM stacked DRAM memory package")]}]
+        credits=[credit("gift.jpg","gift-maker","https://pixabay.com/photos/gifts-presents-shiny-christmas-2178635/","DIMM, RAM, memory, chip, semiconductor, DRAM",kind="image")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["checked_pixabay_images"],1)
+
+    def test_final_qa_rejects_generic_processor_video(self):
+        timeline=[{"scene_no":1,"shots":[shot("cpu.mp4","HBM memory stack DRAM package")]}]
+        credits=[credit("cpu.mp4","cpu-creator","https://pixabay.com/videos/id-18031/","CPU, processor, motherboard, microchip, circuit board")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
+        self.assertFalse(report["passed"])
+
+    def test_final_qa_passes_memory_tagged_pixabay_video(self):
+        timeline=[{"scene_no":1,"shots":[shot("ram.mp4","HBM memory stack DRAM package")]}]
+        credits=[credit("ram.mp4","memory-creator","https://pixabay.com/videos/id-18032/","HBM, DRAM, memory, silicon, stacked die")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
+        self.assertTrue(report["passed"],report["errors"])
+
+    def test_duplicate_image_ids_are_rejected(self):
+        timeline=[{"scene_no":1,"shots":[shot("one.jpg","HBM memory package"),shot("two.jpg","HBM memory package")]}]
+        url="https://pixabay.com/photos/ram-memory-module-10001/"
+        credits=[
+            credit("one.jpg","creator-a",url,"memory, RAM",kind="image"),
+            credit("two.jpg","creator-b",url,"memory, RAM",kind="image"),
+        ]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
+        self.assertFalse(report["passed"])
+        self.assertEqual(len(report["duplicate_source_ids"]),1)
+
+    def test_creator_limit_counts_images_and_videos(self):
+        timeline=[{"scene_no":1,"shots":[shot("one.mp4","HBM memory package"),shot("two.jpg","HBM memory package")]}]
+        credits=[
+            credit("one.mp4","same-creator","https://pixabay.com/videos/id-10001/","HBM, DRAM",kind="video"),
+            credit("two.jpg","same-creator","https://pixabay.com/photos/ram-memory-module-10002/","RAM, DRAM",kind="image"),
+        ]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
         self.assertTrue(report["passed"], report["errors"])
-
-    def test_reused_pixabay_video_id_is_rejected(self):
-        timeline = [{"scene_no": 1, "shots": [
-            shot("one.mp4", "semiconductor chip package"),
-            shot("two.mp4", "semiconductor chip package"),
-        ]}]
-        credits = [
-            credit("one.mp4", "creator-a", "47214", "semiconductor, chip, circuit"),
-            credit("two.mp4", "creator-b", "47214", "semiconductor, chip, circuit"),
-        ]
-        report = validate_visual_semantic_delivery(timeline, credits)
-        self.assertFalse(report["passed"])
-        self.assertTrue(report["duplicate_source_ids"])
-
-    def test_creator_overuse_is_rejected(self):
-        timeline = [{"scene_no": 1, "shots": [
-            shot(f"{i}.mp4", "semiconductor chip package") for i in range(3)
-        ]}]
-        credits = [
-            credit(f"{i}.mp4", "same-creator", str(1000+i), "semiconductor, chip, circuit")
-            for i in range(3)
-        ]
-        report = validate_visual_semantic_delivery(timeline, credits)
-        self.assertFalse(report["passed"])
-        self.assertIn("same-creator", report["creator_overuse"])
+        self.assertEqual(report["checked_pixabay_assets"],2)
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     unittest.main()
