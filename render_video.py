@@ -44,6 +44,7 @@ _AI_VIDEO_ATTEMPTS = 0
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
 _PIXABAY_IMAGE_IDS_USED: set[str] = set()
 _PIXABAY_VIDEO_IDS_USED: set[str] = set()
+_PIXABAY_CREATOR_COUNTS: dict[str, int] = {}
 _NASA_VIDEO_IDS_USED: set[str] = set()
 _PIXABAY_DISABLED_REASON = ""
 _OPENVERSE_DISABLED_REASON = ""
@@ -609,6 +610,35 @@ def relevant_nasa_item(query: str, metadata: dict) -> bool:
     return title_matches >= 2 or relevance_score(query, metadata) >= 2
 
 
+PIXABAY_SUBJECT_TERMS = {
+    "hbm", "hbm4", "hbm4e", "dram", "memory", "semiconductor", "wafer",
+    "silicon", "chip", "microchip", "processor", "cpu", "accelerator",
+    "microelectronics", "integrated", "circuit", "circuitry", "motherboard",
+    "pcb", "die", "packaging", "package", "transistor", "chipset",
+}
+PIXABAY_SUBJECT_ALIASES = {
+    "microchip": "chip", "integrated": "circuit", "circuitry": "circuit",
+    "motherboard": "pcb", "hbm4e": "hbm", "hbm4": "hbm",
+}
+
+
+def pixabay_subject_match_score(query: str, tags: str) -> int:
+    """Count matches on concrete semiconductor/memory subject terms only."""
+    query_terms = set(re.findall(r"[a-z0-9]+", query.lower())) & PIXABAY_SUBJECT_TERMS
+    tag_terms = set(re.findall(r"[a-z0-9]+", tags.lower())) & PIXABAY_SUBJECT_TERMS
+    query_terms = {PIXABAY_SUBJECT_ALIASES.get(x, x) for x in query_terms}
+    tag_terms = {PIXABAY_SUBJECT_ALIASES.get(x, x) for x in tag_terms}
+    return len(query_terms & tag_terms)
+
+
+def pixabay_creator_is_allowed(
+    creator: str, counts: dict[str, int] | None = None, max_assets: int = 2
+) -> bool:
+    """Prevent one stock contributor from dominating a single film."""
+    normalized = creator.strip().lower()
+    return bool(normalized) and (counts or {}).get(normalized, 0) < max_assets
+
+
 def _http_status_code(exc: Exception) -> int | None:
     response = getattr(exc, "response", None)
     try:
@@ -662,7 +692,10 @@ def pixabay_video(
             tags = str(item.get("tags") or "").strip()
             tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
             score = len(query_terms & tag_tokens)
-            if score < 2:
+            subject_score = pixabay_subject_match_score(query, tags)
+            # Generic overlaps such as "factory", "manufacturing", "worker" or
+            # "technology" are not evidence that a clip depicts semiconductor work.
+            if score < 1 or subject_score < 1:
                 continue
 
             duration_hint = item.get("duration")
@@ -700,11 +733,11 @@ def pixabay_video(
             ))
 
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        for score, _, item, video_id, tags, variants in ranked[:6]:
+        for score, _, item, video_id, tags, variants in ranked[:20]:
             target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             creator = str(item.get("user") or "").strip()
-            if not creator:
-                print("Pixabay candidate skipped: missing named creator metadata.", flush=True)
+            if not pixabay_creator_is_allowed(creator, _PIXABAY_CREATOR_COUNTS):
+                print(f"Pixabay candidate skipped: creator quota reached or attribution missing ({creator or 'unknown'}).", flush=True)
                 continue
             page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
             if not is_verified_pixabay_credit({
@@ -748,6 +781,8 @@ def pixabay_video(
                         page_url, notes,
                     )
                     _PIXABAY_VIDEO_IDS_USED.add(video_id)
+                    creator_key = creator.lower()
+                    _PIXABAY_CREATOR_COUNTS[creator_key] = _PIXABAY_CREATOR_COUNTS.get(creator_key, 0) + 1
                     print(
                         f"PIXABAY VIDEO READY: {target} | creator={creator} | "
                         f"duration={duration:.1f}s | rendition={quality} "
