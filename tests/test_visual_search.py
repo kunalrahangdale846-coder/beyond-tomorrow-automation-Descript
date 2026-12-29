@@ -1739,6 +1739,32 @@ class SemiconductorVisualFallbackTests(unittest.TestCase):
         self.assertTrue(accepted)
 
 
+class GeminiQuotaCircuitBreakerTests(unittest.TestCase):
+    def test_nano_banana_429_disables_gemini_vision_for_the_rest_of_the_render(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            response = Mock()
+            response.raise_for_status.side_effect = render_video.requests.HTTPError(
+                "429 RESOURCE_EXHAUSTED", response=Mock(status_code=429)
+            )
+            with (
+                patch("render_video.ASSETS", Path(directory)),
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video.ENABLE_AI_IMAGES", True),
+                patch("render_video.ENABLE_NANO_BANANA", True),
+                patch("render_video.AI_IMAGE_MAX_PER_RUN", 2),
+                patch("render_video._AI_IMAGE_ATTEMPTS", 0),
+                patch("render_video._AI_DISABLED_REASON", ""),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch.object(render_video._SESSION, "post", return_value=response),
+            ):
+                self.assertIsNone(render_video.gemini_image(
+                    "A cinematic close-up of a cortical microelectrode array", 1, 1
+                ))
+                self.assertIn("quota/rate limit exhausted", render_video._VISION_DISABLED_REASON)
+
+
 class BrainComputerInterfaceVisualTests(unittest.TestCase):
     def test_bci_video_search_does_not_query_nasa_for_neural_interface_footage(self):
         shot = {
