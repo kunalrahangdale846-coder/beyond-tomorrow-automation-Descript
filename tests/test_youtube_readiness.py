@@ -7,7 +7,7 @@ def make_script():
     return {
         "scenes": [
             {
-                "narration": "A new discovery changes how scientists understand this process.",
+                "narration": "A new discovery changes how scientists understand this process. Researchers collect new observations, repeat the experiment, and compare the result with independent measurements before announcing what the evidence supports.",
                 "caption": "THE DISCOVERY",
                 "shots": [
                     {"search_query": "scientists observing new scientific discovery"},
@@ -15,7 +15,7 @@ def make_script():
                 ],
             },
             {
-                "narration": "Researchers then compare the measurements with earlier evidence.",
+                "narration": "Researchers then compare the measurements with earlier evidence. They explain what remains uncertain, why the result matters, and what the next experiment should test rather than claiming that one study settles the question.",
                 "caption": "THE EVIDENCE",
                 "shots": [
                     {"search_query": "researchers comparing scientific measurement data"},
