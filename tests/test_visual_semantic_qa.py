@@ -94,6 +94,18 @@ class VisualSemanticQATests(unittest.TestCase):
         report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
         self.assertFalse(report["passed"])
 
+    def test_general_astronomy_video_matches_its_own_query_terms(self):
+        timeline=[{"scene_no":1,"shots":[shot("nebula.mp4","supernova explosion nebula star field")]}]
+        credits=[credit("nebula.mp4","astro-creator","https://pixabay.com/videos/id-18040/","supernova, nebula, star field, space")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="A nearby supernova reshapes a nebula")
+        self.assertTrue(report["passed"],report["errors"])
+
+    def test_general_climate_video_matches_its_own_query_terms(self):
+        timeline=[{"scene_no":1,"shots":[shot("climate.mp4","glacier melt ocean temperature satellite")]}]
+        credits=[credit("climate.mp4","climate-creator","https://pixabay.com/videos/id-18041/","glacier, melt, ocean, temperature, satellite")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="How glacier melt is changing ocean circulation")
+        self.assertTrue(report["passed"],report["errors"])
+
     def test_final_qa_passes_memory_tagged_pixabay_video(self):
         timeline=[{"scene_no":1,"shots":[shot("ram.mp4","HBM memory stack DRAM package")]}]
         credits=[credit("ram.mp4","memory-creator","https://pixabay.com/videos/id-18032/","HBM, DRAM, memory, silicon, stacked die")]

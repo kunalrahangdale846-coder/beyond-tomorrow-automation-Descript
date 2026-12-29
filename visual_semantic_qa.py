@@ -29,6 +29,11 @@ SEMICONDUCTOR_TERMS = {
     "circuit", "circuitry", "pcb", "transistor", "die", "accelerator",
     "memory", "dram", "wafer", "package", "packaging", "ram", "dimm", "hbm",
 }
+GENERIC_VISUAL_STOP_TERMS = {
+    "video", "footage", "science", "shot", "view", "wide", "close", "camera",
+    "documentary", "cinematic", "scene", "visual", "image", "photo", "the",
+    "and", "with", "from", "into", "over", "under", "for", "near", "show",
+}
 
 
 def _tokens(value: str) -> set[str]:
@@ -133,7 +138,7 @@ def validate_visual_semantic_delivery(
             query = str(shot.get("search_query", ""))
             query_terms = _tokens(query)
             tag_terms = _tokens(tags_text)
-            matched = sorted(query_terms & tag_terms & SEMICONDUCTOR_TERMS)
+            matched = sorted((query_terms - GENERIC_VISUAL_STOP_TERMS) & tag_terms)
             errors = []
 
             if not tags_text:
@@ -153,8 +158,11 @@ def validate_visual_semantic_delivery(
                         "Pixabay video lacks explicit HBM/DRAM/memory/RAM/DIMM tags; "
                         "generic processor/PCB footage is not accepted for this story"
                     )
-            elif not hbm_topic and not (_tokens(tags_text) & SEMICONDUCTOR_TERMS):
-                errors.append("provider tags do not identify the semiconductor subject")
+            elif not hbm_topic and len(matched) < 2:
+                errors.append(
+                    "provider tags do not sufficiently match this scene's search intent "
+                    f"(matched terms={matched}; at least two are required)"
+                )
 
             source_url = str(credit.get("source_url", ""))
             source_id = _asset_id(source_url, asset_kind)
