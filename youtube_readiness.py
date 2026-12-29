@@ -175,8 +175,8 @@ def assess_visual_mix(
                     premium_motion_files.append(name)
 
     scene_count = len(timeline_scenes)
-    required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
-        scene_count, (4, 4)
+    required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (7, 5)}.get(
+        scene_count, (7, 5)
     )
     enough_visuals = (
         len(premium_files) >= required_assets

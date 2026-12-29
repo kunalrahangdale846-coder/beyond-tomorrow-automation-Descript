@@ -198,6 +198,8 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
         ), patch.object(
             render_video, "ENABLE_NANO_BANANA", True
         ), patch.object(
+            render_video, "AI_IMAGE_MAX_PER_RUN", 2
+        ), patch.object(
             render_video._SESSION, "post", side_effect=requests.Timeout("read operation timed out")
         ) as post:
             self.assertIsNone(render_video.gemini_image("ISS external cooling pump", 1, 1))
