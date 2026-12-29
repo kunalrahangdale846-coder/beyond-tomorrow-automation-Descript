@@ -12,6 +12,7 @@ on:
       - 'render_video.py'
       - 'visual_diversity.py'
       - 'scripts/write_canva_brand_handoff.py'
+      - 'scripts/write_implementation_checkpoints.py'
       - 'branding/**'
       - 'requirements.txt'
       - 'tests/**'
