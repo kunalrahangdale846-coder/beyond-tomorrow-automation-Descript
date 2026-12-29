@@ -39,7 +39,7 @@ The voice speaker can be changed through `CLOUDFLARE_TTS_SPEAKER`. Review the ac
 
 ## Automated trending-topic selection
 
-The **Beyond Tomorrow - Select Trending Science Topic** workflow runs daily at 08:00 India time and can also be started manually from the Actions tab. When it finds a topic that meets the evidence and freshness rules, it automatically dispatches a separate **Generate Review Video** run. That second run researches the selected topic, writes the script/storyboard, creates narration and renders the review MP4. If no topic qualifies, it safely stops without starting a video. Neither workflow uploads or publishes to YouTube.
+The **Beyond Tomorrow - Trend-to-Video Pipeline** is the single production entry point. It runs daily at 08:00 India time and can also be started manually from the Actions tab. In one GitHub Actions run, it selects an evidence-backed topic, uploads the topic/evidence handoff as an internal artifact, and calls the reusable production job directly. That production job researches the selected topic, writes the script/storyboard, creates narration, renders the MP4 and runs release QA. There is no second manual video-generation trigger. If no topic qualifies, the pipeline fails visibly before rendering. It never uploads or publishes to YouTube.
 
 The selector (and downstream video handoff):
 - Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, and supplements them with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds.
@@ -55,12 +55,12 @@ After a successful run, download the `beyond-tomorrow-topic-selection-RUN_ID` ar
 ## Generate a review video
 
 1. Open the repository's Actions tab.
-2. Select Beyond Tomorrow - Generate Review Video.
-3. Choose Run workflow.
-4. Enter a specific science topic to override the selector, or leave the topic blank to let the video workflow automatically select a recent trend.
-5. Download the beyond-tomorrow-review-RUN_ID artifact after the run completes.
+2. Select **Beyond Tomorrow - Trend-to-Video Pipeline**.
+3. Choose **Run workflow**.
+4. The pipeline automatically selects a recent qualifying science topic and continues directly into production.
+5. Download the **beyond-tomorrow-review-RUN_ID** artifact after the same run completes.
 
-Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests; a blank manual workflow dispatch uses automatic trend selection. The artifact includes the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
+Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests. A manual run of the Trend-to-Video Pipeline always starts with automatic trend selection. The artifact includes the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
 
 ## Free-tier and licensing safeguards
 
