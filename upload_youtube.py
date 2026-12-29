@@ -15,7 +15,11 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
 
 
 def credentials_from_environment() -> Credentials:
@@ -51,6 +55,33 @@ def credentials_from_environment() -> Credentials:
     return credentials
 
 
+def verify_target_channel(youtube: Any) -> None:
+    """Fail closed unless OAuth resolves to the exact channel saved in GitHub."""
+    expected_id = os.environ.get("YOUTUBE_CHANNEL_ID", "").strip()
+    if not expected_id:
+        raise SystemExit(
+            "Missing YOUTUBE_CHANNEL_ID GitHub Secret. Copy the intended channel ID "
+            "printed by authorize_youtube.py and add it before enabling uploads."
+        )
+    response = youtube.channels().list(
+        part="id,snippet", mine=True, maxResults=50
+    ).execute()
+    available = response.get("items", [])
+    match = next((item for item in available if item.get("id") == expected_id), None)
+    if match is None:
+        visible = [
+            f"{item.get('snippet', {}).get('title', '(untitled)')} ({item.get('id', '')})"
+            for item in available
+        ]
+        raise SystemExit(
+            "Authenticated Google account does not expose the configured YOUTUBE_CHANNEL_ID. "
+            "No upload was attempted. Channels visible to this account: "
+            + (", ".join(visible) or "none")
+        )
+    title = match.get("snippet", {}).get("title", "(untitled channel)")
+    print(f"Target YouTube channel verified: {title} ({expected_id})", flush=True)
+
+
 def load_metadata(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise SystemExit(f"Video metadata file not found: {path}")
@@ -67,6 +98,7 @@ def upload_video(video_path: Path, metadata: dict[str, Any], privacy: str, made_
         raise SystemExit("Privacy must be private, unlisted or public")
 
     youtube = build("youtube", "v3", credentials=credentials_from_environment(), cache_discovery=False)
+    verify_target_channel(youtube)
     body = {
         "snippet": {
             "title": str(metadata["title"])[:100],

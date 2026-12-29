@@ -6,8 +6,15 @@ import json
 from pathlib import Path
 
 from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+# Upload + confirm the connected channel + read non-monetary analytics
+# for the channel's performance-improvement feedback loop.
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
 
 
 def main() -> None:
@@ -32,7 +39,24 @@ def main() -> None:
     )
     output = Path(args.output)
     output.write_text(credentials.to_json(), encoding="utf-8")
+    # Verify which channel(s) this Google account can access before the token
+    # is copied into GitHub. Never print OAuth tokens or client credentials.
+    youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
+    channel_response = youtube.channels().list(part="snippet", mine=True, maxResults=50).execute()
+    channels = channel_response.get("items", [])
+    if not channels:
+        raise SystemExit(
+            "OAuth succeeded, but YouTube returned no channel for this Google account. "
+            "Check that this account owns or manages the intended Beyond Tomorrow channel."
+        )
+
     print(f"Authorized successfully. Token saved to: {output.resolve()}")
+    print("YouTube channels available to this Google account:")
+    for channel in channels:
+        channel_id = channel.get("id", "")
+        channel_title = channel.get("snippet", {}).get("title", "(untitled channel)")
+        print(f"  - {channel_title} | {channel_id}")
+    print("Confirm that the intended Beyond Tomorrow channel appears above.")
     print("Add the FULL contents of this token JSON to GitHub Secret YOUTUBE_TOKEN_JSON.")
     print("Also add the FULL contents of client_secret.json to YOUTUBE_CLIENT_SECRETS_JSON.")
     print("Never commit either JSON file to your repository.")
