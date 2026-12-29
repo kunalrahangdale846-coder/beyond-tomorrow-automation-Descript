@@ -102,6 +102,10 @@ GENERIC_TOPIC_TERMS = {
     "processors", "autonomous", "vehicle", "vehicles", "software", "hardware",
     "model", "models", "data", "cloud", "internet", "network", "networks",
     "device", "devices", "consumer", "technology", "technologies",
+    # Broad marketing/editorial phrases are not story-specific evidence. In
+    # particular, "AI", "your" and "ready" must not connect a brain story to
+    # unrelated privacy or sleep articles.
+    "ai", "your", "ready", "get", "getting", "through", "using",
 }
 
 STOP_WORDS = {
