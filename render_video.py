@@ -24,7 +24,10 @@ from google.genai import types
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-from visual_semantic_qa import pixabay_hbm_candidate_allowed
+from visual_semantic_qa import (
+    pixabay_hbm_candidate_allowed,
+    pixabay_semiconductor_context_candidate_allowed,
+)
 
 
 class AIProviderUnavailable(RuntimeError):
@@ -706,10 +709,15 @@ def pixabay_video(
                 continue
             tags = str(item.get("tags") or "").strip()
             page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
-            if not pixabay_hbm_candidate_allowed(
-                query, tags, page_url, kind="video", hbm_topic=is_hbm4e_topic(_CURRENT_TOPIC)
+            if is_hbm4e_topic(_CURRENT_TOPIC) and not pixabay_hbm_candidate_allowed(
+                query, tags, page_url, kind="video", hbm_topic=True
             ):
-                continue
+                contextual_semiconductor_ok = (
+                    context_only
+                    and pixabay_semiconductor_context_candidate_allowed(query, tags)
+                )
+                if not contextual_semiconductor_ok:
+                    continue
             tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
             score = len(query_terms & tag_tokens)
             subject_score = pixabay_subject_match_score(query, tags)
@@ -857,7 +865,9 @@ def pixabay_tag_match_score(query: str, tags: str) -> int:
     return len(matches)
 
 
-def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
+def pixabay_image(
+    query: str, scene_no: int, shot_no: int, context_only: bool = False
+) -> Path | None:
     """Search Pixabay's official image API and rank large, directly relevant artwork."""
     global _PIXABAY_DISABLED_REASON
     if not PIXABAY_API_KEY or _PIXABAY_DISABLED_REASON:
@@ -886,10 +896,15 @@ def pixabay_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             tags = str(item.get("tags", ""))
             page_url = str(item.get("pageURL") or "").strip()
-            if not pixabay_hbm_candidate_allowed(
-                query, tags, page_url, kind="image", hbm_topic=is_hbm4e_topic(_CURRENT_TOPIC)
+            if is_hbm4e_topic(_CURRENT_TOPIC) and not pixabay_hbm_candidate_allowed(
+                query, tags, page_url, kind="image", hbm_topic=True
             ):
-                continue
+                contextual_semiconductor_ok = (
+                    context_only
+                    and pixabay_semiconductor_context_candidate_allowed(query, tags)
+                )
+                if not contextual_semiconductor_ok:
+                    continue
             relevance = pixabay_tag_match_score(query, tags)
             width = int(item.get("imageWidth") or item.get("webformatWidth") or 0)
             height = int(item.get("imageHeight") or item.get("webformatHeight") or 0)
@@ -1157,8 +1172,8 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
             params={
                 "action": "query", "format": "json", "generator": "search",
                 "gsrnamespace": 6, "gsrsearch": "filetype:bitmap " + query,
-                "gsrlimit": 8, "prop": "imageinfo", "iiprop": "url|extmetadata",
-                "iiurlwidth": 1200,
+                "gsrlimit": 8, "prop": "imageinfo|categories", "iiprop": "url|extmetadata",
+                "iiurlwidth": 1200, "clprop": "title", "cllimit": 20,
             },
             timeout=(6, 12),
         )
@@ -1192,10 +1207,25 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"))
                 creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
                 license_url = clean_html((meta.get("LicenseUrl") or {}).get("value", ""))
+                description = clean_html(
+                    (meta.get("ImageDescription") or {}).get("value", "")
+                )
+                category_names = [
+                    str(category.get("title", "")).replace("Category:", "").strip()
+                    for category in (page.get("categories") or [])
+                    if isinstance(category, dict) and category.get("title")
+                ]
+                category_text = ", ".join(category_names[:20])
+                source_notes = (
+                    f"File title: {title}. "
+                    f"Image description: {description[:1000]}. "
+                    f"Commons categories: {category_text}. "
+                    "Description and categories are Wikimedia page metadata, not inferred from the query. "
+                    "Attribution captured from file metadata; comply with the stated licence."
+                )
                 add_credit(
                     "Wikimedia Commons image", path.name, "Wikimedia Commons",
-                    creator, f"{license_name}; {license_url}", page_url,
-                    f"File title: {title}. Attribution captured from file metadata; comply with the stated licence.",
+                    creator, f"{license_name}; {license_url}", page_url, source_notes,
                 )
                 print(f"COMMONS IMAGE READY: {path}", flush=True)
                 return path
@@ -3572,6 +3602,35 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
     metadata_tokens = set(re.findall(r"[a-z0-9]+", metadata))
     overlap = len(query_tokens & metadata_tokens)
 
+    if is_hbm4e_topic(_CURRENT_TOPIC):
+        memory_terms = {
+            "hbm", "hbm4", "hbm4e", "dram", "ram", "memory",
+            "dimm", "ddr", "ddr4", "ddr5", "pmic",
+        }
+        hardware_terms = {
+            "chip", "microchip", "processor", "semiconductor",
+            "silicon", "wafer", "package", "packaging", "interposer",
+        }
+        process_terms = {
+            "cleanroom", "fabrication", "manufacturing", "assembly",
+            "production", "processing", "inspection", "wafer",
+        }
+        has_memory_hardware = bool(
+            metadata_tokens & memory_terms and metadata_tokens & hardware_terms
+        )
+        has_semiconductor_process = bool(
+            metadata_tokens & hardware_terms and metadata_tokens & process_terms
+        )
+        if has_memory_hardware:
+            # E.g., an openly licensed RAM/DRAM module/chip photograph is
+            # valid contextual memory-hardware imagery, not an HBM4E product shot.
+            overlap = max(overlap, 3)
+        elif (
+            shot.get("visual_role") == "contextual_semiconductor_broll"
+            and has_semiconductor_process
+        ):
+            overlap = max(overlap, 2)
+
     # BCI sources use varied language: "cortical microelectrode array" may
     # describe the same subject as "brain-computer interface". Require both
     # an anatomical target and a specific interface/recording technology.
@@ -4964,6 +5023,59 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
                     return candidate, "video"
                 print(
                     f"Rejected contextual semiconductor clip after four-frame QA: {candidate.name}",
+                    flush=True,
+                )
+                discard_visual(candidate)
+
+    # HBM is a specific product story, but there are openly licensed contextual
+    # images of RAM/DRAM chips and semiconductor fabrication processes. Search
+    # these under an explicit contextual brief so they are never presented as
+    # an actual HBM4E product or SK hynix factory.
+    if is_hbm4e_topic(_CURRENT_TOPIC):
+        contextual_still_queries = [
+            "RAM chip on memory module",
+            "semiconductor wafer fabrication cleanroom",
+            "semiconductor chip packaging silicon die",
+            "microchip assembly semiconductor manufacturing",
+        ]
+        for context_query in contextual_still_queries:
+            context_shot = {
+                **shot,
+                "narration": (
+                    "Contextual semiconductor memory and fabrication imagery only: "
+                    "show a real RAM/DRAM chip, memory module, silicon wafer, or chip "
+                    "manufacturing process. This is not an HBM4E product photo or SK hynix facility."
+                ),
+                "search_query": context_query,
+                "visual_prompt": (
+                    "Contextual licensed photo for a semiconductor memory story. "
+                    "Show a real memory chip/module or a semiconductor wafer fabrication process. "
+                    "Do not imply the pictured product is HBM4E or the pictured factory belongs to SK hynix."
+                ),
+                "visual_role": "contextual_semiconductor_broll",
+            }
+            for image_provider in (
+                openverse_image,
+                lambda query, s, sh: pixabay_image(query, s, sh, context_only=True),
+                commons_image,
+            ):
+                candidate = image_provider(context_query, scene_no, shot_no)
+                if not candidate:
+                    continue
+                if visual_matches_narration(candidate, context_shot, scene_no, shot_no):
+                    shot["visual_role"] = "contextual_semiconductor_broll"
+                    shot["search_query"] = context_query
+                    shot["visual_prompt"] = context_shot["visual_prompt"]
+                    shot["narration"] = context_shot["narration"]
+                    print(
+                        f"CONTEXTUAL SEMICONDUCTOR STILL PASS scene {scene_no} shot {shot_no}: "
+                        f"{candidate.name} | query={context_query}",
+                        flush=True,
+                    )
+                    return candidate, "image"
+                print(
+                    f"Rejected contextual semiconductor still after source/quality QA: "
+                    f"{candidate.name} | query={context_query}",
                     flush=True,
                 )
                 discard_visual(candidate)
