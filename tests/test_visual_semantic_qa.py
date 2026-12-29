@@ -52,6 +52,18 @@ class VisualSemanticQATests(unittest.TestCase):
             "microchip, processor, semiconductor, assembly, production line",
         ))
 
+    def test_context_image_title_contradiction_blocks_contextual_fabrication_tags(self):
+        query = "semiconductor wafer fabrication cleanroom"
+        tags = "semiconductor, silicon, wafer, cleanroom, fabrication, production"
+        self.assertFalse(pixabay_semiconductor_context_candidate_allowed(
+            query, tags,
+            "https://pixabay.com/photos/telescopic-mirror-mirrors-telescope-74034/",
+        ))
+        self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
+            query, tags,
+            "https://pixabay.com/photos/semiconductor-wafer-cleanroom-74035/",
+        ))
+
     def test_generic_factory_or_electronics_tags_do_not_pass_context_gate(self):
         self.assertFalse(pixabay_semiconductor_context_candidate_allowed(
             "semiconductor wafer fabrication cleanroom",
