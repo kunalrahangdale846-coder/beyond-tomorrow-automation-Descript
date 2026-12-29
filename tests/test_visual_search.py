@@ -631,8 +631,28 @@ class VisualSearchTests(unittest.TestCase):
             scenes.append({"scene_no": scene_no, "shots": shots})
         return scenes
 
+    @staticmethod
+    def _motion_credits(scenes):
+        credits = []
+        for scene in scenes:
+            for shot in scene["shots"]:
+                if shot.get("kind") != "video":
+                    continue
+                filename = Path(shot["asset"]).name
+                credits.append({
+                    "filename": filename,
+                    "type": "NASA video",
+                    "source": "NASA Image and Video Library",
+                    "creator": "NASA/JSC",
+                    "license": "NASA media; item-level restrictions checked.",
+                    "source_url": f"https://images.nasa.gov/details/{filename}",
+                    "notes": "Verified NASA video item.",
+                })
+        return credits
+
     def test_cinematic_motion_policy_accepts_four_moving_beats_across_four_scenes(self):
-        report = validate_cinematic_motion_coverage(self._motion_scenes({1, 3, 5, 7}))
+        scenes = self._motion_scenes({1, 3, 5, 7})
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 4)
@@ -649,14 +669,14 @@ class VisualSearchTests(unittest.TestCase):
             for shot in scenes[scene_index]["shots"]:
                 shot["kind"] = "video"
                 shot["asset"] = f"assets/scene_{scene_index + 1:02}_{shot['asset'].split('_shot_')[1].split('.')[0]}.mp4"
-        report = validate_cinematic_motion_coverage(scenes)
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 4)
         self.assertEqual(report["motion_scenes"], 2)
 
     def test_compact_cut_accepts_three_moving_beats_across_three_of_four_scenes(self):
         scenes = self._motion_scenes({1, 2, 4}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes)
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["expected_visual_beats"], 8)
         self.assertEqual(report["motion_beats"], 3)
@@ -664,14 +684,14 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_compact_cut_rejects_two_clips_or_motion_concentrated_in_two_scenes(self):
         scenes = self._motion_scenes({1, 2}, scene_count=4)
-        report = validate_cinematic_motion_coverage(scenes)
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 2)
         self.assertIn("requires at least 3 moving beats across 3 different scenes", report["message"])
 
     def test_standard_cut_can_retry_compact_only_when_three_scenes_have_accepted_motion(self):
         scenes = self._motion_scenes({1, 3, 5})
-        report = validate_cinematic_motion_coverage(scenes)
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(render_video.should_adapt_to_compact_cut(report, scenes))
         self.assertFalse(
@@ -681,7 +701,7 @@ class VisualSearchTests(unittest.TestCase):
 
     def test_ultra_short_motion_policy_accepts_one_real_clip_in_two_scenes(self):
         scenes = self._motion_scenes({1}, scene_count=2)
-        report = validate_cinematic_motion_coverage(scenes)
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertTrue(report["passed"])
         self.assertEqual(report["motion_beats"], 1)
         self.assertEqual(report["motion_scenes"], 1)
@@ -703,7 +723,8 @@ class VisualSearchTests(unittest.TestCase):
                         "source_url": f"https://images.nasa.gov/details/{filename}",
                         "notes": "NASA source image.",
                     })
-        report = validate_cinematic_motion_coverage(scenes)
+        credits.extend(self._motion_credits(scenes))
+        report = validate_cinematic_motion_coverage(scenes, credits=self._motion_credits(scenes))
         self.assertFalse(report["passed"])
         self.assertTrue(
             render_video.should_adapt_to_ultra_short_cut(report, scenes, credits)
@@ -1546,6 +1567,39 @@ class VisualSearchTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(client.models.calls, 1)
 
+
+    def test_visual_qa_rejects_relevant_but_soft_low_quality_image(self):
+        credit = {
+            "type": "Wikimedia Commons NASA ISS archival image",
+            "filename": "soft.jpg",
+            "source": "Wikimedia Commons",
+            "creator": "NASA",
+            "license": "Public domain",
+            "source_url": "https://commons.wikimedia.org/wiki/File:ISS-EVA.jpg",
+            "notes": "NASA astronaut performing an EVA outside the ISS.",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "soft.jpg"
+            Image.effect_noise((640, 640), 90).convert("RGB").save(image_path, "JPEG")
+
+            class FakeModels:
+                def generate_content(self, **kwargs):
+                    return Mock(text=json.dumps({
+                        "relevant": True, "score": 0.94, "visual_quality": 0.60,
+                        "depicted": "ISS astronaut EVA", "reason": "direct match",
+                        "quality_reason": "slightly soft, low-detail image",
+                    }))
+
+            with (
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video._VISION_CLIENT", Mock(models=FakeModels())),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch("render_video.CREDITS", [credit]),
+            ):
+                accepted = visual_matches_narration(
+                    image_path, {"search_query": "ISS astronaut EVA"}, 1, 1
+                )
+        self.assertFalse(accepted)
 
     def test_visual_qa_retries_one_read_timeout_before_opening_breaker(self):
         credit = {

@@ -110,7 +110,7 @@ jobs:
 
       - name: Check Python syntax and research fallback
         run: |
-          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
@@ -239,6 +239,7 @@ jobs:
         timeout-minutes: 35
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AI_IMAGE_MODEL: gemini-3-pro-image
           CLOUDFLARE_TTS_MODEL: '@cf/deepgram/aura-2-en'
           CLOUDFLARE_TTS_SPEAKER: apollo
           CLOUDFLARE_WHISPER_MODEL: '@cf/openai/whisper-large-v3-turbo'
@@ -250,7 +251,7 @@ jobs:
           ENABLE_CLOUDFLARE_TTS: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' && (vars.ENABLE_CLOUDFLARE_TTS || 'true') || 'false' }}
           ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
           ENABLE_AI_IMAGES: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_AI_IMAGES || 'true') || 'false' }}
-          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '4' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '2' }}
           ENABLE_AI_VIDEO: ${{ vars.ENABLE_AI_VIDEO || 'false' }}
           AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
           CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
@@ -677,6 +678,16 @@ jobs:
         timeout-minutes: 4
         run: python -u youtube_readiness.py
 
+      - name: Write five implementation checkpoints and sound-design status
+        if: always() && github.event_name != 'pull_request'
+        env:
+          ENABLE_NANO_BANANA: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_NANO_BANANA || 'true') || 'false' }}
+          ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
+          AI_IMAGE_MODEL: gemini-3-pro-image
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '2' }}
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
+        run: python -u scripts/write_implementation_checkpoints.py
+
       - name: Upload failed render package for diagnosis
         if: failure() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
@@ -704,6 +715,7 @@ jobs:
             output/script.json
             output/video_metadata.json
             output/canva_branding_handoff.json
+            output/implementation_checkpoints.json
             output/youtube_readiness_report.json
             output/asset_credits.txt
             output/asset_credits.json

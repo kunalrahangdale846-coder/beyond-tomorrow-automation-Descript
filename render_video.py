@@ -116,6 +116,7 @@ _CURRENT_TOPIC = ""
 _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 REMOTION_SCENES: list[dict[str, Any]] = []
 _ADAPTIVE_VISUAL_REUSE: dict[tuple[int, int], dict[str, Any]] = {}
+_EXPECTED_VISUAL_BEATS = 14
 
 
 def run(command: list[str]) -> None:
@@ -2643,12 +2644,72 @@ def is_approved_iss_reconstruction(
     )
 
 
+def _is_independent_source_or_ai_video_credit(credit: dict[str, Any]) -> bool:
+    """Return true only for traceable licensed footage or explicitly AI-generated video.
+
+    Locally rendered vector/line-art animations are explanatory support, never
+    documentary footage and never satisfy the cinematic motion requirement.
+    """
+    kind = str(credit.get("type", "")).strip().lower()
+    source = str(credit.get("source", "")).strip().lower()
+    creator = str(credit.get("creator", "")).strip()
+    license_text = str(credit.get("license", "")).strip()
+    source_url = str(credit.get("source_url", "")).strip()
+    combined = f"{kind} {source}".lower()
+    if source == "beyond tomorrow renderer" or any(term in combined for term in (
+        "original semiconductor explanatory motion graphic",
+        "programmatic illustration", "programmatic infographic",
+        "local renderer animation",
+    )):
+        return False
+
+    # Generated moving footage is distinct from the renderer's explanatory
+    # animations and is accepted only when the credit identifies the model.
+    if any(term in combined for term in (
+        "ai-generated video", "gemini-generated video",
+        "runway-generated video", "cloudflare-generated video",
+    )):
+        return True
+
+    if not (creator and license_text and source_url.startswith("https://")):
+        return False
+    try:
+        parsed = urlparse(source_url)
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").lower()
+    except ValueError:
+        return False
+
+    if "nasa" in combined and "video" in combined and (
+        host == "nasa.gov" or host.endswith(".nasa.gov")
+    ):
+        return True
+    if "pixabay" in combined and "/videos/" in path and (
+        host == "pixabay.com" or host.endswith(".pixabay.com")
+    ):
+        return True
+    if "wikimedia" in combined and (
+        host == "commons.wikimedia.org" or host == "upload.wikimedia.org"
+    ) and Path(path).suffix.lower() in {".mp4", ".webm", ".mov"}:
+        return True
+    if "pexels" in combined and "/video" in path and (
+        host == "pexels.com" or host.endswith(".pexels.com")
+    ):
+        return True
+    return False
+
+
 def validate_cinematic_motion_coverage(
     scenes: list[dict[str, Any]],
     minimum_motion_beats: int | None = None,
     minimum_motion_scenes: int | None = None,
+    credits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Require real video coverage scaled to the approved seven- or four-scene edit."""
+    """Require independently sourced or explicitly AI-generated moving footage.
+
+    A local MP4 animation still has a video file extension, but it is not
+    documentary footage and cannot satisfy the cinematic motion target.
+    """
     scene_count = len(scenes)
     expected_visual_beats = scene_count * 2
     shots = [
@@ -2661,6 +2722,7 @@ def validate_cinematic_motion_coverage(
             "passed": False,
             "motion_beats": 0,
             "motion_scenes": 0,
+            "renderer_motion_beats": 0,
             "expected_visual_beats": expected_visual_beats,
             "minimum_motion_beats": minimum_motion_beats or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
             "minimum_motion_scenes": minimum_motion_scenes or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
@@ -2675,8 +2737,14 @@ def validate_cinematic_motion_coverage(
     if minimum_motion_scenes is None:
         minimum_motion_scenes = {2: 1, 4: 3, 7: 4}[scene_count]
 
-    video_extensions = {".mp4", ".mov", ".m4v"}
+    video_extensions = {".mp4", ".mov", ".m4v", ".webm"}
+    credit_items = CREDITS if credits is None else credits
+    credit_by_name = {
+        Path(str(item.get("filename", ""))).name.lower(): item
+        for item in credit_items if isinstance(item, dict) and item.get("filename")
+    }
     moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    renderer_moving: list[tuple[dict[str, Any], dict[str, Any]]] = []
     invalid: list[str] = []
     for scene, shot in shots:
         asset = str(shot.get("asset", "")).strip()
@@ -2685,53 +2753,50 @@ def validate_cinematic_motion_coverage(
         is_video_file = suffix in video_extensions
         if kind == "video" and not is_video_file:
             invalid.append(asset or "<missing video asset>")
-        elif kind != "video" and is_video_file:
+            continue
+        if kind != "video" and is_video_file:
             invalid.append(f"{asset} (video file labelled {kind or 'without a kind'})")
-        elif kind == "video":
-            moving.append((scene, shot))
+            continue
+        if kind == "video":
+            credit = credit_by_name.get(Path(asset).name.lower(), {})
+            if _is_independent_source_or_ai_video_credit(credit):
+                moving.append((scene, shot))
+            else:
+                renderer_moving.append((scene, shot))
 
     if invalid:
         return {
             "passed": False,
             "motion_beats": len(moving),
             "motion_scenes": len({int(scene.get("scene_no", 0)) for scene, _ in moving}),
+            "renderer_motion_beats": len(renderer_moving),
             "expected_visual_beats": expected_visual_beats,
             "minimum_motion_beats": minimum_motion_beats,
             "minimum_motion_scenes": minimum_motion_scenes,
             "message": "Video-kind/asset mismatch: " + "; ".join(invalid[:5]),
         }
 
-    motion_scenes = {
-        int(scene.get("scene_no", 0))
-        for scene, _ in moving
-    }
-    if len(moving) < minimum_motion_beats or len(motion_scenes) < minimum_motion_scenes:
-        return {
-            "passed": False,
-            "motion_beats": len(moving),
-            "motion_scenes": len(motion_scenes),
-            "expected_visual_beats": expected_visual_beats,
-            "minimum_motion_beats": minimum_motion_beats,
-            "minimum_motion_scenes": minimum_motion_scenes,
-            "message": (
-                f"Only {len(moving)}/{expected_visual_beats} moving-video beats across "
-                f"{len(motion_scenes)} scenes; requires at least {minimum_motion_beats} "
-                f"moving beats across {minimum_motion_scenes} different scenes. "
-                "Static Ken Burns movement does not count as video."
-            ),
-        }
-
+    motion_scenes = {int(scene.get("scene_no", 0)) for scene, _ in moving}
+    passed = len(moving) >= minimum_motion_beats and len(motion_scenes) >= minimum_motion_scenes
+    message = (
+        f"Cinematic source/AI motion coverage PASS: {len(moving)}/{expected_visual_beats} "
+        f"verified moving-footage beats across {len(motion_scenes)} scenes; "
+        f"{len(renderer_moving)} local explanatory animations are not counted."
+        if passed else
+        f"Only {len(moving)}/{expected_visual_beats} verified source/AI moving-footage beats across "
+        f"{len(motion_scenes)} scenes; requires at least {minimum_motion_beats} moving beats "
+        f"across {minimum_motion_scenes} different scenes. "
+        f"{len(renderer_moving)} locally rendered animations are excluded from cinematic footage coverage."
+    )
     return {
-        "passed": True,
+        "passed": passed,
         "motion_beats": len(moving),
         "motion_scenes": len(motion_scenes),
+        "renderer_motion_beats": len(renderer_moving),
         "expected_visual_beats": expected_visual_beats,
         "minimum_motion_beats": minimum_motion_beats,
         "minimum_motion_scenes": minimum_motion_scenes,
-        "message": (
-            f"Cinematic motion coverage PASS: {len(moving)}/{expected_visual_beats} "
-            f"genuine video beats across {len(motion_scenes)} scenes."
-        ),
+        "message": message,
     }
 
 
@@ -2747,6 +2812,8 @@ def write_visual_coverage_report(
         shots = []
         video_beats = 0
         still_beats = 0
+        verified_motion_beats = 0
+        renderer_motion_beats = 0
         for shot in scene.get("shots", []):
             kind = str(shot.get("kind", "image")).lower()
             if kind == "video":
@@ -2758,6 +2825,11 @@ def write_visual_coverage_report(
                 (dict(item) for item in CREDITS if str(item.get("filename", "")) == asset_name),
                 {},
             )
+            if kind == "video":
+                if _is_independent_source_or_ai_video_credit(credit):
+                    verified_motion_beats += 1
+                else:
+                    renderer_motion_beats += 1
             shots.append({
                 "asset": str(shot.get("asset", "")),
                 "kind": kind,
@@ -2765,12 +2837,15 @@ def write_visual_coverage_report(
                 "visual_prompt": str(shot.get("visual_prompt", "")),
                 "source_label": str(shot.get("source_label", "")),
                 "credit": credit,
+                "counts_as_cinematic_motion": kind == "video" and _is_independent_source_or_ai_video_credit(credit),
             })
         scene_items.append({
             "scene_no": int(scene.get("scene_no", 0)),
             "narration": str(scene.get("narration", "")),
             "caption": str(scene.get("caption", "")),
             "video_beats": video_beats,
+            "verified_source_or_ai_motion_beats": verified_motion_beats,
+            "local_renderer_animation_beats": renderer_motion_beats,
             "still_beats": still_beats,
             "shots": shots,
         })
@@ -2865,7 +2940,13 @@ def should_adapt_to_ultra_short_cut(
         shots = scene.get("shots", [])
         if len(shots) != 2:
             continue
-        video_count = sum(str(shot.get("kind", "")).lower() == "video" for shot in shots)
+        video_count = sum(
+            str(shot.get("kind", "")).lower() == "video"
+            and _is_independent_source_or_ai_video_credit(
+                by_filename.get(Path(str(shot.get("asset", ""))).name, {})
+            )
+            for shot in shots
+        )
         independent_stills = [
             shot for shot in shots
             if str(shot.get("kind", "")).lower() == "image"
@@ -2894,6 +2975,7 @@ def validate_visual_delivery_manifest(
     root = output_root.resolve()
     expected_video_suffixes = {".mp4", ".mov", ".m4v"}
     seen_assets: set[str] = set()
+    renderer_assets = 0
     for scene_index, scene in enumerate(scenes, 1):
         if int(scene.get("scene_no", 0)) != scene_index:
             return f"Visual delivery scene numbering is invalid at position {scene_index}."
@@ -2940,6 +3022,15 @@ def validate_visual_delivery_manifest(
                     f"found {len(matching)}."
                 )
             credit = matching[0]
+            credit_type = str(credit.get("type", "")).lower()
+            credit_source = str(credit.get("source", "")).strip().lower()
+            if (
+                credit_source == "beyond tomorrow renderer"
+                or "programmatic illustration" in credit_type
+                or "programmatic infographic" in credit_type
+                or "original semiconductor explanatory motion graphic" in credit_type
+            ):
+                renderer_assets += 1
             required_fields = ("type", "source", "creator", "license", "source_url", "notes")
             missing_fields = [
                 field for field in required_fields
@@ -3002,9 +3093,16 @@ def validate_visual_delivery_manifest(
     expected_assets = len(scenes) * 2
     if len(seen_assets) != expected_assets:
         return f"Visual delivery manifest expected {expected_assets} unique assets; found {len(seen_assets)}."
-    motion_report = validate_cinematic_motion_coverage(scenes)
+    motion_report = validate_cinematic_motion_coverage(scenes, credits=credits)
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
+    renderer_share = renderer_assets / max(1, expected_assets)
+    if renderer_share > 0.35:
+        return (
+            f"Renderer-made illustrations account for {renderer_assets}/{expected_assets} selected visuals "
+            f"({renderer_share:.0%}); the maximum is 35%. Replace them with topic-matched, reviewed source "
+            "footage or AI-generated visuals before producing a publishable video."
+        )
     return None
 
 
@@ -3508,7 +3606,7 @@ def local_source_visual_gate(
     # The local gate additionally verifies the item page, named creator, licence,
     # four sampled frames, image quality and a two-term match to the shot/context brief.
     minimum_relevance = 2 if shot.get("visual_role") == "contextual_semiconductor_broll" else 3
-    accepted = relevance >= minimum_relevance and quality >= 0.58
+    accepted = relevance >= minimum_relevance and quality >= 0.68
     print(
         f"LOCAL SOURCE QA scene {scene_no} shot {shot_no}: "
         f"{'PASS' if accepted else 'REJECT'} metadata_matches={relevance}; quality={quality:.2f}; "
@@ -3640,7 +3738,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             "visibility, sharpness, resolution, composition, depth, lighting and colour. Reject text-heavy "
             "slides, source graphics with dense labels, embedded titles/lower-thirds that would collide "
             "with overlaid titles or subtitles, watermarks and muddy/low-detail footage. Require direct "
-            "relevance and visual_quality >= 0.58 in every frame.\n"
+            "relevance and visual_quality >= 0.68 in every frame.\n"
             f"NARRATION: {shot.get('narration', '')}\n"
             f"SHOT QUERY: {shot.get('search_query', '')}\n"
             f"VISUAL DIRECTION: {shot.get('visual_prompt', '')}\n"
@@ -3691,7 +3789,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             raise RuntimeError("Visual QA did not return a usable verdict.")
         score = float(verdict.get("score", 0))
         quality = float(verdict.get("visual_quality", 0.70))
-        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.58
+        relevant = verdict.get("relevant") is True and score >= 0.72 and quality >= 0.68
         print(
             f"VISUAL QA scene {scene_no} shot {shot_no}: "
             f"{'PASS' if relevant else 'REJECT'} "
@@ -4053,6 +4151,19 @@ def create_semiconductor_motion_visual(
     """Render a distinct, animated HBM explainer beat locally, without paid inference."""
     if not is_semiconductor_motion_eligible(shot):
         raise ValueError("The HBM motion graphic is only valid for a relevant HBM/semiconductor shot.")
+
+    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    existing_renderer_beats = sum(
+        1 for item in CREDITS
+        if str(item.get("source", "")).strip() == "Beyond Tomorrow renderer"
+        and "original semiconductor explanatory motion graphic" in str(item.get("type", "")).lower()
+    )
+    if existing_renderer_beats >= max_renderer_beats:
+        raise RuntimeError(
+            f"Local explanatory-animation cap reached: {existing_renderer_beats}/{_EXPECTED_VISUAL_BEATS} "
+            f"visual beats. Maximum permitted is {max_renderer_beats} (35%). "
+            "A scene-specific licensed source or reviewed AI visual is required for the remaining shots."
+        )
 
     ASSETS.mkdir(parents=True, exist_ok=True)
     target = ASSETS / f"editorial_hbm_motion_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
@@ -6485,6 +6596,8 @@ async def main() -> None:
     scenes = script.get("scenes", [])
     if len(scenes) not in {2, 4, 7}:
         raise ValueError(f"Expected 2 ultra-short, 4 compact or 7 standard scenes, found {len(scenes)}")
+    global _EXPECTED_VISUAL_BEATS
+    _EXPECTED_VISUAL_BEATS = len(scenes) * 2
     final_scenes: list[Path] = []
     first_visual: Path | None = None
     voice_tracks = await prepare_voice_tracks(scenes)
@@ -6495,7 +6608,7 @@ async def main() -> None:
         final_scenes.append(
             await render_scene(scene, scene_no, len(scenes), voice=voice_track)
         )
-    motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES)
+    motion_report = validate_cinematic_motion_coverage(REMOTION_SCENES, credits=CREDITS)
     report_path = write_visual_coverage_report(motion_report, REMOTION_SCENES)
     print(f"Visual coverage report saved: {report_path}", flush=True)
     print(motion_report["message"], flush=True)
@@ -6606,6 +6719,12 @@ async def main() -> None:
             if not video_candidates:
                 raise RuntimeError("Could not locate an image or video frame for thumbnail creation")
             first_visual = extract_video_still(video_candidates[0], "thumbnail_source")
+
+    early_visual_delivery_error = validate_visual_delivery_manifest(
+        REMOTION_SCENES, CREDITS, OUT
+    )
+    if early_visual_delivery_error:
+        raise RuntimeError("PRE-RENDER VISUAL DELIVERY QA FAILED: " + early_visual_delivery_error)
 
     total_voice_seconds = sum(scene["duration_seconds"] for scene in REMOTION_SCENES)
     music = make_ambient_bed(total_voice_seconds)
