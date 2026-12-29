@@ -4879,7 +4879,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     # topics its broad search often returns telescope mirrors, Moon footage and
     # unrelated observatory material. Keep those results out of chip stories.
     video_providers = (
-        (pixabay_video,) if is_semiconductor_topic(_CURRENT_TOPIC)
+        (pixabay_video,)
+        if is_semiconductor_topic(_CURRENT_TOPIC) or is_brain_computer_interface_topic()
         else (nasa_video, pixabay_video)
     )
     for provider in video_providers:
