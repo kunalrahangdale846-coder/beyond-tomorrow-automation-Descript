@@ -6263,8 +6263,21 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
     purple = tuple(int(purple_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
     blue = tuple(int(blue_hex.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
     topic = str(script.get("selected_topic", "")).lower()
+    first_name = Path(first_visual).name.lower()
+    first_credit = next(
+        (item for item in CREDITS if Path(str(item.get("filename", ""))).name == Path(first_visual).name),
+        {},
+    )
+    first_credit_type = str(first_credit.get("type", "")).lower()
+    first_credit_source = str(first_credit.get("source", "")).lower()
+    renderer_made_hero = (
+        first_name.startswith("original_scene_")
+        or first_credit_source == "beyond tomorrow renderer"
+        or "original semiconductor explanatory motion graphic" in first_credit_type
+    )
+    use_topic_photo_hero = Path(first_visual).is_file() and not renderer_made_hero
 
-    if is_hbm4e_topic(topic):
+    if is_hbm4e_topic(topic) and not use_topic_photo_hero:
         # Build a separate, uncluttered 16:9 hero image. This avoids cropping
         # a labelled frame from the vertical explainer behind the thumbnail text.
         background = Image.new("RGB", (width, height), (5, 12, 27))
@@ -6314,6 +6327,9 @@ def create_thumbnail(script: dict, first_visual: Path) -> Path:
             art.ellipse((x-2,y-2,x+2,y+2),fill=(80,149,202))
         background=background.convert("RGBA")
     else:
+        # Prefer the selected genuine/AI-generated hero image for every topic,
+        # including HBM4E. The custom line-art thumbnail is reserved for the
+        # last-resort renderer graphic, never used to overwrite a good photo.
         with Image.open(first_visual) as source:
             background = ImageOps.fit(
                 source.convert("RGB"), (width, height),
