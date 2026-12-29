@@ -1207,13 +1207,13 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
         },
     ]
     narrations = [
-        "AI accelerators need powerful processors and memory that can feed them quickly with data.",
-        "High-bandwidth memory stacks DRAM dies vertically, keeping data close to the processor.",
-        "On December twenty-seventh, SK hynix said its next-generation HBM4E entered mass production.",
-        "The eight-layer version combines thirty-two gigabytes with a twelve-nanometre base die beneath it.",
-        "SK hynix reports more than sixteen gigabits per second per pin, with efficiency gains above twenty percent.",
-        "That is the company's claim; Reuters noted no customer shipment timetable had yet been announced.",
-        "The engineering challenge is moving huge AI workloads faster while using less energy. Follow Beyond Tomorrow.",
+        "An AI chip can be incredibly fast and still waste time waiting for data. That is why memory bandwidth matters.",
+        "HBM tackles that bottleneck by stacking DRAM dies vertically and placing the memory close to the processor, so data can move through a very wide interface.",
+        "On December twenty-seventh, SK hynix said its next-generation HBM4E had entered mass production. That is a factory milestone, not proof of bulk customer shipments.",
+        "Its eight-layer version combines thirty-two gigabytes with a twelve-nanometre base die beneath the stack.",
+        "SK hynix reports over sixteen gigabits per second per pin and more than twenty percent better power efficiency. Those are company-reported figures.",
+        "Reuters noted that SK hynix had not announced a customer shipment timetable. Qualification and real-world deployment are the next proof points.",
+        "The AI race is not only about faster processors. It is about feeding them data quickly, without wasting energy. Follow Beyond Tomorrow.",
     ]
     captions = [
         "AI'S MEMORY RACE", "STACKED FOR SPEED", "HBM4E IS HERE",
@@ -1310,7 +1310,7 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
 
     data = {
         "title": "HBM4E: The Memory Powering the AI Race",
-        "hook": "AI accelerators need memory that can keep up.",
+        "hook": "An AI chip can be incredibly fast and still waste time waiting for data.",
         "description": (
             "SK hynix announced on December 27, 2026 that it had begun mass production of its "
             "eight-layer HBM4E high-bandwidth memory. The company reports improvements in speed and "
