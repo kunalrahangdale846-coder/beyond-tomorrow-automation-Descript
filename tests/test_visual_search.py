@@ -1783,15 +1783,15 @@ class HBMContextualMediaTests(unittest.TestCase):
                 patch("render_video._COMMONS_DISABLED_REASON", ""),
                 patch.object(render_video._SESSION, "get", return_value=response),
                 patch("render_video.safe_download", side_effect=fake_download),
-                patch("render_video.CREDITS", []),
+                patch("render_video.CREDITS", []) as captured_credits,
                 patch("render_video._CREDITED", set()),
             ):
                 candidate = render_video.commons_image("RAM chip on memory module", 1, 2)
-            self.assertIsNotNone(candidate)
-            credit = next(item for item in render_video.CREDITS if item["filename"] == candidate.name)
-            self.assertIn("chip on a RAM", credit["notes"])
-            self.assertIn("RAM chips", credit["notes"])
-            self.assertIn("Computer memory", credit["notes"])
+                self.assertIsNotNone(candidate)
+                credit = next(item for item in captured_credits if item["filename"] == candidate.name)
+                self.assertIn("chip on a RAM", credit["notes"])
+                self.assertIn("RAM chips", credit["notes"])
+                self.assertIn("Computer memory", credit["notes"])
 
     def test_hbm_ram_chip_description_matches_as_context_not_exact_hbm_product(self):
         shot = {
@@ -1862,7 +1862,7 @@ class HBMContextualMediaTests(unittest.TestCase):
         self.assertEqual(asset, candidate)
         self.assertEqual(kind, "image")
         self.assertEqual(shot["visual_role"], "contextual_semiconductor_broll")
-        self.assertIn("not an HBM4E product photo", shot["visual_prompt"])
+        self.assertIn("Do not imply the pictured product is HBM4E", shot["visual_prompt"])
 
 
 class GeminiQuotaCircuitBreakerTests(unittest.TestCase):
