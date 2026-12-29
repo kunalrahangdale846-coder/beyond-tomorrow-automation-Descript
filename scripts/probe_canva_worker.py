@@ -44,6 +44,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def requested_scope_names(location: str) -> list[str]:
+    """Return only OAuth scope labels from a redirect URL, never secret query values."""
+    values = dict(parse_qsl(urlsplit(location).query, keep_blank_values=True))
+    return sorted(set(values.get("scope", "").split()))
+
+
 def sanitize_location(value: str) -> dict:
     parsed = urlsplit(value)
     return {
@@ -124,8 +130,7 @@ def main():
                 # OAuth scope names are permission labels, not credentials. Record
                 # only the labels so we can verify design creation/export scopes
                 # without storing state, codes, tokens or other query values.
-                query_values = dict(parse_qsl(urlsplit(location).query, keep_blank_values=True))
-                requested_scopes = sorted(set(query_values.get("scope", "").split()))
+                requested_scopes = requested_scope_names(location)
                 auth_entry["requested_scopes"] = requested_scopes
                 required_scopes = {
                     "design:content:read", "design:content:write",

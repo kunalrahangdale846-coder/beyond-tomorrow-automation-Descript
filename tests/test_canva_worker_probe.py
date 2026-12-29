@@ -1,10 +1,6 @@
 import unittest
-from urllib.parse import urlsplit, parse_qsl
 
-
-def requested_scope_names(location: str) -> list[str]:
-    values = dict(parse_qsl(urlsplit(location).query, keep_blank_values=True))
-    return sorted(set(values.get("scope", "").split()))
+from scripts.probe_canva_worker import requested_scope_names
 
 
 class CanvaOAuthScopeDiagnosticsTests(unittest.TestCase):
