@@ -1739,5 +1739,118 @@ class SemiconductorVisualFallbackTests(unittest.TestCase):
         self.assertTrue(accepted)
 
 
+class GeminiQuotaCircuitBreakerTests(unittest.TestCase):
+    def test_nano_banana_429_disables_gemini_vision_for_the_rest_of_the_render(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            response = Mock()
+            response.raise_for_status.side_effect = render_video.requests.HTTPError(
+                "429 RESOURCE_EXHAUSTED", response=Mock(status_code=429)
+            )
+            with (
+                patch("render_video.ASSETS", Path(directory)),
+                patch("render_video.AI_KEY", "test-key"),
+                patch("render_video.ENABLE_AI_IMAGES", True),
+                patch("render_video.ENABLE_NANO_BANANA", True),
+                patch("render_video.AI_IMAGE_MAX_PER_RUN", 2),
+                patch("render_video._AI_IMAGE_ATTEMPTS", 0),
+                patch("render_video._AI_DISABLED_REASON", ""),
+                patch("render_video._VISION_DISABLED_REASON", ""),
+                patch.object(render_video._SESSION, "post", return_value=response),
+            ):
+                self.assertIsNone(render_video.gemini_image(
+                    "A cinematic close-up of a cortical microelectrode array", 1, 1
+                ))
+                self.assertIn("quota/rate limit exhausted", render_video._VISION_DISABLED_REASON)
+
+
+class BrainComputerInterfaceVisualTests(unittest.TestCase):
+    def test_bci_video_search_does_not_query_nasa_for_neural_interface_footage(self):
+        shot = {
+            "search_query": "brain computer interface neural implant",
+            "visual_prompt": "Cortical electrode array connected to neural recording equipment.",
+            "narration": "Researchers are testing a brain-computer interface.",
+        }
+        with (
+            patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"),
+            patch("render_video.visual_query_variants", return_value=["brain computer interface neural implant"]),
+            patch("render_video.nasa_video") as nasa_video,
+            patch("render_video.pixabay_video", return_value=None),
+            patch("render_video.gemini_video", return_value=None),
+            patch("render_video.gemini_image", return_value=None),
+            patch("render_video.openverse_image", return_value=None),
+            patch("render_video.pixabay_image", return_value=None),
+            patch("render_video.commons_image", return_value=None),
+            patch("render_video.cloudflare_image", return_value=None),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "No source or generated image passed"):
+                render_video.get_visual(shot, 1, 1)
+        nasa_video.assert_not_called()
+
+    def test_bci_visual_queries_include_specific_neural_interface_terms(self):
+        with patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"):
+            variants = visual_query_variants({
+                "search_query": "micro threads human cerebral cortex tissue"
+            })
+        joined = " | ".join(variants).lower()
+        self.assertIn("brain computer interface neural implant", joined)
+        self.assertIn("cortical electrode array neuroscience", joined)
+        self.assertIn("brain computer interface research laboratory", joined)
+
+    def test_local_bci_visual_gate_requires_both_anatomy_and_interface_terms(self):
+        shot = {
+            "search_query": "brain computer interface neural implant",
+            "visual_prompt": "Cortical electrodes record neural signals from brain tissue.",
+            "narration": "A brain-computer interface reads neural activity.",
+        }
+        relevant_credit = {
+            "type": "Wikimedia Commons image",
+            "source": "Wikimedia Commons",
+            "creator": "Research team",
+            "source_url": "https://commons.wikimedia.org/wiki/File:Cortical_array.jpg",
+            "notes": "Cortical microelectrode array for brain computer interface research.",
+        }
+        anatomy_only_credit = {
+            **relevant_credit,
+            "notes": "Human brain tissue and cerebral cortex micrograph.",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"):
+            self.assertGreaterEqual(
+                local_source_relevance_score(relevant_credit, shot), 3
+            )
+            self.assertEqual(local_source_relevance_score(anatomy_only_credit, shot), 0)
+
+    def test_bci_topic_tries_contextual_neural_interface_video_before_stills(self):
+        shot = {
+            "search_query": "micro threads human cerebral cortex tissue",
+            "visual_prompt": "Neural interface electrodes across the human cerebral cortex.",
+            "narration": "The brain-computer interface uses tiny electrode threads.",
+        }
+        candidate = Path("output/assets/pixabay_bci_context_scene_01_shot_01.mp4")
+        with (
+            patch.object(render_video, "_CURRENT_TOPIC", "Get Ready for AI in Your Brain"),
+            patch("render_video.visual_query_variants", return_value=["microelectrode array"]),
+            patch("render_video.pixabay_video", side_effect=[None, candidate]),
+            patch("render_video.visual_matches_narration", return_value=True),
+        ):
+            asset, kind = render_video.get_visual(shot, 1, 1)
+        self.assertEqual(asset, candidate)
+        self.assertEqual(kind, "video")
+        self.assertEqual(shot["visual_role"], "contextual_bci_broll")
+
+    def test_pixabay_numeric_only_item_page_is_valid_but_search_pages_are_not(self):
+        base = {
+            "type": "Pixabay stock image",
+            "source": "Pixabay",
+            "creator": "VerifiedContributor",
+            "license": "Pixabay Content License",
+        }
+        valid = {**base, "source_url": "https://pixabay.com/photos/123456/"}
+        invalid = {**base, "source_url": "https://pixabay.com/images/search/brain/"}
+        self.assertIsNone(render_video.pixabay_credit_validation_error(valid))
+        self.assertIsNotNone(render_video.pixabay_credit_validation_error(invalid))
+
+
 if __name__ == "__main__":
     unittest.main()

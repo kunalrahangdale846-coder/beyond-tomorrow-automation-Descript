@@ -25,6 +25,7 @@ from topic_selector import (
     record_topic_history,
     score_topic_candidates,
 )
+from research_relevance import filter_relevant_scholarly_records
 
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
@@ -544,12 +545,27 @@ def research_topic(topic: str) -> list[dict[str, str]]:
             "url": source_url,
             "abstract": abstract[:1800],
         })
-        if len(sources) >= 5:
-            break
+
+    # OpenAlex ranks general semantic similarity; a result can still be a
+    # false positive for a very specific story. Only retain abstracts that
+    # substantively match the selected topic before using them as evidence.
+    sources, rejected_titles = filter_relevant_scholarly_records(topic, sources)
+    for rejected_title in rejected_titles:
+        print(
+            f"OPENALEX TOPIC-RELEVANCE REJECT: {rejected_title[:150]}",
+            flush=True,
+        )
+    print(
+        f"OpenAlex topic relevance: {len(sources)} accepted, "
+        f"{len(rejected_titles)} rejected for {topic!r}.",
+        flush=True,
+    )
 
     if not sources:
         raise RuntimeError(
-            f"OpenAlex returned no usable abstracts for '{topic}'. Try a more specific or broader science topic."
+            f"OpenAlex returned no topic-relevant abstracts for '{topic}'. "
+            "The workflow must use primary-source Google Search grounding or stop; "
+            "unrelated papers are not a fallback."
         )
     return sources
 
