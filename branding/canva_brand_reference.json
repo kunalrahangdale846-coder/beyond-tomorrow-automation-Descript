@@ -29,6 +29,6 @@
   "automation": {
     "local_brand_renderer": true,
     "canva_api_autofill_export": false,
-    "reason": "The inspected reference design has no Autofill data fields and the configured Canva OAuth Worker URL is not currently valid HTTPS."
+    "reason": "The reference design has no Autofill data fields. The Canva OAuth Worker URL is valid HTTPS and user authorization succeeded, but no design/autofill/export endpoint has yet been verified for production. The local workflow thumbnail is a brand-aligned fallback, not a Canva export."
   }
 }
