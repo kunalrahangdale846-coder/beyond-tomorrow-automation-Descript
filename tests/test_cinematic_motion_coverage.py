@@ -59,7 +59,7 @@ class CinematicMotionCoverageTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["motion_beats"], 0)
         self.assertEqual(report["renderer_motion_beats"], 14)
-        self.assertIn("local explanatory animations are excluded", report["message"])
+        self.assertIn("locally rendered animations are excluded", report["message"])
 
     def test_nasa_plus_and_pixabay_clips_count_when_item_credited(self):
         scenes = []
