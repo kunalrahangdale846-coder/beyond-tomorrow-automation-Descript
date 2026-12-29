@@ -1,9 +1,6 @@
 import unittest
 
-from render_video import (
-    pixabay_creator_is_allowed,
-    pixabay_subject_match_score,
-)
+from render_video import pixabay_creator_is_allowed, pixabay_subject_match_score
 
 
 class PixabaySubjectFilterTests(unittest.TestCase):
@@ -14,18 +11,21 @@ class PixabaySubjectFilterTests(unittest.TestCase):
         )
         self.assertEqual(score, 0)
 
-    def test_real_semiconductor_tags_match_specific_query(self):
+    def test_related_processor_tags_match_hbm_semiconductor_visual(self):
         score = pixabay_subject_match_score(
             "high bandwidth memory semiconductor package close up",
-            "cpu, processor, electronics, chip, microprocessor, semiconductor, silicon",
+            "cpu, processor, electronics, chip, microprocessor, silicon",
         )
         self.assertGreaterEqual(score, 1)
 
-    def test_microchip_is_accepted_as_chip_equivalent(self):
-        score = pixabay_subject_match_score(
-            "HBM memory chip package",
-            "microchip, integrated circuit, semiconductor",
+    def test_non_semiconductor_queries_keep_existing_generic_matching(self):
+        self.assertEqual(
+            pixabay_subject_match_score("spacewalk astronaut ISS pump", "spacewalk, astronaut, ISS, pump"),
+            0,
         )
+
+    def test_microchip_is_accepted_as_chip_equivalent(self):
+        score = pixabay_subject_match_score("HBM memory chip package", "microchip, integrated circuit, semiconductor")
         self.assertGreaterEqual(score, 1)
 
     def test_creator_limit_is_two_assets_per_film(self):

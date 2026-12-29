@@ -83,13 +83,21 @@ def validate_visual_semantic_delivery(
             }
             query_canonical = {aliases.get(token, token) for token in query_subject}
             tag_canonical = {aliases.get(token, token) for token in tag_subject}
-            matched = sorted(query_canonical & tag_canonical)
+            # Semiconductor contributors frequently describe related chip visuals
+            # as CPU, processor, circuit or PCB rather than HBM/DRAM. Accept
+            # those subject equivalents, but never generic factory/welder tags.
+            semiconductor_visual_terms = {
+                "chip", "processor", "cpu", "semiconductor", "silicon", "circuit",
+                "pcb", "transistor", "die", "accelerator", "memory", "dram",
+                "wafer", "packaging", "package",
+            }
+            matched = sorted(tag_canonical & semiconductor_visual_terms)
             errors = []
             if not tags_text:
                 errors.append("provider tags missing; semantic relevance cannot be verified")
-            elif not matched:
+            elif query_subject and not matched:
                 errors.append(
-                    "provider tags do not match the scene's semiconductor/memory search intent "
+                    "provider tags do not identify semiconductor/memory subject matter "
                     f"(query terms={sorted(query_subject)}, provider terms={sorted(tag_subject)})"
                 )
 

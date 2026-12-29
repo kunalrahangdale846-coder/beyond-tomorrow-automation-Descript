@@ -623,12 +623,21 @@ PIXABAY_SUBJECT_ALIASES = {
 
 
 def pixabay_subject_match_score(query: str, tags: str) -> int:
-    """Count matches on concrete semiconductor/memory subject terms only."""
+    """Score concrete semiconductor-related tags for a semiconductor-specific query."""
     query_terms = set(re.findall(r"[a-z0-9]+", query.lower())) & PIXABAY_SUBJECT_TERMS
+    if not query_terms:
+        return 0
     tag_terms = set(re.findall(r"[a-z0-9]+", tags.lower())) & PIXABAY_SUBJECT_TERMS
-    query_terms = {PIXABAY_SUBJECT_ALIASES.get(x, x) for x in query_terms}
     tag_terms = {PIXABAY_SUBJECT_ALIASES.get(x, x) for x in tag_terms}
-    return len(query_terms & tag_terms)
+    # Allow related labels for the same physical semiconductor subject: stock
+    # contributors often tag a chip close-up as CPU/circuit/processor rather
+    # than as HBM or DRAM. Still reject generic factory/welding/metal B-roll.
+    semiconductor_visual_terms = {
+        "chip", "processor", "cpu", "semiconductor", "silicon", "circuit",
+        "pcb", "transistor", "die", "accelerator", "memory", "dram", "wafer",
+        "packaging", "package",
+    }
+    return len(tag_terms & semiconductor_visual_terms)
 
 
 def pixabay_creator_is_allowed(
@@ -693,9 +702,15 @@ def pixabay_video(
             tag_tokens = set(re.findall(r"[a-z0-9]+", tags.lower()))
             score = len(query_terms & tag_tokens)
             subject_score = pixabay_subject_match_score(query, tags)
-            # Generic overlaps such as "factory", "manufacturing", "worker" or
-            # "technology" are not evidence that a clip depicts semiconductor work.
-            if score < 1 or subject_score < 1:
+            # Preserve ordinary NASA/ISS/astronomy query behaviour. Apply the
+            # stricter subject vocabulary only to semiconductor/memory queries.
+            chip_related_query = bool(
+                set(re.findall(r"[a-z0-9]+", query.lower())) & PIXABAY_SUBJECT_TERMS
+            )
+            if chip_related_query:
+                if subject_score < 1:
+                    continue
+            elif score < 2:
                 continue
 
             duration_hint = item.get("duration")
