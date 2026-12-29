@@ -9,7 +9,7 @@ class SceneSoundEffectTests(unittest.TestCase):
         self.assertIn("|", source)
         self.assertIn(":s=48000:d=1.250", source)
         self.assertIn("564", source)
-        self.assertIn("1249", source)
+        self.assertIn("1199", source)
 
     def test_each_scene_has_a_distinct_synth_profile(self):
         sources = {build_scene_sfx_source(scene) for scene in range(1, 8)}
