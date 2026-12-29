@@ -1230,8 +1230,8 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
         "HBM stacks DRAM dies vertically beside a processor, creating a wide, fast data path.",
         "On December twenty-seventh, SK hynix said HBM4E had entered mass production. That is not a customer shipment.",
         "Its eight-high version holds thirty-two gigabytes, with a twelve-nanometre base die beneath the stack.",
-        "SK hynix reports over sixteen gigabits per second per pin and over twenty percent better power efficiency.",
-        "Reuters says no customer shipment date was announced. Qualification is the next milestone.",
+        "SK hynix reports over sixteen gigabits per second per pin and over twenty percent better power efficiency. These are company-reported figures.",
+        "Reuters noted that SK hynix had not announced a customer shipment timetable. Qualification comes next.",
         "AI is also a memory race: move data faster while using less power. Follow Beyond Tomorrow.",
     ]
     captions = [
