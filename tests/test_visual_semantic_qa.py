@@ -3,6 +3,7 @@ import unittest
 
 from visual_semantic_qa import (
     pixabay_hbm_candidate_allowed,
+    pixabay_semiconductor_context_candidate_allowed,
     validate_visual_semantic_delivery,
 )
 
@@ -40,6 +41,61 @@ class VisualSemanticQATests(unittest.TestCase):
             "https://pixabay.com/videos/id-18031/",
             kind="video", hbm_topic=True,
         ))
+
+    def test_contextual_semiconductor_video_requires_subject_and_process_tags(self):
+        self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
+            "semiconductor wafer fabrication cleanroom",
+            "semiconductor, silicon, wafer, cleanroom, fabrication, machine",
+        ))
+        self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
+            "microchip assembly factory",
+            "microchip, processor, semiconductor, assembly, production line",
+        ))
+
+    def test_generic_factory_or_electronics_tags_do_not_pass_context_gate(self):
+        self.assertFalse(pixabay_semiconductor_context_candidate_allowed(
+            "semiconductor wafer fabrication cleanroom",
+            "factory, manufacturing, worker, welder, metal, sparks",
+        ))
+        self.assertFalse(pixabay_semiconductor_context_candidate_allowed(
+            "semiconductor wafer fabrication cleanroom",
+            "computer, server, electronics, circuit, desk",
+        ))
+
+    def test_final_hbm_qa_accepts_disclosed_contextual_fab_footage_only(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot("wafer.mp4", "semiconductor wafer fabrication cleanroom"),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [credit(
+            "wafer.mp4", "fab-creator", "https://pixabay.com/videos/id-18033/",
+            "semiconductor, silicon, wafer, cleanroom, fabrication, processing",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="SK hynix HBM4E memory production"
+        )
+        self.assertTrue(report["passed"], report["errors"])
+
+    def test_final_hbm_qa_rejects_generic_processor_footage_even_when_context_labelled(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot("cpu.mp4", "semiconductor wafer fabrication cleanroom"),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [credit(
+            "cpu.mp4", "cpu-creator", "https://pixabay.com/videos/id-18034/",
+            "cpu, processor, computer, server, circuit board",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="SK hynix HBM4E memory production"
+        )
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("Contextual semiconductor B-roll lacks" in error for error in report["errors"]))
 
     def test_memory_specific_video_tags_pass(self):
         self.assertTrue(pixabay_hbm_candidate_allowed(
