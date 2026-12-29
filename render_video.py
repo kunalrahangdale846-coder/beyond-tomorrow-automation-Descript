@@ -37,6 +37,7 @@ ASSETS = OUT / "assets"
 CLIPS = OUT / "clips"
 AI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 IMAGE_MODEL = os.environ.get("AI_IMAGE_MODEL", "gemini-3-pro-image").strip()
+IMAGE_FALLBACK_MODEL = os.environ.get("AI_IMAGE_FALLBACK_MODEL", "gemini-3.1-flash-image").strip()
 VIDEO_MODEL = os.environ.get("AI_VIDEO_MODEL", "gemini-omni-1.2-flash").strip()
 ENABLE_AI_VIDEO = os.environ.get("ENABLE_AI_VIDEO", "false").lower() == "true"
 AI_VIDEO_MAX_CLIPS = max(0, int(os.environ.get("AI_VIDEO_MAX_CLIPS", "4")))
@@ -66,7 +67,7 @@ ENABLE_CLOUDFLARE_IMAGES = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").l
 ENABLE_NANO_BANANA = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
 # Hard cap paid Nano Banana image generations so a single daily run cannot fan out
 # across every storyboard shot. Source media remains preferred; AI images are rescue assets.
-AI_IMAGE_MAX_PER_RUN = max(0, min(4, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "2"))))
+AI_IMAGE_MAX_PER_RUN = max(0, min(7, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "7"))))
 _AI_IMAGE_ATTEMPTS = 0
 ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
@@ -1371,7 +1372,7 @@ def cinematic_image_prompt(prompt: str) -> str:
 
 
 def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
-    """Generate a high-quality 2K portrait still with Gemini 3 Pro Image (Nano Banana Pro)."""
+    """Generate a scene-specific 2K still: Nano Banana Pro first, Flash Image as model fallback."""
     global _AI_DISABLED_REASON, _AI_IMAGE_ATTEMPTS
     if not ENABLE_AI_IMAGES or not ENABLE_NANO_BANANA or not AI_KEY or _AI_DISABLED_REASON:
         return None
@@ -1381,74 +1382,117 @@ def gemini_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
         return path
     if _AI_IMAGE_ATTEMPTS >= AI_IMAGE_MAX_PER_RUN:
         print(
-            f"Nano Banana image budget reached ({AI_IMAGE_MAX_PER_RUN} attempts); "
-            "continuing with approved source footage and locally authored explanatory motion.",
+            f"Gemini image budget reached ({AI_IMAGE_MAX_PER_RUN} scene images); "
+            "continuing with verified source footage and licensed stills.",
             flush=True,
         )
         return None
 
     _AI_IMAGE_ATTEMPTS += 1
     detailed_prompt = cinematic_image_prompt(prompt)
-    try:
-        print(
-            f"Nano Banana Pro 2K image request started for scene {scene_no}, shot {shot_no} "
-            f"using {IMAGE_MODEL}.",
-            flush=True,
-        )
-        response = _SESSION.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{IMAGE_MODEL}:generateContent",
-            headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
-            json={
-                "contents": [{"parts": [{"text": detailed_prompt}]}],
-                "generationConfig": {
-                    "responseModalities": ["TEXT", "IMAGE"],
-                    "imageConfig": {"aspectRatio": "9:16", "imageSize": "2K"},
-                },
-            },
-            timeout=(10, 90),
-        )
-        response.raise_for_status()
-        interaction = response.json()
-        image_bytes = None
-        for candidate in interaction.get("candidates", []):
-            for part in (candidate.get("content", {}) or {}).get("parts", []):
-                inline_data = part.get("inlineData") or part.get("inline_data") or {}
-                encoded = inline_data.get("data") if isinstance(inline_data, dict) else None
-                if encoded:
-                    image_bytes = base64.b64decode(encoded)
-                    break
-            if image_bytes:
-                break
-        if not image_bytes:
-            raise RuntimeError(
-                "Gemini returned no inline image output. "
-                f"PromptFeedback={interaction.get('promptFeedback', 'none')}; "
-                f"candidateCount={len(interaction.get('candidates', []))}."
+    models = list(dict.fromkeys(model for model in (IMAGE_MODEL, IMAGE_FALLBACK_MODEL) if model))
+    last_error: Exception | None = None
+    for model_index, model in enumerate(models):
+        try:
+            print(
+                f"Gemini 2K image request started for scene {scene_no}, shot {shot_no} "
+                f"using {model} ({model_index + 1}/{len(models)}).",
+                flush=True,
             )
-        with Image.open(io.BytesIO(image_bytes)) as image:
-            image.convert("RGB").save(path, "PNG", optimize=True)
-        with Image.open(path) as image:
-            image.verify()
-            width, height = image.size
-        if width < 1000 or height < 1500:
-            raise RuntimeError(f"Gemini image resolution too low: {width}x{height}")
-        add_credit(
-            "AI-generated image", path.name, f"Google Gemini Nano Banana Pro ({IMAGE_MODEL})",
-            "AI-generated", "Subject to Google Gemini API terms and billing",
-            "https://ai.google.dev/gemini-api/docs/image-generation",
-            f"AI-generated illustrative visual; scene prompt: {prompt[:900]}; not a real photograph or scientific observation. Semantic approval is required before timeline use.",
-        )
-        print(f"GEMINI 2K IMAGE READY: {path} | {width}x{height}", flush=True)
-        return path
-    except Exception as exc:
-        _AI_DISABLED_REASON = str(exc)[:300]
-        path.unlink(missing_ok=True)
-        print(
-            f"Nano Banana Pro image generation unavailable for this run: {_AI_DISABLED_REASON}. "
-            "No programmatic slide will be substituted; only independently reviewed/licensed source visuals may continue.",
-            flush=True,
-        )
-        return None
+            response = _SESSION.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": AI_KEY, "Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": detailed_prompt}]}],
+                    "generationConfig": {
+                        "responseModalities": ["TEXT", "IMAGE"],
+                        "imageConfig": {"aspectRatio": "9:16", "imageSize": "2K"},
+                    },
+                },
+                timeout=(10, 180),
+            )
+            if response.status_code in (400, 403, 404) and model_index < len(models) - 1:
+                detail = response.text[:500].lower()
+                quota_or_auth = any(term in detail for term in (
+                    "quota", "resource_exhausted", "rate limit", "too many requests",
+                    "api key", "unauthorized", "permission denied",
+                ))
+                if not quota_or_auth:
+                    print(
+                        f"Image model {model} is unavailable for this project; trying "
+                        f"the independent Gemini image model {models[model_index + 1]}.",
+                        flush=True,
+                    )
+                    last_error = requests.HTTPError(
+                        f"Image model {model} returned HTTP {response.status_code}: {response.text[:240]}"
+                    )
+                    continue
+            response.raise_for_status()
+            interaction = response.json()
+            image_bytes = None
+            for candidate in interaction.get("candidates", []):
+                for part in (candidate.get("content", {}) or {}).get("parts", []):
+                    inline_data = part.get("inlineData") or part.get("inline_data") or {}
+                    encoded = inline_data.get("data") if isinstance(inline_data, dict) else None
+                    if encoded:
+                        image_bytes = base64.b64decode(encoded)
+                        break
+                if image_bytes:
+                    break
+            if not image_bytes:
+                raise RuntimeError(
+                    "Gemini returned no inline image output. "
+                    f"PromptFeedback={interaction.get('promptFeedback', 'none')}; "
+                    f"candidateCount={len(interaction.get('candidates', []))}."
+                )
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                image.convert("RGB").save(path, "PNG", optimize=True)
+            with Image.open(path) as image:
+                image.verify()
+                width, height = image.size
+            if width < 1000 or height < 1500:
+                raise RuntimeError(f"Gemini image resolution too low: {width}x{height}")
+            model_label = "Nano Banana Pro" if "3-pro-image" in model else "Nano Banana Flash Image"
+            add_credit(
+                "AI-generated image", path.name, f"Google Gemini {model_label} ({model})",
+                "AI-generated", "Subject to Google Gemini API terms and applicable free-tier limits",
+                "https://ai.google.dev/gemini-api/docs/image-generation",
+                f"AI-generated illustrative visual; scene prompt: {prompt[:900]}; not a real photograph or scientific observation. Semantic approval is required before timeline use.",
+            )
+            print(
+                f"GEMINI 2K IMAGE READY: {path} | {width}x{height} | model={model}",
+                flush=True,
+            )
+            return path
+        except Exception as exc:
+            last_error = exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            detail = str(exc).lower()
+            # Quota, authentication and transient-capacity errors are project/account
+            # circuit-breakers. Do not hammer a second model with the same exhausted key.
+            if status == 429 or any(term in detail for term in (
+                "resource_exhausted", "quota exceeded", "daily quota", "rate limit",
+                "too many requests", "api key not valid", "unauthorized",
+            )):
+                break
+            if model_index < len(models) - 1:
+                print(
+                    f"Gemini image model {model} failed ({str(exc)[:180]}); "
+                    f"trying {models[model_index + 1]}.",
+                    flush=True,
+                )
+                continue
+            break
+
+    _AI_DISABLED_REASON = str(last_error or "No configured Gemini image model succeeded")[:300]
+    path.unlink(missing_ok=True)
+    print(
+        f"Gemini image generation unavailable for this run: {_AI_DISABLED_REASON}. "
+        "No low-quality generated slide is substituted; the release gate still requires "
+        "a balanced, scene-relevant source/AI visual mix.",
+        flush=True,
+    )
+    return None
 
 def cloudflare_image(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate one of a tightly capped number of portrait FLUX hero images."""
