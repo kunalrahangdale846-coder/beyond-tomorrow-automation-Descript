@@ -4985,7 +4985,7 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
 
     # Search official, topic-specific NASA imagery for space stories. Do not
     # send semiconductor queries to NASA's telescope/planet image index.
-    if not is_semiconductor_topic(_CURRENT_TOPIC):
+    if not is_semiconductor_topic(_CURRENT_TOPIC) and not is_brain_computer_interface_topic():
         for query in queries[:2]:
             path = nasa_image(query, scene_no, shot_no)
             if path:
