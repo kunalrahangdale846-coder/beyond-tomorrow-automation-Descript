@@ -95,7 +95,7 @@ class VisualMixReadinessTests(unittest.TestCase):
         self.assertEqual(details["premium_visual_count"], 0)
         self.assertIn("Required: 7 beats across 5 scenes", details["detail"])
 
-    def test_four_source_clips_across_four_scenes_pass(self):
+    def test_seven_source_clips_across_five_scenes_pass(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4, 5, 6, 7})
         passed, details = assess_visual_mix(scenes, credits)
         self.assertTrue(passed)
