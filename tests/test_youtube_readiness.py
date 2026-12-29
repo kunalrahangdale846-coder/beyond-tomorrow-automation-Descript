@@ -148,6 +148,42 @@ class VisualMixReadinessTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("Renderer illustrations exceed", details["detail"])
 
+    def test_official_nasa_plus_video_is_counted_from_first_party_url(self):
+        scenes = []
+        credits = []
+        for scene_no in range(1, 8):
+            nasa_name = f"nasa_plus_scene_{scene_no}.mp4"
+            local_name = f"local_scene_{scene_no}.mp4"
+            scenes.append({"shots": [
+                {"asset": f"assets/{nasa_name}"},
+                {"asset": f"assets/{local_name}"},
+            ]})
+            credits.extend([
+                {
+                    "filename": nasa_name,
+                    "type": "NASA+ official ISS spacewalk video",
+                    "source": "NASA+ official video archive",
+                    "source_url": f"https://plus.nasa.gov/scheduled-video/spacewalk-{scene_no}/",
+                    "license": "NASA media; check item page for third-party restrictions.",
+                },
+                {
+                    "filename": local_name,
+                    "type": "Original semiconductor explanatory motion graphic",
+                    "source": "Beyond Tomorrow renderer",
+                },
+            ])
+        passed, details = assess_visual_mix(scenes, credits)
+        self.assertTrue(passed, details["detail"])
+        self.assertEqual(details["premium_visual_count"], 7)
+        self.assertEqual(details["premium_motion_count"], 7)
+        self.assertEqual(details["visual_categories"]["source_motion"], 7)
+
+    def test_renderer_art_cannot_dominate_the_cinematic_mix(self):
+        scenes, credits = self.make_inventory({1, 2, 3, 4})
+        passed, details = assess_visual_mix(scenes, credits)
+        self.assertFalse(passed)
+        self.assertIn("Renderer illustrations exceed", details["detail"])
+
     def test_source_stills_without_any_source_or_ai_motion_do_not_pass(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4})
         for credit in credits:
@@ -160,6 +196,29 @@ class VisualMixReadinessTests(unittest.TestCase):
         passed, details = assess_visual_mix(scenes, credits)
         self.assertFalse(passed)
         self.assertEqual(details["premium_motion_count"], 0)
+
+
+class ThumbnailQualityTests(unittest.TestCase):
+    def test_rejects_blank_thumbnail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "blank.jpg"
+            Image.new("RGB", (1280, 720), (10, 10, 10)).save(path)
+            passed, detail = assess_thumbnail_quality(path)
+            self.assertFalse(passed)
+            self.assertIn("contrast", detail)
+
+    def test_accepts_high_detail_thumbnail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hero.jpg"
+            image = Image.new("RGB", (1280, 720), (8, 20, 38))
+            draw = ImageDraw.Draw(image)
+            for x in range(60, 1220, 22):
+                draw.line((x, 80, 1280 - x, 680), fill=(90, 155, 220), width=4)
+            draw.rectangle((70, 100, 620, 610), outline=(230, 240, 255), width=12)
+            draw.text((100, 300), "BEYOND TOMORROW", fill=(255, 255, 255))
+            image.save(path)
+            passed, detail = assess_thumbnail_quality(path)
+            self.assertTrue(passed, detail)
 
 
 class ThumbnailQualityTests(unittest.TestCase):
