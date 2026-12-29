@@ -221,7 +221,7 @@ jobs:
       - name: Report quota-free production mode
         if: github.event_name != 'pull_request'
         run: |
-          echo "::notice title=Budgeted AI production::Gemini research/vision and up to seven scene-specific 2K stills run when GEMINI_API_KEY is configured; Nano Banana Pro falls back to Gemini Flash Image only when the Pro model is unavailable (not when quota is exhausted). Cloudflare Aura-2/Whisper run when Cloudflare credentials exist. FLUX and Gemini Omni video stay opt-in. Quota, authentication, or provider failures fall back to the verified source-media and Edge TTS path."
+          echo "::notice title=Budgeted AI production::Gemini research/vision run when GEMINI_API_KEY is configured. Paid Gemini image generation is disabled by default; set ALLOW_PAID_GEMINI_IMAGE_GENERATION=true only after explicitly authorizing API charges. Cloudflare Aura-2/Whisper run when Cloudflare credentials exist. FLUX and Gemini Omni video stay opt-in. Quota, authentication, or provider failures fall back to the verified source-media and Edge TTS path."
 
       - name: Research topic and generate script/storyboard
         if: github.event_name != 'pull_request'
@@ -246,11 +246,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           # Budget-capped AI use: image generation is limited to two requests by default.
           # Missing keys or exhausted providers automatically use the verified fallback path.
-          ENABLE_NANO_BANANA: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_NANO_BANANA || 'true') || 'false' }}
+          ENABLE_NANO_BANANA: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
           ENABLE_CLOUDFLARE_TTS: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' && (vars.ENABLE_CLOUDFLARE_TTS || 'true') || 'false' }}
           ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
-          ENABLE_AI_IMAGES: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_AI_IMAGES || 'true') || 'false' }}
-          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '7' }}
+          ENABLE_AI_IMAGES: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '0' }}
           ENABLE_AI_VIDEO: ${{ vars.ENABLE_AI_VIDEO || 'false' }}
           AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
           CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
