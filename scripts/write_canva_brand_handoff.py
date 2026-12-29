@@ -55,7 +55,7 @@ def main() -> None:
             "- Palette: navy " + profile["palette"]["navy"] + ", purple " + profile["palette"]["purple"] + ", blue " + profile["palette"]["blue"] + ", white " + profile["palette"]["white"],
             "- Current workflow thumbnail: output/thumbnail.jpg (generated locally using the Canva layout; not video-rendered in Canva)",
             "- Canva OAuth authorization redirects successfully, but the current Worker design/export routes returned HTTP 404; this workflow creates no Canva design.",
-            "- The reference design has no Autofill data fields. The exact logo asset is confirmed in the design, but its original file is not yet bundled in the repository; export the logo from Canva to branding/beyond_tomorrow_logo.png to enable the renderer to place it."
+            "- The reference design has no Autofill data fields. The exact logo asset is confirmed in the design, but its original file is not yet bundled in the repository; export the logo from Canva to branding/beyond_tomorrow_logo.png to enable the renderer to place it.",
             "",
         ]
         with open(summary, "a", encoding="utf-8") as handle:
