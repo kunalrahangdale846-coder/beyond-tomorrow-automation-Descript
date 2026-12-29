@@ -58,7 +58,8 @@ class ResearchResilienceTests(unittest.TestCase):
         narration = " ".join(scene["narration"] for scene in script["scenes"]).lower()
         self.assertIn("not a customer shipment", narration)
         self.assertIn("company", narration)
-        self.assertIn("customer shipment date was announced", narration)
+        self.assertIn("customer shipment timetable", narration)
+        self.assertIn("company-reported figures", narration)
         self.assertEqual(len(script["research_sources"]), 3)
         self.assertTrue(all(len(scene["shots"]) == 2 for scene in script["scenes"]))
 
