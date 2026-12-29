@@ -18,16 +18,21 @@ def _load_signature(path: Path) -> tuple[Image.Image, Image.Image]:
         base = source.convert("RGB").resize((48, 85), Image.Resampling.LANCZOS)
     gray = base.convert("L")
     edges = gray.filter(ImageFilter.FIND_EDGES)
-    return gray, edges
+    # Keep colour as part of the signature. Grayscale/edge-only comparison
+    # incorrectly labels different scene-specific graphics as duplicates when
+    # they share a similar silhouette but use clearly different palettes.
+    color = base.resize((24, 42), Image.Resampling.BILINEAR)
+    return gray, edges, color
 
 
 def _distance(
     left: tuple[Image.Image, Image.Image],
-    right: tuple[Image.Image, Image.Image],
+    right: tuple[Image.Image, Image.Image, Image.Image],
 ) -> float:
     gray_diff = ImageStat.Stat(ImageChops.difference(left[0], right[0])).mean[0] / 255.0
     edge_diff = ImageStat.Stat(ImageChops.difference(left[1], right[1])).mean[0] / 255.0
-    return max(gray_diff, edge_diff)
+    color_diff = sum(ImageStat.Stat(ImageChops.difference(left[2], right[2])).mean) / 3 / 255.0
+    return max(gray_diff, edge_diff, color_diff)
 
 
 def validate_visual_diversity(
@@ -52,7 +57,7 @@ def validate_visual_diversity(
         result["errors"].append(f"Unsupported scene count: {scene_count}.")
         return result
 
-    signatures: dict[str, tuple[Image.Image, Image.Image]] = {}
+    signatures: dict[str, tuple[Image.Image, Image.Image, Image.Image]] = {}
     for scene_no in range(1, scene_count + 1):
         scene_signatures = []
         for shot_no in (1, 2):
