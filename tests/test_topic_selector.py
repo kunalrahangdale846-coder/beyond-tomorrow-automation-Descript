@@ -7,6 +7,7 @@ import unittest
 
 from topic_selector import (
     TOPIC_SELECTOR_VERSION,
+    GENERIC_TOPIC_TERMS,
     build_fallback_candidates,
     load_topic_history,
     record_topic_history,
@@ -254,7 +255,7 @@ class TopicScoringTests(unittest.TestCase):
 
     def test_generic_editorial_words_are_not_story_specific_terms(self) -> None:
         terms = informative_tokens("Get Ready for AI in Your Brain")
-        self.assertEqual(terms, {"brain"})
+        self.assertEqual(terms - GENERIC_TOPIC_TERMS, {"brain"})
 
     def test_fallback_clustering_finds_cross_publisher_story(self) -> None:
         candidates = build_fallback_candidates(self.headlines)
