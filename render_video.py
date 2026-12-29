@@ -4790,15 +4790,6 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             print(f"Rejected Wikimedia Commons image after visual inspection: {path.name}", flush=True)
             discard_visual(path)
 
-    # If public libraries did not provide a relevant HBM image, use a clearly
-    # credited original animation instead of a quota-based image request or slide.
-    if is_semiconductor_motion_eligible(shot):
-        try:
-            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
-            shot["visual_role"] = "original_explanatory_motion"
-            return motion, "video"
-        except Exception as exc:
-            print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
 
     # Hosted generation is hard-disabled unless both explicit opt-in flags are set.
     generated_image = cloudflare_image(prompt, scene_no, shot_no)
@@ -4808,6 +4799,16 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
 
+    # Final local visual fallback: use a labelled, credited original chip animation
+    # only after motion generation, Nano Banana, licensed stock/archives, and FLUX
+    # all failed to provide a verified topic-matched image or clip.
+    if is_semiconductor_motion_eligible(shot):
+        try:
+            motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
 
     raise RuntimeError(
         f"No source or generated image passed visual relevance checks for scene {scene_no}, "
