@@ -91,8 +91,8 @@ def _measure_loudness(path: Path) -> tuple[dict[str, float], str | None]:
             ],
             capture_output=True, text=True, check=True, timeout=90,
         )
-        integrated = re.findall(r"I:\\s*(-?\\d+(?:\\.\\d+)?) LUFS", result.stderr)
-        true_peak = re.findall(r"Peak:\\s*(-?\\d+(?:\\.\\d+)?) dBFS", result.stderr)
+        integrated = re.findall(r"I:\s*(-?\d+(?:\.\d+)?) LUFS", result.stderr)
+        true_peak = re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?) dBFS", result.stderr)
         if not integrated or not true_peak:
             return {}, "FFmpeg did not return integrated loudness and true-peak measurements."
         return {
@@ -121,7 +121,7 @@ def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
     captions = [str(scene.get("caption", "")).strip().lower() for scene in scenes]
     if len(set(captions)) != len(captions):
         return False, "Scene headings repeat; the story needs distinct chapter beats."
-    words = len(re.findall(r"\\b[\\w’'-]+\\b", " ".join(
+    words = len(re.findall(r"\b[\w’'-]+\b", " ".join(
         str(scene.get("narration", "")) for scene in scenes
     )))
     if words < 60:
@@ -289,7 +289,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     if errors:
         failed.extend(f"diagnostic: {item}" for item in errors)
     passed = not failed
-    narration_words = len(re.findall(r"\\b[\\w’'-]+\\b", " ".join(
+    narration_words = len(re.findall(r"\b[\w’'-]+\b", " ".join(
         str(scene.get("narration", "")) for scene in scenes
     )))
     report = {
