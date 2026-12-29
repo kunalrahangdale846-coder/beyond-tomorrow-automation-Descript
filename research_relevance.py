@@ -70,7 +70,8 @@ def scholarly_topic_match_score(topic: str, source: dict[str, Any]) -> int:
     if not topic_tokens:
         return 0
     overlap = topic_tokens & tokens
-    return len(overlap) if len(overlap) >= 2 else 0
+    minimum_matches = min(2, len(topic_tokens))
+    return len(overlap) if minimum_matches and len(overlap) >= minimum_matches else 0
 
 
 def filter_relevant_scholarly_records(
