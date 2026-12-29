@@ -91,6 +91,44 @@ def load_metadata(path: Path) -> dict[str, Any]:
     return data
 
 
+def wait_for_video_processing(youtube: Any, video_id: str, timeout_seconds: int = 1200) -> bool:
+    """Wait for YouTube processing before setting the custom thumbnail.
+
+    YouTube Shorts custom-thumbnail uploads are supported after processing
+    completes, so the thumbnail stage must not race the video transcoder.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    last_status = "unknown"
+    while time.monotonic() < deadline:
+        response = youtube.videos().list(
+            part="processingDetails,status", id=video_id
+        ).execute()
+        items = response.get("items", [])
+        if not items:
+            last_status = "video not visible yet"
+        else:
+            item = items[0]
+            processing_status = item.get("processingDetails", {}).get("processingStatus", "")
+            upload_status = item.get("status", {}).get("uploadStatus", "")
+            last_status = processing_status or upload_status or "processing"
+            if processing_status == "succeeded" or upload_status == "processed":
+                print("YouTube processing complete; custom thumbnail can now be set.", flush=True)
+                return True
+            if processing_status in {"failed", "terminated"} or upload_status in {"failed", "rejected", "deleted"}:
+                raise RuntimeError(
+                    f"YouTube video processing failed for {video_id}: "
+                    f"processing={processing_status}, upload={upload_status}"
+                )
+        print(f"Waiting for YouTube video processing: {last_status}", flush=True)
+        time.sleep(15)
+    print(
+        f"WARNING: YouTube video {video_id} is still processing ({last_status}); "
+        "the custom thumbnail was not attempted yet.",
+        flush=True,
+    )
+    return False
+
+
 def upload_video(video_path: Path, metadata: dict[str, Any], privacy: str, made_for_kids: bool, contains_synthetic_media: bool) -> str:
     if not video_path.is_file() or video_path.stat().st_size < 100_000:
         raise SystemExit(f"Video file is missing or too small: {video_path}")
@@ -136,11 +174,12 @@ def upload_video(video_path: Path, metadata: dict[str, Any], privacy: str, made_
     thumbnail = Path("output/thumbnail.jpg")
     if thumbnail.is_file():
         try:
-            youtube.thumbnails().set(
-                videoId=video_id,
-                media_body=MediaFileUpload(str(thumbnail), mimetype="image/jpeg"),
-            ).execute()
-            print("Custom thumbnail uploaded.", flush=True)
+            if wait_for_video_processing(youtube, video_id):
+                youtube.thumbnails().set(
+                    videoId=video_id,
+                    media_body=MediaFileUpload(str(thumbnail), mimetype="image/jpeg"),
+                ).execute()
+                print("Custom thumbnail uploaded.", flush=True)
         except Exception as exc:
             print(f"WARNING: Video uploaded, but thumbnail upload failed: {exc}", flush=True)
 
