@@ -62,6 +62,17 @@ class ScholarlyTopicRelevanceTests(unittest.TestCase):
         self.assertEqual(len(accepted), 3)
         self.assertEqual(rejected, [])
 
+    def test_single_named_instrument_topic_can_match_multiple_relevant_papers(self):
+        topic = "NASA Roman Space Telescope"
+        sources = [
+            {"title": "Roman Space Telescope will map the Milky Way", "abstract": "Roman is designed to survey the galaxy."},
+            {"title": "Roman telescope wide field imaging", "abstract": "The Roman observatory uses a wide field instrument."},
+            {"title": "Roman Space Telescope microlensing survey", "abstract": "Roman will observe microlensing events."},
+        ]
+        accepted, rejected = filter_relevant_scholarly_records(topic, sources)
+        self.assertEqual(len(accepted), 3)
+        self.assertEqual(rejected, [])
+
     def test_general_topic_requires_at_least_two_specific_terms(self):
         topic = "silicon wafer manufacturing"
         weak = {"title": "A new manufacturing process", "abstract": "A general process is described."}
