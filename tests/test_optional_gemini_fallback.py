@@ -29,7 +29,7 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertLessEqual(script["narration_word_count"], 155)
         self.assertEqual(len(set(queries)), 14)
         self.assertIn("December twenty-seventh", narration)
-        self.assertIn("Reuters noted no customer shipment timetable", narration)
+        self.assertIn("Reuters noted that SK hynix had not announced a customer shipment timetable", narration)
         self.assertTrue(any("news/asia-pacific" in source["url"] or "reuters.com" in source["url"]
                             for source in script["research_sources"]))
         self.assertTrue(all("HBM4E" in scene["fact_note"] or "HBM" in scene["fact_note"]
