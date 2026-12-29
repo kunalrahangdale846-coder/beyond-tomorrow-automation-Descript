@@ -92,17 +92,22 @@ class VisualSearchTests(unittest.TestCase):
             patch.object(render_video, "_CURRENT_TOPIC", "HBM4E high-bandwidth memory for AI hardware"),
             patch("render_video.visual_query_variants", return_value=["digital data streams narrow junction"]),
             patch("render_video.pixabay_video", return_value=None),
-            patch("render_video.gemini_video") as gemini_video,
+            patch("render_video.gemini_video", return_value=None) as gemini_video,
+            patch("render_video.gemini_image", return_value=None) as nano_banana,
+            patch("render_video.openverse_image", return_value=None),
+            patch("render_video.pixabay_image", return_value=None),
+            patch("render_video.commons_image", return_value=None),
+            patch("render_video.cloudflare_image", return_value=None) as cloudflare_image,
             patch("render_video.create_semiconductor_motion_visual", return_value=motion_path) as graphic,
-            patch("render_video.cloudflare_image") as cloudflare_image,
         ):
             asset, kind = render_video.get_visual(shot, 2, 2)
         self.assertEqual(asset, motion_path)
         self.assertEqual(kind, "video")
         self.assertEqual(shot["visual_role"], "original_explanatory_motion")
+        gemini_video.assert_called_once()
+        nano_banana.assert_called_once()
+        cloudflare_image.assert_called_once()
         graphic.assert_called_once()
-        gemini_video.assert_not_called()
-        cloudflare_image.assert_not_called()
 
     def test_hbm_motion_beat_schedule_covers_four_separate_scenes(self):
         shot = {
