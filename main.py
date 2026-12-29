@@ -1226,13 +1226,13 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
         },
     ]
     narrations = [
-        "An AI chip can be incredibly fast and still waste time waiting for data. That is why memory bandwidth matters.",
-        "HBM tackles that bottleneck by stacking DRAM dies vertically and placing the memory close to the processor, so data can move through a very wide interface.",
-        "On December twenty-seventh, SK hynix said its next-generation HBM4E had entered mass production. That is a factory milestone, not proof of bulk customer shipments.",
-        "Its eight-layer version combines thirty-two gigabytes with a twelve-nanometre base die beneath the stack.",
-        "SK hynix reports over sixteen gigabits per second per pin and more than twenty percent better power efficiency. Those are company-reported figures.",
-        "Reuters noted that SK hynix had not announced a customer shipment timetable. Qualification and real-world deployment are the next proof points.",
-        "The AI race is not only about faster processors. It is about feeding them data quickly, without wasting energy. Follow Beyond Tomorrow.",
+        "Fast AI chips still wait for data. High-bandwidth memory helps keep processors supplied.",
+        "HBM stacks DRAM dies vertically beside a processor, creating a wide, fast data path.",
+        "On December twenty-seventh, SK hynix said HBM4E had entered mass production. That is not a customer shipment.",
+        "Its eight-high version holds thirty-two gigabytes, with a twelve-nanometre base die beneath the stack.",
+        "SK hynix reports over sixteen gigabits per second per pin and over twenty percent better power efficiency.",
+        "Reuters says no customer shipment date was announced. Qualification is the next milestone.",
+        "AI is also a memory race: move data faster while using less power. Follow Beyond Tomorrow.",
     ]
     captions = [
         "AI'S MEMORY RACE", "STACKED FOR SPEED", "HBM4E IS HERE",
@@ -1348,10 +1348,10 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
             for source in sources
         ],
     }
-    # This current-affairs story needs slightly more narration to preserve the
-    # source caveat (production is not customer shipment) and explain the physical
-    # stack accurately. Keep this exception local; the default profile stays 95–110.
-    count = validate_script(data, max_words=155)
+    # Keep the source caveat (mass production is not customer shipment) while
+    # staying inside the same 95–110 word Short budget as other daily videos.
+    # This avoids forcing Edge TTS above the renderer's safe 1.25x tempo ceiling.
+    count = validate_script(data)
     data["narration_word_count"] = count
     print(
         f"HBM4E source-specific fallback validated: {count} words, "
