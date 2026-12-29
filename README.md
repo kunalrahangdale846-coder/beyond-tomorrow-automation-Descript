@@ -52,6 +52,34 @@ The selector (and downstream video handoff):
 
 After a successful run, download the `beyond-tomorrow-topic-selection-RUN_ID` artifact to see the chosen topic and its evidence. Headlines are discovery signals only; the video-writing stage must still verify all science claims against primary sources.
 
+
+## YouTube channel connection
+
+The uploader uses Google OAuth, not a YouTube API key. The authorization utility requests only the scopes needed to upload videos, verify the intended channel, and read non-monetary YouTube Analytics for the channel-improvement feedback loop:
+
+- `youtube.upload` — upload the approved video and its metadata.
+- `youtube.readonly` — verify the exact target channel before any upload.
+- `yt-analytics.readonly` — read channel/video performance metrics such as views, watch time and retention-related measures.
+
+One-time setup:
+
+1. In Google Cloud Console, create or select a project for Beyond Tomorrow.
+2. Enable **YouTube Data API v3** and **YouTube Analytics API**.
+3. Configure Google Auth Platform. For a single-owner personal automation, choose **Personal** audience mode if the console offers it for this new project. It is limited to the account that created the app and avoids the seven-day token expiry that applies to External apps left in Testing. If using External mode, do not leave the app in Testing for ongoing automation.
+4. Create an OAuth client of type **Desktop app** and download its JSON file.
+5. Save it in the repository working folder as `client_secret.json`, then run `python authorize_youtube.py --client-secrets client_secret.json --output youtube_token.json`.
+6. Complete Google's consent screen using the Google account that owns or manages the intended YouTube channel. The script prints the channel names and IDs visible to that account. Confirm the exact Beyond Tomorrow channel.
+7. In GitHub repository Settings → Secrets and variables → Actions, add:
+   - `YOUTUBE_CLIENT_SECRETS_JSON` — complete contents of the downloaded OAuth client JSON.
+   - `YOUTUBE_TOKEN_JSON` — complete contents of `youtube_token.json`.
+   - `YOUTUBE_CHANNEL_ID` — exact channel ID printed by the authorization script.
+
+Never upload these JSON files to the repository, paste them into issues, or share them in chat. The uploader fails closed if `YOUTUBE_CHANNEL_ID` is missing or does not match the authenticated account's visible channels.
+
+The upload workflow currently runs separately from video generation. It loads the generated `video_metadata.json` and `thumbnail.jpg`, uploads the title, description, tags and video, then attempts to set the custom thumbnail. The video is initially Private or Unlisted. A future approval-gated release job can make the generated recommendation/preview actionable without removing the human approval requirement.
+
+The Analytics permission enables an evidence-based feedback loop; it does not itself confer monetization eligibility. Channel analytics and YPP requirements must be evaluated separately.
+
 ## Canva integration status
 
 The repository recognises the Beyond Tomorrow Brand Kit and its navy/purple/blue palette. However, **the GitHub production workflow does not yet create or export designs through Canva**. The OAuth Worker root and authorization route responded successfully, but the probed design/export routes returned HTTP 404 on 2026-12-29. The reference design also has no Autofill fields, and the exact logo file is not bundled in this repository. Until the Worker exposes authenticated Canva design and export routes and the logo asset is available to the workflow, the thumbnail is rendered locally with Pillow using the stored brand layout. Do not describe this as a Canva-generated thumbnail.
