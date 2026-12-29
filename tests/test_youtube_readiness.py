@@ -93,14 +93,21 @@ class VisualMixReadinessTests(unittest.TestCase):
         passed, details = assess_visual_mix(scenes, credits)
         self.assertFalse(passed)
         self.assertEqual(details["premium_visual_count"], 0)
-        self.assertIn("Required: 4 beats across 4 scenes", details["detail"])
+        self.assertIn("Required: 7 beats across 5 scenes", details["detail"])
 
     def test_four_source_clips_across_four_scenes_pass(self):
-        scenes, credits = self.make_inventory({1, 2, 3, 4})
+        scenes, credits = self.make_inventory({1, 2, 3, 4, 5, 6, 7})
         passed, details = assess_visual_mix(scenes, credits)
         self.assertTrue(passed)
-        self.assertEqual(details["premium_visual_count"], 4)
-        self.assertEqual(details["premium_motion_count"], 4)
+        self.assertEqual(details["premium_visual_count"], 7)
+        self.assertEqual(details["premium_motion_count"], 7)
+
+    def test_six_external_beats_are_not_enough_for_a_seven_scene_short(self):
+        scenes, credits = self.make_inventory({1, 2, 3, 4, 5, 6})
+        passed, details = assess_visual_mix(scenes, credits)
+        self.assertFalse(passed)
+        self.assertEqual(details["premium_visual_count"], 6)
+        self.assertIn("Required: 7 beats across 5 scenes", details["detail"])
 
     def test_source_stills_without_any_source_or_ai_motion_do_not_pass(self):
         scenes, credits = self.make_inventory({1, 2, 3, 4})
