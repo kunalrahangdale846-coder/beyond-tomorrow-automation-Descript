@@ -251,7 +251,7 @@ jobs:
           ENABLE_CLOUDFLARE_TTS: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' && (vars.ENABLE_CLOUDFLARE_TTS || 'true') || 'false' }}
           ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
           ENABLE_AI_IMAGES: ${{ secrets.GEMINI_API_KEY != '' && (vars.ENABLE_AI_IMAGES || 'true') || 'false' }}
-          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '4' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ vars.AI_IMAGE_MAX_PER_RUN || '2' }}
           ENABLE_AI_VIDEO: ${{ vars.ENABLE_AI_VIDEO || 'false' }}
           AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
           CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
