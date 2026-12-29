@@ -65,11 +65,19 @@ class VisualSemanticQATests(unittest.TestCase):
             kind="image", hbm_topic=True,
         ))
 
-    def test_ram_page_with_memory_tags_allowed_as_context(self):
-        self.assertTrue(pixabay_hbm_candidate_allowed(
+    def test_generic_ram_module_is_not_mistaken_for_hbm_image(self):
+        self.assertFalse(pixabay_hbm_candidate_allowed(
             "HBM memory chip",
-            "RAM, memory, chip, semiconductor",
+            "RAM, memory, chip, semiconductor, DRAM",
             "https://pixabay.com/photos/tech-ram-gpu-technology-computer-1137487/",
+            kind="image", hbm_topic=True,
+        ))
+
+    def test_stacked_dram_memory_image_is_allowed(self):
+        self.assertTrue(pixabay_hbm_candidate_allowed(
+            "HBM stacked DRAM memory die",
+            "DRAM, memory, stacked die, HBM",
+            "https://pixabay.com/photos/hbm-stacked-dram-memory-die-1137487/",
             kind="image", hbm_topic=True,
         ))
 

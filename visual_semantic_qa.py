@@ -17,7 +17,8 @@ from urllib.parse import unquote, urlparse
 PIXABAY_VIDEO_ID = re.compile(r"/videos/id-(\d+)")
 PIXABAY_IMAGE_ID = re.compile(r"/photos/[^?#]*?-(\d+)(?:/|$)")
 TOKEN = re.compile(r"[a-z0-9]+")
-HBM_MEMORY_TERMS = {"hbm", "hbm4", "hbm4e", "dram", "memory", "ram", "dimm"}
+HBM_MEMORY_TERMS = {"hbm", "hbm4", "hbm4e", "dram", "memory"}
+HBM_SPECIFIC_TERMS = {"hbm", "hbm4", "hbm4e", "dram", "stacked", "high", "bandwidth"}
 HBM_BAD_IMAGE_SLUG_TERMS = {
     "gift", "gifts", "present", "presents", "christmas", "holiday", "ornament",
     "celebration", "wedding", "cake", "food", "fruit", "flower", "flowers",
@@ -64,20 +65,23 @@ def pixabay_hbm_candidate_allowed(
     matched_memory_terms = tag_terms.intersection(HBM_MEMORY_TERMS)
     if kind == "video":
         # Video item URLs expose only a numeric ID, so require multiple explicit
-        # memory-family tags rather than accepting a generic chip clip tagged
-        # with one broad term.
-        return len(matched_memory_terms) >= 2
+        # memory-family tags and at least one high-bandwidth/DRAM-specific term.
+        return (
+            len(matched_memory_terms) >= 2
+            and bool(tag_terms.intersection(HBM_SPECIFIC_TERMS))
+        )
 
     if kind == "image":
         title_terms = _slug_tokens(source_url)
-        # Pixabay image titles are a useful second signal. Generic chip/PCB
-        # images are not specific enough for an HBM story, and unrelated titles
-        # such as gifts/christmas must never pass because tags contain 'memory'.
+        # Still images need both provider memory tags and a descriptive title
+        # that explicitly identifies stacked memory or DRAM/HBM. Plain RAM
+        # modules and generic chip macros are not treated as HBM visuals.
         if title_terms.intersection(HBM_BAD_IMAGE_SLUG_TERMS):
             return False
-        if not title_terms.intersection(HBM_MEMORY_TERMS):
-            return False
-        return bool(matched_memory_terms)
+        return (
+            len(matched_memory_terms) >= 2
+            and bool(title_terms.intersection(HBM_SPECIFIC_TERMS))
+        )
     return True
 
 
