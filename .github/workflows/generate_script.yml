@@ -110,7 +110,7 @@ jobs:
 
       - name: Check Python syntax and research fallback
         run: |
-          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py
+          python -m compileall -q main.py render_video.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
@@ -545,6 +545,15 @@ jobs:
           if visual_manifest_error:
               raise SystemExit('Final visual delivery manifest failed: ' + visual_manifest_error)
 
+          # Reject unrelated stock footage, repeated provider IDs, and a single creator
+          # dominating the visual package before checking frame-level diversity.
+          from visual_semantic_qa import validate_visual_semantic_delivery, write_visual_semantic_report
+          semantic = validate_visual_semantic_delivery(timeline_scenes, credits)
+          write_visual_semantic_report(semantic, Path('output/visual_semantic_qa_report.json'))
+          if not semantic.get('passed'):
+              raise SystemExit('Visual semantic/source diversity gate failed: ' + '; '.join(semantic.get('errors', [])))
+          print(f"Visual semantic/source diversity: {semantic['checked_pixabay_videos']} Pixabay videos checked; PASS")
+
           # Different filenames and video containers are not proof of different shots.
           # Compare the actual sampled frames so a repeated diagram cannot pass QA.
           from visual_diversity import validate_visual_diversity, write_visual_diversity_report
@@ -656,6 +665,7 @@ jobs:
             output/visual_contact_sheet.jpg
             output/visual_coverage_report.json
             output/visual_diversity_report.json
+            output/visual_semantic_qa_report.json
             output/remotion_timeline.json
             output/assets/subtitles_*.srt
             output/remotion_timeline.json
