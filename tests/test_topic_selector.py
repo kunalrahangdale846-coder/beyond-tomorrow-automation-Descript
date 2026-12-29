@@ -222,6 +222,40 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(len(ranked), 1)
         self.assertEqual(ranked[0]["headline_count"], 2)
 
+    def test_ai_in_your_brain_topic_rejects_unrelated_privacy_and_sleep_headlines(self) -> None:
+        headlines = [
+            article(
+                0,
+                "PlayStation privacy policy: 3 ways AI uses your data",
+                "Shattered",
+                5,
+                "artificial_intelligence",
+            ),
+            article(
+                1,
+                "Get Ready for AI in Your Brain",
+                "WIRED",
+                4,
+                "artificial_intelligence",
+            ),
+            article(
+                2,
+                "How white and pink noise really affect your sleep and your brain",
+                "New Scientist",
+                8,
+                "life_sciences",
+            ),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Get Ready for AI in Your Brain",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(ranked, [])
+
+    def test_generic_editorial_words_are_not_story_specific_terms(self) -> None:
+        terms = informative_tokens("Get Ready for AI in Your Brain")
+        self.assertEqual(terms, {"brain"})
+
     def test_fallback_clustering_finds_cross_publisher_story(self) -> None:
         candidates = build_fallback_candidates(self.headlines)
         selected = score_topic_candidates(candidates, self.headlines, [], now=NOW)
