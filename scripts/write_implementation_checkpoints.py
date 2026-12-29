@@ -81,13 +81,16 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
     )
 
     machine_pass = readiness.get("automated_checks_passed") is True if isinstance(readiness, dict) else False
+    nano_enabled = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
+    flux_enabled = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").lower() == "true"
     checkpoints = {
         "A_visual_generation": {
-            "status": "implemented",
+            "status": "implemented" if nano_enabled and flux_enabled else "partial",
+            "implementation_status": "implemented",
             "priority": "P1",
             "nano_banana_model": os.environ.get("AI_IMAGE_MODEL", "gemini-3-pro-image"),
-            "nano_banana_2k_enabled": os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true",
-            "independent_cloudflare_flux_fallback_enabled": os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").lower() == "true",
+            "nano_banana_2k_enabled": nano_enabled,
+            "independent_cloudflare_flux_fallback_enabled": flux_enabled,
             "generation_caps": {
                 "nano_banana_max_per_run": int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "2")),
                 "cloudflare_flux_max_per_run": int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "0")),
@@ -99,12 +102,14 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
             },
             "details": (
                 "Scene-specific 9:16 Nano Banana Pro 2K prompts and an independent Cloudflare FLUX "
-                "provider are in the resolver. Runtime counts show what this run actually generated; "
-                "provider quota/rate limits can still force the workflow to use reviewed source media."
+                "provider are in the resolver. FLUX is deliberately opt-in because this account has a "
+                "limited free daily allocation and we must not risk unexpected charges. Runtime counts "
+                "show what this run actually generated; provider quota/rate limits can still force reviewed source media."
             ),
         },
         "B_real_footage_selection": {
-            "status": "implemented" if multi_frame_sampling else "blocked",
+            "status": "implemented" if multi_frame_sampling and official_video_count >= (4 if len(timeline_scenes) >= 7 else 3) else "blocked_for_this_run",
+            "implementation_status": "implemented" if multi_frame_sampling else "blocked",
             "priority": "P1",
             "multi_frame_review": {
                 "enabled": multi_frame_sampling,
