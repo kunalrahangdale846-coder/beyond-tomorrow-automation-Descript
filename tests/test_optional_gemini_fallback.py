@@ -25,10 +25,11 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertEqual(len(script["scenes"]), 7)
         self.assertTrue(all(len(scene["shots"]) == 2 for scene in script["scenes"]))
         self.assertGreaterEqual(script["narration_word_count"], main.MIN_WORDS)
-        self.assertLessEqual(script["narration_word_count"], main.MAX_WORDS)
+        # The current HBM4E story has an explicit, source-caveated 155-word ceiling.
+        self.assertLessEqual(script["narration_word_count"], 155)
         self.assertEqual(len(set(queries)), 14)
         self.assertIn("December twenty-seventh", narration)
-        self.assertIn("Reuters noted no customer shipment timetable", narration)
+        self.assertIn("Reuters noted that SK hynix had not announced a customer shipment timetable", narration)
         self.assertTrue(any("news/asia-pacific" in source["url"] or "reuters.com" in source["url"]
                             for source in script["research_sources"]))
         self.assertTrue(all("HBM4E" in scene["fact_note"] or "HBM" in scene["fact_note"]
@@ -74,7 +75,7 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
         self.assertEqual(saved_script["generation_model"],
                          "SK hynix and Reuters HBM4E source-specific editorial fallback")
         self.assertEqual(len(saved_script["scenes"]), 7)
-        self.assertEqual(saved_script["narration_word_count"], 99)
+        self.assertEqual(saved_script["narration_word_count"], 149)
         self.assertEqual(len(saved_script["research_sources"]), 3)
         self.assertTrue(any("news.skhynix.com" in item["url"] for item in saved_script["research_sources"]))
         self.assertTrue(any("reuters.com" in item["url"] for item in saved_script["research_sources"]))

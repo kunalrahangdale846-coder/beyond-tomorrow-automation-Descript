@@ -15,7 +15,6 @@ on:
         options:
           - unlisted
           - private
-          - public
         default: unlisted
       made_for_kids:
         description: Is this video specifically made for children?
@@ -69,14 +68,32 @@ jobs:
           PRIVACY_STATUS: ${{ inputs.privacy_status }}
         run: |
           python - <<'PY'
+          import json
           from pathlib import Path
-          required = [Path('output/beyond_tomorrow_short.mp4'), Path('output/video_metadata.json')]
+          required = [
+              Path('output/beyond_tomorrow_short.mp4'),
+              Path('output/video_metadata.json'),
+              Path('output/script.json'),
+              Path('output/thumbnail.jpg'),
+              Path('output/asset_credits.json'),
+              Path('output/visual_coverage_report.json'),
+              Path('output/visual_diversity_report.json'),
+              Path('output/visual_semantic_qa_report.json'),
+              Path('output/remotion_timeline.json'),
+          ]
           missing = [str(p) for p in required if not p.is_file() or p.stat().st_size == 0]
           if missing:
-              raise SystemExit('Selected artifact is missing required upload files: ' + ', '.join(missing))
-          print('Review artifact is complete.')
+              raise SystemExit('Selected artifact is missing required review/QA files: ' + ', '.join(missing))
+          for name in ('visual_diversity_report.json', 'visual_semantic_qa_report.json'):
+              report = json.loads(Path('output', name).read_text(encoding='utf-8'))
+              if report.get('passed') is not True:
+                  raise SystemExit(f'{name} is not approved; refusing upload.')
+          credits = json.loads(Path('output/asset_credits.json').read_text(encoding='utf-8'))
+          if not isinstance(credits, list) or not credits:
+              raise SystemExit('Asset credit manifest is empty or invalid; refusing upload.')
+          print('Review artifact contains the MP4, thumbnail, script, credits and passing visual QA reports.')
           PY
-          echo "Ready to upload reviewed video with privacy status: ${PRIVACY_STATUS}"
+          echo "Ready to upload as ${PRIVACY_STATUS}. Public publishing is deliberately left to a separate human review in YouTube Studio."
 
       - name: Upload video to the authorized YouTube channel
         env:

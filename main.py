@@ -612,7 +612,7 @@ def validate_factory_robotics_alignment(data: dict[str, Any]) -> None:
                     )
 
 
-def validate_script(data: dict[str, Any], topic: str = "") -> int:
+def validate_script(data: dict[str, Any], topic: str = "", *, max_words: int | None = None) -> int:
     for key in ("title", "hook", "description", "scenes", "tags"):
         if key not in data:
             raise ValueError(f"Script is missing required field: {key}")
@@ -635,8 +635,11 @@ def validate_script(data: dict[str, Any], topic: str = "") -> int:
                 if not isinstance(shot.get(key), str) or not shot[key].strip():
                     raise ValueError(f"Scene {scene_no}, shot {shot_no} is missing {key}")
     count = word_count(scenes)
-    if not MIN_WORDS <= count <= MAX_WORDS:
-        raise ValueError(f"Narration word count is {count}; target is {MIN_WORDS}-{MAX_WORDS}")
+    effective_max_words = MAX_WORDS if max_words is None else max_words
+    if effective_max_words < MIN_WORDS:
+        raise ValueError(f"max_words must be at least {MIN_WORDS}")
+    if not MIN_WORDS <= count <= effective_max_words:
+        raise ValueError(f"Narration word count is {count}; target is {MIN_WORDS}-{effective_max_words}")
     if not isinstance(data["tags"], list):
         raise ValueError("tags must be a JSON array")
     data["tags"] = [str(tag).strip() for tag in data["tags"] if str(tag).strip()][:15]
@@ -1329,7 +1332,10 @@ def _build_hbm4e_fallback(topic: str) -> dict[str, Any]:
             for source in sources
         ],
     }
-    count = validate_script(data)
+    # This current-affairs story needs slightly more narration to preserve the
+    # source caveat (production is not customer shipment) and explain the physical
+    # stack accurately. Keep this exception local; the default profile stays 95–110.
+    count = validate_script(data, max_words=155)
     data["narration_word_count"] = count
     print(
         f"HBM4E source-specific fallback validated: {count} words, "

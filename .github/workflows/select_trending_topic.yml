@@ -86,7 +86,7 @@ jobs:
       - name: Select a fresh, evidence-backed science topic
         id: select
         env:
-          GEMINI_API_KEY: ''
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TOPIC_HISTORY_FILE: .cache/topic_history.json
         run: python -u select_trending_topic.py
 
