@@ -121,14 +121,35 @@ def main():
             if location:
                 auth_entry["redirect_destination"] = sanitize_location(location)
                 auth_entry["redirects_to_canva"] = "canva.com" in urlsplit(location).netloc.lower()
+                # OAuth scope names are permission labels, not credentials. Record
+                # only the labels so we can verify design creation/export scopes
+                # without storing state, codes, tokens or other query values.
+                query_values = dict(parse_qsl(urlsplit(location).query, keep_blank_values=True))
+                requested_scopes = sorted(set(query_values.get("scope", "").split()))
+                auth_entry["requested_scopes"] = requested_scopes
+                required_scopes = {
+                    "design:content:read", "design:content:write",
+                    "design:meta:read", "asset:read", "asset:write",
+                    "brandtemplate:meta:read", "brandtemplate:content:read",
+                }
+                auth_entry["required_scopes_present"] = sorted(required_scopes & set(requested_scopes))
+                auth_entry["missing_scopes_for_automated_thumbnail"] = sorted(required_scopes - set(requested_scopes))
             if body:
                 auth_entry["body_mentions_oauth"] = bool(re.search(rb"(?i)oauth|authorize|canva", body))
             report["worker"]["probes"].append(auth_entry)
 
-            for path in ("/health", "/api/health", "/openapi.json"):
+            for path in (
+                "/health", "/api/health", "/openapi.json",
+                "/api/design", "/api/export", "/api/thumbnail",
+                "/api/create-design", "/api/create-thumbnail",
+                "/api/canva/design", "/api/canva/export", "/api/status",
+            ):
                 status, content_type, _, _ = request(base + path, headers, follow=True)
                 report["worker"]["probes"].append({
-                    "path": path, "http_status": status, "content_type": content_type
+                    "path": path,
+                    "http_status": status,
+                    "content_type": content_type,
+                    "route_detected": status is not None and status != 404,
                 })
     else:
         report["worker"]["url_validation"] = "missing_CANVA_WORKER_URL"
