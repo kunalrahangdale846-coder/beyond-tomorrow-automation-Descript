@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "3.2"
+TOPIC_SELECTOR_VERSION = "3.3"
 MAX_SUPPORTING_HEADLINE_AGE_HOURS = 72.0
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
@@ -35,6 +35,8 @@ SCIENCE_FEEDS: tuple[tuple[str, str], ...] = (
     ("climate_energy", "(climate science OR renewable energy OR battery OR solar research OR grid storage) when:7d"),
     ("life_sciences", "(biology OR genetics OR neuroscience OR medical research OR gene editing) when:7d"),
     ("artificial_intelligence", "(artificial intelligence OR generative AI OR machine learning OR foundation model) when:7d"),
+    ("ai_product_privacy", '("Anthropic" OR "Claude Desktop" OR "AI assistant") (privacy OR "data collection" OR telemetry OR "device scanning") when:7d'),
+    ("ai_model_security", '("Gemini" OR "AI model" OR "artificial intelligence") (hacker OR stolen OR "code theft" OR "cyber intrusion" OR "security breach") when:7d'),
     # Search the HBM news lane separately and early: a broad semiconductor feed
     # can fill its 14-item quota with unrelated GPU/fab stories before a fresh
     # memory announcement is represented by multiple independent publishers.
@@ -77,6 +79,15 @@ PROMOTIONAL_PUBLISHER_MARKERS = (
 
 
 DIRECT_SCIENCE_FEEDS: tuple[tuple[str, str, str, str], ...] = (
+    # Technology desks are essential when Google News search RSS is unavailable.
+    # Keep direct publisher identity so a single publisher is never counted twice.
+    ("bbc_technology", "https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC News", "frontier_technology"),
+    ("guardian_technology", "https://www.theguardian.com/technology/rss", "The Guardian", "frontier_technology"),
+    ("the_verge_technology", "https://www.theverge.com/rss/index.xml", "The Verge", "frontier_technology"),
+    ("ars_technica", "https://feeds.arstechnica.com/arstechnica/index", "Ars Technica", "frontier_technology"),
+    ("techcrunch", "https://techcrunch.com/feed/", "TechCrunch", "frontier_technology"),
+    ("mit_technology_review", "https://www.technologyreview.com/feed/", "MIT Technology Review", "frontier_technology"),
+    ("wired_technology", "https://www.wired.com/feed/rss", "WIRED", "frontier_technology"),
     ("bbc_science", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "BBC News", "general_science"),
     ("nature_news", "https://www.nature.com/nature.rss", "Nature", "general_science"),
     ("phys_org", "https://phys.org/rss-feed/", "Phys.org", "general_science"),
