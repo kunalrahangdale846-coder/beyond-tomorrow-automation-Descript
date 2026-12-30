@@ -40,8 +40,8 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
     def test_visual_queries_offer_server_and_fiber_optic_context(self) -> None:
         with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
             variants = render_video.visual_query_variants(self.shot)
-        self.assertIn("data center server racks", variants)
-        self.assertIn("fiber optic network cabling data center", variants)
+        self.assertIn("data center server racks close up", variants)
+        self.assertIn("server room network cabling close up", variants)
         self.assertEqual(variants[0], "fiber optic cables glowing rack")
 
     def test_keycard_search_variants_prioritize_physical_access_control_footage(self) -> None:
