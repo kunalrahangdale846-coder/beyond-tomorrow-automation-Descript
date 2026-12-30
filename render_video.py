@@ -700,7 +700,7 @@ def pixabay_video(
             print(f"Skipping weak visual search query: {query!r}", flush=True)
             return None
 
-        ranked: list[tuple[int, int, dict, str, str, list[tuple[int, str, dict]]]] = []
+        ranked: list[tuple[int, int, dict, str, str, list[tuple[int, str, dict]], str]] = []
         for item in payload.get("hits", []):
             if not isinstance(item, dict):
                 continue
@@ -763,11 +763,11 @@ def pixabay_video(
                 continue
             variants.sort(key=lambda row: row[0], reverse=True)
             ranked.append((
-                score, variants[0][0], item, video_id, tags, variants[:4]
+                score, variants[0][0], item, video_id, tags, variants[:4], page_url
             ))
 
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        for score, _, item, video_id, tags, variants in ranked[:20]:
+        for score, _, item, video_id, tags, variants, page_url in ranked[:20]:
             target = ASSETS / f"pixabay_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
             creator = str(item.get("user") or "").strip()
             if not pixabay_creator_is_allowed(creator, _PIXABAY_CREATOR_COUNTS):
