@@ -40,7 +40,7 @@ GENERIC_VISUAL_STOP_TERMS = {
 # wording (e.g. "turnstile" for "badge reader", or "coding" for "source code").
 # Count distinct semantic concepts, not raw token overlap, in the final gate.
 SEMANTIC_MATCH_GROUPS = {
-    "access_control": {"badge", "keycard", "card", "reader", "turnstile", "access", "entry", "credential", "authentication", "security", "secure"},
+    "access_control": {"badge", "keycard", "card", "reader", "turnstile", "access", "entry", "credential", "authentication"},
     "people": {"employee", "staff", "person", "worker", "guard", "officer", "analyst", "programmer", "developer"},
     "computing_hardware": {"computer", "pc", "desktop", "workstation", "terminal", "monitor", "screen", "keyboard", "laptop"},
     "software_code": {"code", "coding", "programming", "software", "source", "script", "developer", "terminal"},
