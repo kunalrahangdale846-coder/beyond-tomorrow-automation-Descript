@@ -60,6 +60,34 @@ class VisualSemanticQATests(unittest.TestCase):
             "microchip, circuit board, desktop computer, macro",
         ))
 
+    def test_final_qa_accepts_production_cpu_socket_clip_as_contextual_broll(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot(
+                    "pixabay_scene_01_shot_01.mp4",
+                    "HBM memory stack beside AI accelerator chip package macro",
+                ),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [credit(
+            "pixabay_scene_01_shot_01.mp4",
+            "ronbd",
+            "https://pixabay.com/videos/id-32386/",
+            "CPU, processor, computer, motherboard, CPU socket, installation, "
+            "PC building, hardware, computer assembly, electronic component, "
+            "microchip, circuit board, desktop computer, hand, fingertip, "
+            "close-up, macro, computer repair, technology, precision",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline,
+            credits,
+            topic="SK hynix starts HBM4E chip production as Samsung rivalry intensifies",
+        )
+        self.assertTrue(report["passed"], report["errors"])
+        self.assertEqual(report["checked_pixabay_videos"], 1)
+
     def test_context_image_title_contradiction_blocks_contextual_fabrication_tags(self):
         query = "semiconductor wafer fabrication cleanroom"
         tags = "semiconductor, silicon, wafer, cleanroom, fabrication, production"
