@@ -208,11 +208,11 @@ def validate_visual_semantic_delivery(
                     "provider tags do not sufficiently match this scene's search intent "
                     f"(matched terms={matched}; at least two are required)"
                 )
-            elif hbm_topic and shot.get("visual_role") == "contextual_semiconductor_broll" and len(matched) < 2:
-                errors.append(
-                    "contextual semiconductor B-roll does not match at least two terms in its contextual shot brief"
-                )
-
+            # The contextual route already validates two semiconductor subject
+            # tags plus a real manufacturing/assembly process. Do not then
+            # require generic provider tags to repeat two exact words from the
+            # query: legitimate CPU-socket/package footage uses different
+            # vocabulary (e.g. "processor", "microchip", "installation").
             source_url = str(credit.get("source_url", ""))
             source_id = _asset_id(source_url, asset_kind)
             source_key = f"{asset_kind}:{source_id}" if source_id else ""
