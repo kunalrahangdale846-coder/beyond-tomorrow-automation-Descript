@@ -40,9 +40,32 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
     def test_visual_queries_offer_server_and_fiber_optic_context(self) -> None:
         with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
             variants = render_video.visual_query_variants(self.shot)
-        self.assertIn("data center server racks", variants)
-        self.assertIn("fiber optic network cabling data center", variants)
+        self.assertIn("data center server racks close up", variants)
+        self.assertIn("server room network cabling close up", variants)
         self.assertEqual(variants[0], "fiber optic cables glowing rack")
+
+    def test_keycard_search_variants_prioritize_physical_access_control_footage(self) -> None:
+        shot = {
+            "search_query": "employee keycard entry secure server room",
+            "visual_prompt": "An employee swipes a security badge at a secure server-room entrance.",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            variants = render_video.visual_query_variants(shot)
+        self.assertEqual(variants[0], "employee keycard entry secure server room")
+        self.assertIn("employee security badge reader access control", variants)
+        self.assertIn("secure server room keycard entry", variants)
+
+    def test_local_motion_composition_varies_by_the_actual_shot_subject(self) -> None:
+        cases = [
+            ({"search_query": "employee keycard entry secure server room"}, "access_control"),
+            ({"search_query": "software developer source code terminal"}, "code_workstation"),
+            ({"search_query": "digital forensics analyst reviewing system logs"}, "digital_forensics"),
+            ({"search_query": "cybersecurity analysts monitoring network dashboard"}, "security_operations"),
+            ({"search_query": "data center server racks"}, "data_center"),
+        ]
+        for shot, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(render_video.gemini_security_visual_variant(shot), expected)
 
     def test_ai_security_motion_visual_obeys_shared_35_percent_cap(self) -> None:
         credits = [

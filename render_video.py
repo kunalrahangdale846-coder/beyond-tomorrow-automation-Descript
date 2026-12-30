@@ -2027,17 +2027,17 @@ def visual_query_variants(shot: dict) -> list[str]:
     if is_gemini_model_code_theft_topic():
         # The reported incident is not NASA/space content. Search real technology
         # B-roll by the visible subject and retain the explicit illustrative role.
-        if any(term in raw_lower for term in ("fiber", "optic", "cable", "rack", "server", "data center", "cloud")):
+        if any(term in raw_lower for term in ("credential", "badge", "keycard", "access", "identity", "login", "entry", "swipe")):
             candidates.extend([
-                "data center server racks",
-                "fiber optic network cabling data center",
-                "cloud computing server room",
+                "employee security badge reader access control",
+                "secure server room keycard entry",
+                "data center access control door",
             ])
-        elif any(term in raw_lower for term in ("credential", "badge", "access", "identity", "login")):
+        elif any(term in raw_lower for term in ("fiber", "optic", "cable", "rack", "server", "data center", "cloud")):
             candidates.extend([
-                "employee access control security authentication",
-                "identity access management secure login computer",
-                "secure office badge access reader",
+                "data center server racks close up",
+                "server room network cabling close up",
+                "cloud computing server room",
             ])
         elif any(term in raw_lower for term in ("code", "developer", "software", "terminal", "programmer")):
             candidates.extend([
@@ -2045,11 +2045,11 @@ def visual_query_variants(shot: dict) -> list[str]:
                 "programmer typing source code workstation",
                 "software engineering computer workstation",
             ])
-        elif any(term in raw_lower for term in ("cyber", "security", "forensic", "incident", "monitor")):
+        elif any(term in raw_lower for term in ("cyber", "security", "forensic", "incident", "monitor", "dashboard", "network")):
             candidates.extend([
-                "cybersecurity operations center analysts",
-                "cyber incident response workstation",
-                "digital forensics analyst workstation",
+                "cybersecurity analysts monitoring network dashboard",
+                "cyber incident response security operations room",
+                "digital forensics analyst computer workstation",
             ])
         else:
             candidates.extend([
@@ -5011,6 +5011,31 @@ def is_gemini_security_motion_eligible(shot: dict[str, Any]) -> bool:
     ))
 
 
+def gemini_security_visual_variant(shot: dict[str, Any]) -> str:
+    """Choose a distinct explanatory composition from the actual shot subject."""
+    description = " ".join(str(shot.get(key, "")) for key in (
+        "search_query", "visual_prompt", "narration", "caption",
+    )).lower()
+    if any(term in description for term in (
+        "badge", "keycard", "credential", "access", "login", "entry", "swipe",
+    )):
+        return "access_control"
+    if any(term in description for term in (
+        "source code", "developer", "programmer", "software", "terminal",
+    )):
+        return "code_workstation"
+    if any(term in description for term in (
+        "forensic", "evidence", "system logs", "digital investigation",
+    )):
+        return "digital_forensics"
+    if any(term in description for term in (
+        "cybersecurity", "security operations", "incident response", "analysts",
+        "monitoring", "network security", "dashboard",
+    )):
+        return "security_operations"
+    return "data_center"
+
+
 def create_gemini_security_motion_visual(
     shot: dict[str, Any], scene_no: int, shot_no: int
 ) -> Path:
@@ -5042,56 +5067,155 @@ def create_gemini_security_motion_visual(
     rng = random.Random(7300 + int(scene_no) * 97 + int(shot_no) * 31)
     frame_count = 120
     cx, cy = 540, 980
+    variant = gemini_security_visual_variant(shot)
+    accent_sets = {
+        "access_control": ((80, 214, 231), (113, 162, 255), (107, 224, 186)),
+        "code_workstation": ((87, 194, 255), (168, 135, 255), (99, 225, 194)),
+        "digital_forensics": ((104, 203, 242), (157, 166, 255), (255, 199, 120)),
+        "security_operations": ((81, 221, 201), (117, 159, 255), (255, 194, 111)),
+        "data_center": ((100, 207, 255), (174, 125, 255), (255, 205, 130)),
+    }
+    primary, secondary, green = accent_sets[variant]
     base = Image.new("RGB", (W, H), (4, 10, 22))
     bg = ImageDraw.Draw(base)
     for y in range(H):
         t = y / max(1, H - 1)
         bg.line((0, y, W, y), fill=(int(4 + 3*t), int(10 + 9*t), int(22 + 20*t)))
 
-    # Subtle data-centre depth: repeated rack silhouettes, vents and restrained
-    # LEDs. This represents generic infrastructure, not Google's real facility.
-    for side in ("left", "right"):
-        rack_x = 52 if side == "left" else 790
-        for rack_index in range(3):
-            x = rack_x + rack_index * 78
-            box = (x, 280 + rack_index * 28, x + 58, 1640 - rack_index * 18)
-            bg.rounded_rectangle(box, radius=12, fill=(8, 23, 43), outline=(35, 77, 112), width=3)
-            for bay in range(7):
-                top = 315 + rack_index * 28 + bay * 175
-                bg.rounded_rectangle((x+8, top, x+50, top+118), radius=5,
-                                     fill=(5, 15, 31), outline=(35, 76, 109), width=2)
-                for led in range(3):
-                    led_x = x + 17 + led * 12
-                    bg.ellipse((led_x, top+12, led_x+5, top+17),
-                               fill=rng.choice(((68, 203, 235), (77, 220, 172), (101, 133, 255))))
-                for vent in range(4):
-                    yv = top + 48 + vent * 12
-                    bg.line((x+13, yv, x+44, yv), fill=(31, 58, 84), width=2)
+    if variant == "access_control":
+        # Physical secure-room entry: an abstract door, a card reader and
+        # a generic badge. No real identity, credential or access sequence.
+        bg.rounded_rectangle((190, 250, 850, 1670), radius=34,
+                             fill=(6, 19, 35), outline=(38, 91, 132), width=6)
+        bg.rounded_rectangle((235, 295, 805, 1625), radius=22,
+                             fill=(8, 28, 49), outline=(30, 70, 105), width=3)
+        bg.line((700, 315, 700, 1605), fill=(52, 96, 132), width=4)
+        bg.ellipse((745, 930, 790, 975), fill=(23, 47, 68), outline=secondary, width=4)
+        bg.rounded_rectangle((278, 780, 440, 1200), radius=24,
+                             fill=(8, 35, 57), outline=primary, width=5)
+        bg.rounded_rectangle((308, 830, 410, 1055), radius=12,
+                             fill=(5, 19, 34), outline=(50, 101, 143), width=3)
+        bg.ellipse((348, 875, 370, 897), fill=green)
+        bg.rounded_rectangle((482, 875, 660, 1015), radius=18,
+                             fill=(11, 43, 70), outline=secondary, width=4)
+        bg.ellipse((552, 900, 608, 956), outline=(212, 233, 250), width=4)
+        bg.arc((545, 915, 615, 1000), 180, 360, fill=(212, 233, 250), width=4)
+        bg.line((510, 1045, 635, 1045), fill=(53, 99, 135), width=3)
+        bg.line((510, 1065, 605, 1065), fill=(38, 76, 111), width=3)
+        for i in range(6):
+            yy = 470 + i * 44
+            bg.line((300, yy, 625, yy), fill=(19, 51, 79), width=2)
+    elif variant == "code_workstation":
+        # Abstract developer workstation: unreadable code-like strokes, not
+        # Google's source code or an actual product interface.
+        bg.rounded_rectangle((110, 390, 970, 1315), radius=36,
+                             fill=(7, 22, 42), outline=(51, 112, 158), width=6)
+        bg.rounded_rectangle((155, 435, 925, 1265), radius=24,
+                             fill=(3, 13, 29), outline=(27, 66, 99), width=3)
+        for row in range(18):
+            yy = 500 + row * 39
+            indent = 20 + (row % 4) * 24
+            for col in range(3):
+                length = rng.randrange(70, 270)
+                xx = 205 + indent + col * 190
+                if xx + length < 900:
+                    colour = (primary, secondary, green)[(row + col) % 3]
+                    bg.rounded_rectangle((xx, yy, xx+length, yy+7), radius=3, fill=colour)
+        bg.rounded_rectangle((370, 1325, 710, 1385), radius=12,
+                             fill=(14, 43, 69), outline=(45, 95, 137), width=3)
+        bg.polygon([(250, 1400), (830, 1400), (930, 1510), (150, 1510)],
+                   fill=(9, 27, 46), outline=(40, 88, 126))
+        for row in range(3):
+            for col in range(12):
+                x = 250 + col * 48
+                y = 1425 + row * 24
+                bg.rounded_rectangle((x, y, x+34, y+13), radius=3, fill=(22, 52, 78))
+        bg.polygon([(790, 1020), (895, 1060), (880, 1190), (790, 1260), (700, 1190), (685, 1060)],
+                   fill=(8, 38, 62), outline=green)
+        bg.line((740, 1135, 775, 1170, 845, 1085), fill=green, width=10)
+    elif variant == "digital_forensics":
+        # Forensics workstation/evidence board. Panels are abstract and text-free.
+        bg.rounded_rectangle((120, 340, 960, 1530), radius=30,
+                             fill=(6, 20, 38), outline=(43, 94, 139), width=5)
+        for col in range(3):
+            for row in range(4):
+                x = 190 + col * 250
+                y = 440 + row * 215
+                bg.rounded_rectangle((x, y, x+195, y+155), radius=14,
+                                     fill=(8, 34, 57), outline=(36, 84, 125), width=3)
+                bg.ellipse((x+22, y+22, x+68, y+68),
+                           outline=primary if (row+col)%2==0 else secondary, width=4)
+                bg.line((x+85, y+34, x+166, y+34), fill=green, width=4)
+                bg.line((x+22, y+92, x+168, y+92), fill=(41, 90, 128), width=3)
+                bg.line((x+22, y+112, x+130, y+112), fill=(32, 72, 105), width=3)
+        bg.ellipse((570, 910, 820, 1160), outline=primary, width=13)
+        bg.line((770, 1120, 900, 1285), fill=secondary, width=22)
+        bg.ellipse((646, 986, 742, 1082), outline=(208, 234, 251), width=4)
+    elif variant == "security_operations":
+        # Cybersecurity operations room: multiple monitoring screens and
+        # network graphs, not a depiction of Google's real response centre.
+        panels = [(90, 380, 370, 1110), (400, 300, 680, 1110), (710, 380, 990, 1110)]
+        for panel_no, (x1, y1, x2, y2) in enumerate(panels):
+            bg.rounded_rectangle((x1, y1, x2, y2), radius=20,
+                                 fill=(4, 20, 38), outline=(45, 105, 150), width=4)
+            for row in range(5):
+                yy = y1 + 85 + row * 104
+                bg.line((x1+24, yy, x2-24, yy), fill=(20, 52, 80), width=2)
+            if panel_no == 1:
+                points = []
+                for point in range(35):
+                    xx = x1 + 25 + point * 6
+                    yy = y1 + 420 + int(75 * math.sin(point * 0.31) + 35 * math.sin(point * 0.77))
+                    points.append((xx, yy))
+                bg.line(points, fill=green, width=5, joint="curve")
+            else:
+                for row in range(6):
+                    for col in range(4):
+                        xx = x1 + 28 + col * 52
+                        yy = y1 + 110 + row * 70
+                        radius = 5 + (row + col) % 3
+                        bg.ellipse((xx-radius, yy-radius, xx+radius, yy+radius),
+                                   fill=primary if (row+col)%2==0 else secondary)
+        bg.rounded_rectangle((120, 1180, 960, 1450), radius=26,
+                             fill=(8, 29, 49), outline=(34, 82, 120), width=4)
+        # A subtle human silhouette anchors the room without depicting a real person.
+        bg.ellipse((465, 1250, 615, 1400), fill=(7, 18, 31), outline=(42, 94, 132), width=3)
+        bg.arc((330, 1280, 750, 1630), 180, 360, fill=(47, 103, 145), width=8)
+    else:
+        # Generic data-centre depth for the remaining cloud/server shots.
+        for side in ("left", "right"):
+            rack_x = 52 if side == "left" else 790
+            for rack_index in range(3):
+                x = rack_x + rack_index * 78
+                box = (x, 280 + rack_index * 28, x + 58, 1640 - rack_index * 18)
+                bg.rounded_rectangle(box, radius=12, fill=(8, 23, 43), outline=(35, 77, 112), width=3)
+                for bay in range(7):
+                    top = 315 + rack_index * 28 + bay * 175
+                    bg.rounded_rectangle((x+8, top, x+50, top+118), radius=5,
+                                         fill=(5, 15, 31), outline=(35, 76, 109), width=2)
+                    for led in range(3):
+                        led_x = x + 17 + led * 12
+                        bg.ellipse((led_x, top+12, led_x+5, top+17),
+                                   fill=rng.choice(((68, 203, 235), (77, 220, 172), (101, 133, 255))))
+                    for vent in range(4):
+                        yv = top + 48 + vent * 12
+                        bg.line((x+13, yv, x+44, yv), fill=(31, 58, 84), width=2)
+        bg.rounded_rectangle((210, 560, 870, 1400), radius=44,
+                             fill=(5, 19, 38), outline=(48, 110, 158), width=5)
+        bg.rounded_rectangle((245, 600, 835, 1360), radius=30,
+                             outline=(35, 81, 122), width=3)
+        for row in range(5):
+            yy = 675 + row * 125
+            bg.rounded_rectangle((290, yy, 790, yy+80), radius=12,
+                                 fill=(7, 30, 55), outline=(34, 94, 139), width=2)
+            for col in range(7):
+                xx = 320 + col * 65
+                bg.rounded_rectangle((xx, yy+18, xx+48, yy+62), radius=6,
+                                     fill=(10, 44, 76), outline=(34, 103, 151), width=2)
+        shield_points = [(cx, 715), (670, 780), (655, 1000), (cx, 1175), (425, 1000), (410, 780)]
+        bg.polygon(shield_points, fill=(8, 35, 61), outline=primary)
+        bg.line((cx-75, 955, cx-18, 1015, cx+95, 865), fill=green, width=13)
 
-    # Central isolated test environment: glass enclosure, access boundary and
-    # an abstract shield. No real product, credential, code, or exploit details.
-    bg.rounded_rectangle((210, 560, 870, 1400), radius=44,
-                         fill=(5, 19, 38), outline=(48, 110, 158), width=5)
-    bg.rounded_rectangle((245, 600, 835, 1360), radius=30,
-                         outline=(35, 81, 122), width=3)
-    for row in range(5):
-        y = 675 + row * 125
-        bg.rounded_rectangle((290, y, 790, y+80), radius=12,
-                             fill=(7, 30, 55), outline=(34, 94, 139), width=2)
-        for col in range(7):
-            x = 320 + col * 65
-            bg.rounded_rectangle((x, y+18, x+48, y+62), radius=6,
-                                 fill=(10, 44, 76), outline=(34, 103, 151), width=2)
-    # Shield silhouette in the foreground of the enclosure.
-    shield_points = [(cx, 715), (670, 780), (655, 1000), (cx, 1175), (425, 1000), (410, 780)]
-    bg.polygon(shield_points, fill=(8, 35, 61), outline=(102, 207, 239))
-    bg.line((cx-75, 955, cx-18, 1015, cx+95, 865), fill=(102, 224, 193), width=13)
-    # Access barrier across the lower foreground.
-    bg.line((280, 1480, 800, 1480), fill=(31, 108, 154), width=5)
-    bg.line((280, 1488, 800, 1488), fill=(13, 45, 75), width=2)
-
-    # Data packets follow a simple, abstract path and visibly stop at the
-    # access boundary; this does not describe a real attack route.
     packet_path = [
         (90, 980), (175, 930), (260, 920), (335, 945),
         (405, 960), (470, 960), (520, 960),
