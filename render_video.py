@@ -1993,6 +1993,18 @@ def is_brain_computer_interface_topic(topic: str | None = None) -> bool:
     ))
     return has_brain_target and has_interface_technology
 
+def is_gemini_model_code_theft_topic(topic: str | None = None) -> bool:
+    """Recognize this specific Gemini model-code intrusion story, not generic AI news."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(_CURRENT_TOPIC if topic is None else topic).lower())
+    return (
+        "gemini" in value
+        and ("code" in value or "model" in value)
+        and any(term in value for term in (
+            "theft", "stole", "stolen", "hacker", "intrusion", "breach", "exfiltration",
+        ))
+    )
+
+
 
 def visual_query_variants(shot: dict) -> list[str]:
     """Turn scene-specific language into compact, subject-faithful stock-footage searches."""
@@ -2012,6 +2024,39 @@ def visual_query_variants(shot: dict) -> list[str]:
     lower = clean.lower()
     raw_lower = raw.lower()
     candidates: list[str] = [clean]
+    if is_gemini_model_code_theft_topic():
+        # The reported incident is not NASA/space content. Search real technology
+        # B-roll by the visible subject and retain the explicit illustrative role.
+        if any(term in raw_lower for term in ("fiber", "optic", "cable", "rack", "server", "data center", "cloud")):
+            candidates.extend([
+                "data center server racks",
+                "fiber optic network cabling data center",
+                "cloud computing server room",
+            ])
+        elif any(term in raw_lower for term in ("credential", "badge", "access", "identity", "login")):
+            candidates.extend([
+                "employee access control security authentication",
+                "identity access management secure login computer",
+                "secure office badge access reader",
+            ])
+        elif any(term in raw_lower for term in ("code", "developer", "software", "terminal", "programmer")):
+            candidates.extend([
+                "software developer coding computer screen",
+                "programmer typing source code workstation",
+                "software engineering computer workstation",
+            ])
+        elif any(term in raw_lower for term in ("cyber", "security", "forensic", "incident", "monitor")):
+            candidates.extend([
+                "cybersecurity operations center analysts",
+                "cyber incident response workstation",
+                "digital forensics analyst workstation",
+            ])
+        else:
+            candidates.extend([
+                "data center server racks",
+                "cloud security infrastructure network protection",
+                "cybersecurity operations center analysts",
+            ])
     if (
         any(term in raw_lower for term in (
             "gravitational", "lensing", "photon", "starlight",
@@ -3788,7 +3833,8 @@ def local_source_visual_gate(
     # The local gate additionally verifies the item page, named creator, licence,
     # four sampled frames, image quality and a two-term match to the shot/context brief.
     minimum_relevance = 2 if shot.get("visual_role") in {
-        "contextual_semiconductor_broll", "contextual_bci_broll"
+        "contextual_semiconductor_broll", "contextual_bci_broll",
+        "contextual_ai_security_broll",
     } else 3
     accepted = relevance >= minimum_relevance and quality >= 0.68
     print(
@@ -4950,6 +4996,181 @@ def create_dark_matter_lensing_motion_visual(
 
 
 
+
+
+def is_gemini_security_motion_eligible(shot: dict[str, Any]) -> bool:
+    """Only draw an abstract security explainer for the verified Gemini-code story."""
+    if not is_gemini_model_code_theft_topic():
+        return False
+    description = " ".join(str(shot.get(key, "")) for key in (
+        "search_query", "visual_prompt", "narration", "caption",
+    )).lower()
+    return any(term in description for term in (
+        "server", "data center", "cloud", "credential", "access",
+        "code", "security", "model", "testing", "incident", "network",
+    ))
+
+
+def create_gemini_security_motion_visual(
+    shot: dict[str, Any], scene_no: int, shot_no: int
+) -> Path:
+    """Render a disclosed, quota-free abstract cloud-security explainer as a last resort."""
+    if not is_gemini_security_motion_eligible(shot):
+        raise ValueError("The AI-security motion graphic is only valid for relevant Gemini code-incident shots.")
+
+    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    existing_renderer_beats = count_local_renderer_visuals()
+    if existing_renderer_beats >= max_renderer_beats:
+        raise RuntimeError(
+            f"Local explanatory-visual cap reached: {existing_renderer_beats}/{_EXPECTED_VISUAL_BEATS} "
+            f"visual beats. Maximum permitted is {max_renderer_beats} (35%)."
+        )
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    target = ASSETS / f"editorial_ai_security_motion_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if target.is_file() and target.stat().st_size > 10_000:
+        add_credit(
+            "Original AI security incident explanatory motion graphic", target.name,
+            "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+            "Original conceptual motion graphic; not archival footage or incident evidence.",
+            "Not applicable",
+            "Illustrative cloud-security simulation only. Not footage of Google's systems or the reported incident; "
+            "no actual attack path, credentials, source code or personal data is shown.",
+        )
+        return target
+
+    rng = random.Random(7300 + int(scene_no) * 97 + int(shot_no) * 31)
+    frame_count = 120
+    cx, cy = 540, 980
+    base = Image.new("RGB", (W, H), (4, 10, 22))
+    bg = ImageDraw.Draw(base)
+    for y in range(H):
+        t = y / max(1, H - 1)
+        bg.line((0, y, W, y), fill=(int(4 + 3*t), int(10 + 9*t), int(22 + 20*t)))
+
+    # Subtle data-centre depth: repeated rack silhouettes, vents and restrained
+    # LEDs. This represents generic infrastructure, not Google's real facility.
+    for side in ("left", "right"):
+        rack_x = 52 if side == "left" else 790
+        for rack_index in range(3):
+            x = rack_x + rack_index * 78
+            box = (x, 280 + rack_index * 28, x + 58, 1640 - rack_index * 18)
+            bg.rounded_rectangle(box, radius=12, fill=(8, 23, 43), outline=(35, 77, 112), width=3)
+            for bay in range(7):
+                top = 315 + rack_index * 28 + bay * 175
+                bg.rounded_rectangle((x+8, top, x+50, top+118), radius=5,
+                                     fill=(5, 15, 31), outline=(35, 76, 109), width=2)
+                for led in range(3):
+                    led_x = x + 17 + led * 12
+                    bg.ellipse((led_x, top+12, led_x+5, top+17),
+                               fill=rng.choice(((68, 203, 235), (77, 220, 172), (101, 133, 255))))
+                for vent in range(4):
+                    yv = top + 48 + vent * 12
+                    bg.line((x+13, yv, x+44, yv), fill=(31, 58, 84), width=2)
+
+    # Central isolated test environment: glass enclosure, access boundary and
+    # an abstract shield. No real product, credential, code, or exploit details.
+    bg.rounded_rectangle((210, 560, 870, 1400), radius=44,
+                         fill=(5, 19, 38), outline=(48, 110, 158), width=5)
+    bg.rounded_rectangle((245, 600, 835, 1360), radius=30,
+                         outline=(35, 81, 122), width=3)
+    for row in range(5):
+        y = 675 + row * 125
+        bg.rounded_rectangle((290, y, 790, y+80), radius=12,
+                             fill=(7, 30, 55), outline=(34, 94, 139), width=2)
+        for col in range(7):
+            x = 320 + col * 65
+            bg.rounded_rectangle((x, y+18, x+48, y+62), radius=6,
+                                 fill=(10, 44, 76), outline=(34, 103, 151), width=2)
+    # Shield silhouette in the foreground of the enclosure.
+    shield_points = [(cx, 715), (670, 780), (655, 1000), (cx, 1175), (425, 1000), (410, 780)]
+    bg.polygon(shield_points, fill=(8, 35, 61), outline=(102, 207, 239))
+    bg.line((cx-75, 955, cx-18, 1015, cx+95, 865), fill=(102, 224, 193), width=13)
+    # Access barrier across the lower foreground.
+    bg.line((280, 1480, 800, 1480), fill=(31, 108, 154), width=5)
+    bg.line((280, 1488, 800, 1488), fill=(13, 45, 75), width=2)
+
+    # Data packets follow a simple, abstract path and visibly stop at the
+    # access boundary; this does not describe a real attack route.
+    packet_path = [
+        (90, 980), (175, 930), (260, 920), (335, 945),
+        (405, 960), (470, 960), (520, 960),
+    ]
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+        "-r", str(FPS), "-i", "pipe:0", "-an", "-c:v", "libx264",
+        "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", str(target),
+    ]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    if process.stdin is None:
+        process.kill()
+        raise RuntimeError("Could not open FFmpeg raw-video input for AI-security motion graphic.")
+
+    try:
+        for frame_no in range(frame_count):
+            frame = base.copy()
+            draw = ImageDraw.Draw(frame)
+            phase = frame_no / frame_count
+            pulse = 0.5 + 0.5 * math.sin(phase * math.tau)
+            # Moving status pulses reinforce infrastructure depth without text.
+            for index in range(18):
+                px = 105 + ((index * 59 + frame_no * (1 + index % 3)) % 870)
+                py = 350 + ((index * 97) % 1180)
+                radius = 2 + int(2 * pulse)
+                draw.ellipse((px-radius, py-radius, px+radius, py+radius),
+                             fill=(58, 136, 187))
+            # A small packet advances, then waits at the shielded boundary.
+            packet_index = min(len(packet_path)-1, int((phase * 1.15) * (len(packet_path)-1)))
+            px, py = packet_path[packet_index]
+            glow = int(120 + 100 * pulse)
+            draw.ellipse((px-30, py-30, px+30, py+30),
+                         fill=(10, 45, 79), outline=(glow//2, glow, 255), width=5)
+            draw.ellipse((px-9, py-9, px+9, py+9), fill=(230, 247, 255))
+            # A restrained halo pulses around the isolated test environment.
+            halo = 10 + int(8 * pulse)
+            draw.rounded_rectangle((210-halo, 560-halo, 870+halo, 1400+halo),
+                                   radius=48, outline=(30, 103 + int(35*pulse), 153 + int(50*pulse)), width=3)
+            process.stdin.write(frame.tobytes())
+
+        process.stdin.close()
+        return_code = process.wait(timeout=120)
+        if return_code != 0 or not target.is_file() or target.stat().st_size < 10_000:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("FFmpeg failed to encode the AI-security motion graphic.")
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+        target.unlink(missing_ok=True)
+        raise
+
+    add_credit(
+        "Original AI security incident explanatory motion graphic", target.name,
+        "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+        "Original conceptual motion graphic; not archival footage or incident evidence.",
+        "Not applicable",
+        "Illustrative cloud-security simulation only. Not footage of Google's systems or the reported incident; "
+        "no actual attack path, credentials, source code or personal data is shown.",
+    )
+    duration = media_duration(target)
+    if not 3.5 <= duration <= 4.2:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"AI-security motion graphic duration is {duration:.2f}s; expected approximately 4 seconds."
+        )
+    print(
+        f"ORIGINAL AI-SECURITY MOTION READY scene {scene_no} shot {shot_no}: "
+        f"{target.name} | {duration:.1f}s | no AI image quota used.",
+        flush=True,
+    )
+    return target
+
+
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
     if "little red dot" in _CURRENT_TOPIC or "qso1" in _CURRENT_TOPIC:
@@ -5188,7 +5409,11 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     # unrelated observatory material. Keep those results out of chip stories.
     video_providers = (
         (pixabay_video,)
-        if is_semiconductor_topic(_CURRENT_TOPIC) or is_brain_computer_interface_topic()
+        if (
+            is_semiconductor_topic(_CURRENT_TOPIC)
+            or is_brain_computer_interface_topic()
+            or is_gemini_model_code_theft_topic()
+        )
         else (nasa_video, pixabay_video)
     )
     for provider in video_providers:
@@ -5346,7 +5571,11 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
 
     # Search official, topic-specific NASA imagery for space stories. Do not
     # send semiconductor queries to NASA's telescope/planet image index.
-    if not is_semiconductor_topic(_CURRENT_TOPIC) and not is_brain_computer_interface_topic():
+    if (
+        not is_semiconductor_topic(_CURRENT_TOPIC)
+        and not is_brain_computer_interface_topic()
+        and not is_gemini_model_code_theft_topic()
+    ):
         for query in queries[:2]:
             path = nasa_image(query, scene_no, shot_no)
             if path:
@@ -5413,6 +5642,18 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         except Exception as exc:
             print(
                 f"Original gravitational-lensing motion fallback unavailable scene "
+                f"{scene_no} shot {shot_no}: {str(exc)[:180]}",
+                flush=True,
+            )
+
+    if is_gemini_security_motion_eligible(shot):
+        try:
+            motion = create_gemini_security_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(
+                f"Original AI-security motion fallback unavailable scene "
                 f"{scene_no} shot {shot_no}: {str(exc)[:180]}",
                 flush=True,
             )
@@ -6406,6 +6647,8 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
         return "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL"
     if "dark-matter gravitational-lensing motion graphic" in metadata:
         return "ILLUSTRATIVE SIMULATION • NOT OBSERVATIONAL DATA"
+    if "original ai security incident explanatory motion graphic" in metadata:
+        return "ILLUSTRATIVE SIMULATION • NOT INCIDENT FOOTAGE"
     if any(term in metadata for term in ("ai-generated", "generated visualization", "flux image")):
         return "AI VISUALIZATION"
     return ""
