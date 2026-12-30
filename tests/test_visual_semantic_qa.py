@@ -261,6 +261,28 @@ class VisualSemanticQATests(unittest.TestCase):
         report=validate_visual_semantic_delivery(timeline,credits,topic="How glacier melt is changing ocean circulation")
         self.assertTrue(report["passed"],report["errors"])
 
+    def test_access_badge_reader_synonyms_match_two_distinct_scene_concepts(self):
+        timeline=[{"scene_no":1,"shots":[shot("badge.mp4","employee access badge reader office security")]}]
+        credits=[credit("badge.mp4","badge-creator","https://pixabay.com/videos/id-18042/","person, turnstile, credential, security, office")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="How a cyber breach exposed employee credentials")
+        self.assertTrue(report["passed"], report["errors"])
+        groups=report["asset_results"][0]["matched_semantic_groups"]
+        self.assertIn("access_control", groups)
+        self.assertIn("people", groups)
+
+    def test_code_and_computer_synonyms_match_distinct_concepts(self):
+        timeline=[{"scene_no":1,"shots":[shot("coding.mp4","computer programmer typing source code")]}]
+        credits=[credit("coding.mp4","code-creator","https://pixabay.com/videos/id-18043/","workstation, developer, coding, keyboard")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="A software source-code security incident")
+        self.assertTrue(report["passed"], report["errors"])
+
+    def test_semantic_gate_still_rejects_single_generic_overlap(self):
+        timeline=[{"scene_no":1,"shots":[shot("weak.mp4","employee keycard entry secure server room")]}]
+        credits=[credit("weak.mp4","weak-creator","https://pixabay.com/videos/id-18044/","secure, abstract, technology, background")]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="A security incident")
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("at least two are required" in error for error in report["errors"]))
+
     def test_final_qa_passes_memory_tagged_pixabay_video(self):
         timeline=[{"scene_no":1,"shots":[shot("ram.mp4","HBM memory stack DRAM package")]}]
         credits=[credit("ram.mp4","memory-creator","https://pixabay.com/videos/id-18032/","HBM, DRAM, memory, silicon, stacked die")]
