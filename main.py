@@ -1002,6 +1002,140 @@ def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str
     return unique[:4] or ["science", "research"]
 
 
+def is_gemini_model_code_theft_topic(topic: str) -> bool:
+    """Recognize the reported Gemini model-code intrusion without matching generic AI news."""
+    value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
+    has_gemini = "gemini" in value
+    has_code = "code" in value or "model" in value
+    has_incident = any(term in value for term in (
+        "theft", "stole", "stolen", "hacker", "intrusion", "breach", "exfiltration",
+    ))
+    return has_gemini and has_code and has_incident
+
+
+def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
+    """Google-primary-source storyboard; keep reported facts separate from unknown scope."""
+    sources = [
+        {
+            "title": "Google — Unauthorized exfiltration from a testing environment",
+            "year": "2026-12-29",
+            "authors": "Heather Adkins, VP Security Engineering; Chris Betz, CISO Google Cloud",
+            "type": "Google primary-source security disclosure",
+            "url": "https://blog.google/innovation-and-ai/technology/safety-security/unauthorized-exfiltration-testing-environment/",
+        },
+        {
+            "title": "Reuters — What we know about the hack that hit Google's AI models",
+            "year": "2026-12-30",
+            "authors": "Reuters",
+            "type": "Independent reporting",
+            "url": "https://www.reuters.com/business/what-we-know-about-hack-that-hit-googles-ai-models-2026-12-30/",
+        },
+        {
+            "title": "Associated Press — Hacker stole Gemini 4 AI code in Christmas intrusion, Google says",
+            "year": "2026-12-30",
+            "authors": "The Associated Press",
+            "type": "Independent reporting",
+            "url": "https://apnews.com/article/a51f30e04f8287febea1b03cefcbf938",
+        },
+    ]
+    narrations = [
+        "Google says an intruder copied code from two Gemini 4 models over Christmas.",
+        "The intrusion happened December twenty-fourth and twenty-fifth in a cloud testing environment.",
+        "Google says a weakness involving an employee credential enabled access to that environment.",
+        "The copied code came from Gemini 4 Hydrogen and Gemini 4 Carbon, both publicly available.",
+        "Google says it blocked access and found no signs of tampering, insider involvement or user-data access.",
+        "It says unreleased models were not accessed, but has not detailed the full scope of stolen code.",
+        "The investigation continues; the breach highlights why credentials, model code and isolated test systems need layered protection.",
+    ]
+    captions = [
+        "TWO GEMINI MODELS", "A HOLIDAY INTRUSION", "THE CREDENTIAL WEAKNESS",
+        "WHAT CODE WAS COPIED", "WHAT GOOGLE SAYS WAS SAFE",
+        "WHAT REMAINS UNKNOWN", "SECURING AI'S CORE",
+    ]
+    deliveries = ["urgent", "curious", "explanatory", "emphatic", "reflective", "reflective", "warm"]
+    directions = [
+        "Establish a real data-centre environment as illustrative context; do not suggest it is Google's actual facility or the incident location.",
+        "Show a secure cloud testing environment as general B-roll, with clear server-room depth and no company logos.",
+        "Show ordinary employee identity and access-control systems; do not depict a real credential, exploit or attack path.",
+        "Show a developer workstation with abstract, unreadable source code; it is illustrative, not Google's source code.",
+        "Show a cybersecurity operations team and layered server isolation; do not imply the footage depicts Google's response.",
+        "Show digital-forensics analysts reviewing a system dashboard; keep the exact scope of copied material explicitly unknown.",
+        "End on secure data-centre infrastructure and access-control layers as a general security lesson, not a claim about Google's actual controls.",
+    ]
+    queries = [
+        ["data center server racks", "cloud computing data center aisle"],
+        ["cloud testing environment server room", "secure cloud infrastructure data center"],
+        ["employee access badge reader office security", "identity access management secure login computer"],
+        ["software developer source code terminal", "computer programmer typing code close up"],
+        ["cybersecurity operations center analysts monitors", "security analyst monitoring server network"],
+        ["digital forensics analyst workstation", "cyber incident response operations center"],
+        ["data center server rack access control", "cloud security infrastructure network protection"],
+    ]
+    sources_by_scene = [
+        [sources[0], sources[2]], [sources[0], sources[1]], [sources[0], sources[1]],
+        [sources[0], sources[2]], [sources[0], sources[1]], [sources[1], sources[2]],
+        [sources[0], sources[1]],
+    ]
+    facts = [
+        "Google's security post dated 29 December 2026 says code from two Gemini 4 model versions was copied during a cyber intrusion. This scene uses generic data-centre B-roll, not footage of the incident.",
+        "Google says the intrusion occurred on 24 and 25 December 2026 in a standalone cloud testing environment hosting Gemini models.",
+        "Google says the attacker exploited a vulnerability involving an employee credential. The company has not described the exact flaw or a detailed attack path.",
+        "Google identifies the affected versions as Gemini 4 Hydrogen and Gemini 4 Carbon, which it describes as widely available models.",
+        "Google says its teams blocked access and found no signs of model tampering, insider involvement, or unauthorised access to customer, user or training data. Attribute these findings to Google.",
+        "Google says it saw no indication that unreleased models were accessed. Reuters reports that the company did not detail the full scope of copied material; do not claim model weights were stolen.",
+        "Google says it is working with law enforcement. The security lesson is general; these visuals do not represent Google's actual systems or response.",
+    ]
+    scenes: list[dict[str, Any]] = []
+    for index, narration in enumerate(narrations):
+        shots = []
+        for shot_index, query in enumerate(queries[index]):
+            shots.append({
+                "search_query": query,
+                "visual_prompt": (
+                    f"Premium documentary B-roll of {query}; portrait 9:16, moving camera, real physical subject, "
+                    "strong depth and crisp detail. This is generic illustrative context only, not footage of "
+                    "Google's actual facility, systems, employees, attacker or the reported incident. "
+                    "No readable code, personal data, logos, text overlays or watermarks."
+                ),
+                "visual_role": "contextual_ai_security_broll",
+            })
+        scenes.append({
+            "narration": narration,
+            "delivery": deliveries[index],
+            "caption": captions[index],
+            "visual_direction": directions[index],
+            "fact_note": facts[index] + " Sources: " + " ; ".join(item["url"] for item in sources_by_scene[index]),
+            "shots": shots,
+        })
+
+    data = {
+        "title": "A Hacker Stole Code From Two Gemini Models — What We Know",
+        "hook": "Google says code from two Gemini 4 models was copied during a Christmas-period intrusion.",
+        "description": (
+            "Google disclosed on 29 December 2026 that an attacker copied code from versions of Gemini 4 Hydrogen "
+            "and Gemini 4 Carbon after accessing a standalone cloud testing environment on 24–25 December. "
+            "Google says access was blocked and it found no evidence of model tampering or unauthorised access "
+            "to customer, user or training data. The full scope of copied material remains undisclosed."
+        ),
+        "tags": [
+            "Google Gemini", "Gemini 4", "AI security", "cybersecurity",
+            "source code theft", "cloud security", "data protection",
+            "technology news", "Beyond Tomorrow",
+        ],
+        "scenes": scenes,
+        "generation_model": "Google-primary-source Gemini code-theft editorial fallback",
+        "research_sources": sources,
+    }
+    count = validate_script(data, topic=topic)
+    data["narration_word_count"] = count
+    print(
+        f"Gemini code-theft fallback validated: {count} words, Google primary disclosure + "
+        "Reuters and AP reporting; scope limitations retained.",
+        flush=True,
+    )
+    return data
+
+
 def _build_europe_factory_robotics_fallback(
     topic: str,
     sources: list[dict[str, str]],
@@ -2192,6 +2326,10 @@ def main() -> None:
     if "little red dot" in topic.lower() or "qso1" in topic.lower():
         print(f"Using NASA primary-source QSO1 editorial storyboard: {topic}", flush=True)
         data = _build_little_red_dots_fallback(topic)
+        model = data["generation_model"]
+    elif is_gemini_model_code_theft_topic(topic):
+        print(f"Using Google-primary-source Gemini code-theft storyboard: {topic}", flush=True)
+        data = _build_gemini_model_code_theft_fallback(topic)
         model = data["generation_model"]
     elif is_hbm4e_topic(topic):
         # This current product announcement has authoritative primary and independent
