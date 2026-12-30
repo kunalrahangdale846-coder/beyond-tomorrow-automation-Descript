@@ -128,7 +128,7 @@ def commons_hbm_metadata_allowed(query: str, metadata: str) -> bool:
     query_terms = _tokens(query)
     if not query_terms.intersection({"hbm", "hbm4", "hbm4e", "dram", "stacked", "bandwidth"}):
         return True
-    metadata_terms = _tokens(f"{metadata} {query}")
+    metadata_terms = _tokens(metadata)
     explicit_hbm = bool(metadata_terms.intersection({"hbm", "hbm4", "hbm4e"}))
     high_bandwidth = {"high", "bandwidth"}.issubset(metadata_terms)
     stacked_dram = {"stacked", "dram"}.issubset(metadata_terms)
