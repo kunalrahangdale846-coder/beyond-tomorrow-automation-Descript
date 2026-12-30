@@ -98,6 +98,29 @@ class VisualSemanticQATests(unittest.TestCase):
         for metadata in legacy_items:
             self.assertFalse(commons_hbm_metadata_allowed(query, metadata), metadata)
 
+    def test_final_hbm_qa_rejects_legacy_commons_ram_photo(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot("commons_scene_01_shot_02.jpg",
+                       "HBM memory stack beside AI accelerator chip package macro"),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [{
+            "type": "Wikimedia Commons image",
+            "filename": "commons_scene_01_shot_02.jpg",
+            "creator": "mister rf",
+            "source_url": "https://commons.wikimedia.org/wiki/File:NE03204C-42-T6.jpg",
+            "notes": "File title: NE03204C-42-T6.jpg. Image description: Memory Type SIMM; Capacity 16MB; Pins 72.",
+        }]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="SK hynix HBM4E memory production"
+        )
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["checked_commons_images"], 1)
+        self.assertTrue(any("generic legacy RAM imagery" in error for error in report["errors"]))
+
     def test_commons_hbm_gate_accepts_explicit_stacked_dram_or_hbm_metadata(self):
         query = "HBM stacked DRAM dies high bandwidth memory package"
         self.assertTrue(commons_hbm_metadata_allowed(
