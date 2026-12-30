@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import requests
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,6 +16,9 @@ from topic_selector import (
     informative_tokens,
     classify_topic_area,
     SCIENCE_FEEDS,
+    DIRECT_SCIENCE_FEEDS,
+    GOOGLE_NEWS_RSS,
+    fetch_recent_headlines,
     _publisher_is_trusted_independent,
 )
 
@@ -318,6 +322,84 @@ class TopicScoringTests(unittest.TestCase):
             [],
             "Only one publisher supports the cosmic-light-distortion angle; broad dark-matter overlap is insufficient.",
         )
+
+    def test_direct_technology_rss_recovers_when_google_news_returns_503(self) -> None:
+        class FakeResponse:
+            def __init__(self, content: bytes, status_code: int = 200) -> None:
+                self.content = content
+                self.status_code = status_code
+
+            def raise_for_status(self) -> None:
+                if self.status_code >= 400:
+                    raise requests.HTTPError(f"HTTP {self.status_code} from fake Google News")
+
+        def rss_item(title: str, slug: str) -> bytes:
+            item = f"""
+            <item>
+              <title>{title}</title>
+              <link>https://publisher.example/{slug}</link>
+              <pubDate>2026-12-25T11:00:00Z</pubDate>
+              <description>Anthropic removed the Claude Desktop telemetry module following privacy criticism. The company said the test module did not read message or document content.</description>
+            </item>
+            """
+            return f"<rss><channel>{item}</channel></rss>".encode("utf-8")
+
+        class FakeSession:
+            def get(self, url: str, **kwargs: object) -> FakeResponse:
+                if url == GOOGLE_NEWS_RSS:
+                    return FakeResponse(b"<rss><channel /></rss>", status_code=503)
+                if url == "https://feeds.bbci.co.uk/news/technology/rss.xml":
+                    return FakeResponse(rss_item(
+                        "Anthropic removes Claude Desktop telemetry module after privacy criticism",
+                        "bbc-claude-privacy",
+                    ))
+                if url == "https://www.theverge.com/rss/index.xml":
+                    return FakeResponse(rss_item(
+                        "Claude Desktop removes hidden device telemetry module after privacy backlash",
+                        "verge-claude-privacy",
+                    ))
+                return FakeResponse(b"<rss><channel /></rss>")
+
+        headlines = fetch_recent_headlines(now=NOW, session=FakeSession())
+        self.assertEqual(len(headlines), 2)
+        self.assertEqual(
+            {item["publisher"] for item in headlines},
+            {"BBC News", "The Verge"},
+        )
+        self.assertTrue(all(item["discovery_source"] == "direct_rss" for item in headlines))
+        selected = score_topic_candidates([{
+            "topic": "Anthropic Claude Desktop telemetry privacy criticism",
+            "headline_ids": [item["id"] for item in headlines],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["publisher_count"], 2)
+        self.assertEqual(selected[0]["trusted_publisher_count"], 2)
+
+    def test_direct_rss_fallback_includes_major_technology_publishers(self) -> None:
+        feeds = {name: (url, publisher, category)
+                 for name, url, publisher, category in DIRECT_SCIENCE_FEEDS}
+        for name, publisher in (
+            ("bbc_technology", "BBC News"),
+            ("guardian_technology", "The Guardian"),
+            ("the_verge_technology", "The Verge"),
+            ("ars_technica", "Ars Technica"),
+            ("techcrunch", "TechCrunch"),
+            ("mit_technology_review", "MIT Technology Review"),
+            ("wired_technology", "WIRED"),
+        ):
+            with self.subTest(feed=name):
+                self.assertIn(name, feeds)
+                self.assertEqual(feeds[name][1], publisher)
+                self.assertEqual(feeds[name][2], "frontier_technology")
+
+    def test_targeted_ai_privacy_and_model_security_search_lanes_exist(self) -> None:
+        queries = dict(SCIENCE_FEEDS)
+        self.assertIn("ai_product_privacy", queries)
+        self.assertIn("ai_model_security", queries)
+        self.assertIn("telemetry", queries["ai_product_privacy"].lower())
+        self.assertIn("privacy", queries["ai_product_privacy"].lower())
+        self.assertIn("code theft", queries["ai_model_security"].lower())
+        self.assertIn("security breach", queries["ai_model_security"].lower())
 
     def test_dedicated_hbm_feed_is_prioritized_before_the_broad_semiconductor_feed(self) -> None:
         names = [name for name, _query in SCIENCE_FEEDS]
