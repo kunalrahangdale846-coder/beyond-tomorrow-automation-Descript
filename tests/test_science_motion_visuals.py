@@ -64,7 +64,7 @@ class DarkMatterLensingFallbackTests(unittest.TestCase):
             "type": "Original dark-matter gravitational-lensing motion graphic",
             "source": "Beyond Tomorrow renderer",
             "creator": "Beyond Tomorrow editorial team",
-            "notes": "Illustrative scientific simulation, not observational data.",
+            "notes": "Original conceptual motion graphic; not telescope footage or measured observational data. Illustrative scientific simulation of light paths bending around an invisible foreground mass.",
         }
         label = render_video.visual_label_for_asset(
             Path("editorial_dark_matter_lensing_scene_01_shot_02.mp4"),

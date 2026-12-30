@@ -4785,7 +4785,7 @@ def create_dark_matter_lensing_motion_visual(
         add_credit(
             "Original dark-matter gravitational-lensing motion graphic", target.name,
             "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
-            "Original conceptual animation; not telescope footage or measured observational data.",
+            "Original conceptual motion graphic; not telescope footage or measured observational data.",
             "Not applicable",
             "Illustrative scientific simulation of light paths bending around an invisible foreground mass; "
             "conceptual explanatory artwork only, not an observed event or a measured dark-matter map.",
@@ -4930,7 +4930,7 @@ def create_dark_matter_lensing_motion_visual(
     add_credit(
         "Original dark-matter gravitational-lensing motion graphic", target.name,
         "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
-        "Original conceptual animation; not telescope footage or measured observational data.",
+        "Original conceptual motion graphic; not telescope footage or measured observational data.",
         "Not applicable",
         "Illustrative scientific simulation of light paths bending around an invisible foreground mass; "
         "conceptual explanatory artwork only, not an observed event or a measured dark-matter map.",
