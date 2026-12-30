@@ -1052,7 +1052,7 @@ def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
         "WHAT CODE WAS COPIED", "WHAT GOOGLE SAYS WAS SAFE",
         "WHAT REMAINS UNKNOWN", "SECURING AI'S CORE",
     ]
-    deliveries = ["urgent", "curious", "explanatory", "emphatic", "reflective", "serious", "warm"]
+    deliveries = ["urgent", "curious", "explanatory", "emphatic", "reflective", "reflective", "warm"]
     directions = [
         "Establish a real data-centre environment as illustrative context; do not suggest it is Google's actual facility or the incident location.",
         "Show a secure cloud testing environment as general B-roll, with clear server-room depth and no company logos.",
