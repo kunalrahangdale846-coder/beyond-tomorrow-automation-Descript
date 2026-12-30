@@ -52,6 +52,14 @@ class VisualSemanticQATests(unittest.TestCase):
             "microchip, processor, semiconductor, assembly, production line",
         ))
 
+    def test_processor_package_contextual_broll_accepts_real_hardware_assembly_tags(self):
+        self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
+            "HBM memory stack beside AI accelerator chip package macro",
+            "CPU, processor, computer, motherboard, CPU socket, installation, "
+            "PC building, hardware, computer assembly, electronic component, "
+            "microchip, circuit board, desktop computer, macro",
+        ))
+
     def test_context_image_title_contradiction_blocks_contextual_fabrication_tags(self):
         query = "semiconductor wafer fabrication cleanroom"
         tags = "semiconductor, silicon, wafer, cleanroom, fabrication, production"
