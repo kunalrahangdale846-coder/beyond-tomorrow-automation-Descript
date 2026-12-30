@@ -2,6 +2,7 @@
 import unittest
 
 from visual_semantic_qa import (
+    commons_hbm_metadata_allowed,
     pixabay_hbm_candidate_allowed,
     pixabay_semiconductor_context_candidate_allowed,
     validate_visual_semantic_delivery,
