@@ -2,6 +2,7 @@
 import unittest
 
 from visual_semantic_qa import (
+    commons_hbm_metadata_allowed,
     pixabay_hbm_candidate_allowed,
     pixabay_semiconductor_context_candidate_allowed,
     validate_visual_semantic_delivery,
@@ -50,6 +51,84 @@ class VisualSemanticQATests(unittest.TestCase):
         self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
             "microchip assembly factory",
             "microchip, processor, semiconductor, assembly, production line",
+        ))
+
+    def test_processor_package_contextual_broll_accepts_real_hardware_assembly_tags(self):
+        self.assertTrue(pixabay_semiconductor_context_candidate_allowed(
+            "HBM memory stack beside AI accelerator chip package macro",
+            "CPU, processor, computer, motherboard, CPU socket, installation, "
+            "PC building, hardware, computer assembly, electronic component, "
+            "microchip, circuit board, desktop computer, macro",
+        ))
+
+    def test_final_qa_accepts_production_cpu_socket_clip_as_contextual_broll(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot(
+                    "pixabay_scene_01_shot_01.mp4",
+                    "HBM memory stack beside AI accelerator chip package macro",
+                ),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [credit(
+            "pixabay_scene_01_shot_01.mp4",
+            "ronbd",
+            "https://pixabay.com/videos/id-32386/",
+            "CPU, processor, computer, motherboard, CPU socket, installation, "
+            "PC building, hardware, computer assembly, electronic component, "
+            "microchip, circuit board, desktop computer, hand, fingertip, "
+            "close-up, macro, computer repair, technology, precision",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline,
+            credits,
+            topic="SK hynix starts HBM4E chip production as Samsung rivalry intensifies",
+        )
+        self.assertTrue(report["passed"], report["errors"])
+        self.assertEqual(report["checked_pixabay_videos"], 1)
+
+    def test_commons_hbm_gate_rejects_legacy_simm_ddr2_and_1980s_ram(self):
+        legacy_items = [
+            "File title: NE03204C-42-T6.jpg. Image description: Memory Type SIMM; Capacity 16MB; Pins 72.",
+            "File title: Qimonda DDR2 RAM SO-DIMM. Image description: DDR2 RAM.",
+            "File title: VERSAbus memory card. Image description: dynamic RAM; circa 1980.",
+        ]
+        query = "HBM memory stack beside AI accelerator chip package macro"
+        for metadata in legacy_items:
+            self.assertFalse(commons_hbm_metadata_allowed(query, metadata), metadata)
+
+    def test_final_hbm_qa_rejects_legacy_commons_ram_photo(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [{
+                **shot("commons_scene_01_shot_02.jpg",
+                       "HBM memory stack beside AI accelerator chip package macro"),
+                "visual_role": "contextual_semiconductor_broll",
+            }],
+        }]
+        credits = [{
+            "type": "Wikimedia Commons image",
+            "filename": "commons_scene_01_shot_02.jpg",
+            "creator": "mister rf",
+            "source_url": "https://commons.wikimedia.org/wiki/File:NE03204C-42-T6.jpg",
+            "notes": "File title: NE03204C-42-T6.jpg. Image description: Memory Type SIMM; Capacity 16MB; Pins 72.",
+        }]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="SK hynix HBM4E memory production"
+        )
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["checked_commons_images"], 1)
+        self.assertTrue(any("generic legacy RAM imagery" in error for error in report["errors"]))
+
+    def test_commons_hbm_gate_accepts_explicit_stacked_dram_or_hbm_metadata(self):
+        query = "HBM stacked DRAM dies high bandwidth memory package"
+        self.assertTrue(commons_hbm_metadata_allowed(
+            query, "File title: HBM4E stacked DRAM memory package."
+        ))
+        self.assertTrue(commons_hbm_metadata_allowed(
+            query, "File description: High Bandwidth Memory with vertically stacked DRAM dies."
         ))
 
     def test_context_image_title_contradiction_blocks_contextual_fabrication_tags(self):

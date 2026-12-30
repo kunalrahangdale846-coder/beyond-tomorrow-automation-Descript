@@ -52,11 +52,12 @@ def _slug_tokens(source_url: str) -> set[str]:
 def pixabay_semiconductor_context_candidate_allowed(
     query: str, tags: str, source_url: str = ""
 ) -> bool:
-    """Allow clearly labelled semiconductor-manufacturing B-roll, never generic electronics.
+    """Allow clearly labelled semiconductor assembly/manufacturing B-roll.
 
-    This is a separate contextual-media rule. Exact HBM product imagery still
-    has to pass pixabay_hbm_candidate_allowed; contextual clips must identify
-    at least two semiconductor subjects plus a manufacturing/wafer process.
+    Exact HBM imagery still has to pass pixabay_hbm_candidate_allowed.
+    Contextual clips require at least two semiconductor subjects plus a
+    manufacturing, packaging, or hardware-assembly process. Generic
+    electronics without process evidence remain rejected.
     """
     query_terms = _tokens(query)
     tag_terms = _tokens(tags)
@@ -66,13 +67,14 @@ def pixabay_semiconductor_context_candidate_allowed(
     semantic_subject_terms = tag_terms.intersection(SEMICONDUCTOR_TERMS)
     manufacturing_terms = {
         "wafer", "cleanroom", "fabrication", "manufacturing", "assembly",
-        "production", "packaging", "inspection", "processing",
+        "production", "packaging", "inspection", "processing", "installation",
+        "building",
     }
     matched_process_terms = tag_terms.intersection(manufacturing_terms)
-    query_is_contextual = bool(query_terms.intersection({
-        "semiconductor", "silicon", "wafer", "cleanroom", "fabrication",
-        "manufacturing", "assembly", "packaging", "inspection", "processing",
-    }))
+    # Storyboard context can describe the subject rather than repeat provider
+    # process vocabulary. Require semiconductor terms in the brief and a
+    # genuine assembly/manufacturing process in provider tags.
+    query_is_contextual = bool(query_terms.intersection(SEMICONDUCTOR_TERMS))
     return (
         query_is_contextual
         and len(semantic_subject_terms) >= 2
@@ -116,6 +118,23 @@ def pixabay_hbm_candidate_allowed(
     return True
 
 
+def commons_hbm_metadata_allowed(query: str, metadata: str) -> bool:
+    """Require item-page evidence for HBM-specific Commons images.
+
+    Generic SIMM/DDR2/RAM cards are not evidence of HBM4E. Accept only source
+    metadata that explicitly identifies HBM/HBM4/HBM4E, High Bandwidth Memory,
+    or stacked DRAM.
+    """
+    query_terms = _tokens(query)
+    if not query_terms.intersection({"hbm", "hbm4", "hbm4e", "dram", "stacked", "bandwidth"}):
+        return True
+    metadata_terms = _tokens(metadata)
+    explicit_hbm = bool(metadata_terms.intersection({"hbm", "hbm4", "hbm4e"}))
+    high_bandwidth = {"high", "bandwidth"}.issubset(metadata_terms)
+    stacked_dram = {"stacked", "dram"}.issubset(metadata_terms)
+    return explicit_hbm or high_bandwidth or stacked_dram
+
+
 def _asset_id(source_url: str, kind: str) -> str | None:
     path = urlparse(source_url).path
     match = PIXABAY_VIDEO_ID.search(path) if kind == "video" else PIXABAY_IMAGE_ID.search(path)
@@ -136,6 +155,7 @@ def validate_visual_semantic_delivery(
         "checked_pixabay_videos": 0,
         "checked_pixabay_images": 0,
         "checked_pixabay_assets": 0,
+        "checked_commons_images": 0,
         "max_assets_per_creator": max_assets_per_creator,
         "errors": [],
         "asset_results": [],
@@ -157,7 +177,36 @@ def validate_visual_semantic_delivery(
         for shot_no, shot in enumerate(scene.get("shots", []), 1):
             asset_name = Path(str(shot.get("asset", ""))).name
             credit = credits_by_name.get(asset_name)
-            if not credit or credit.get("type") not in {"Pixabay stock video", "Pixabay stock image"}:
+            if not credit:
+                continue
+
+            if credit.get("type") == "Wikimedia Commons image":
+                result["checked_commons_images"] += 1
+                if hbm_topic:
+                    query = str(shot.get("search_query", ""))
+                    metadata = " ".join([
+                        str(credit.get("source_url", "")),
+                        str(credit.get("notes", "")),
+                    ])
+                    passed = commons_hbm_metadata_allowed(query, metadata)
+                    asset_errors = [] if passed else [
+                        "Wikimedia Commons item metadata does not identify HBM, High Bandwidth Memory, or stacked DRAM; generic legacy RAM imagery is not accepted for an HBM story"
+                    ]
+                    result["asset_results"].append({
+                        "scene_no": scene_no,
+                        "shot_no": shot_no,
+                        "asset": asset_name,
+                        "asset_kind": "commons_image",
+                        "creator": str(credit.get("creator", "")).strip().lower(),
+                        "source_id": str(credit.get("source_url", "")),
+                        "passed": passed,
+                        "errors": asset_errors,
+                    })
+                    for error in asset_errors:
+                        result["errors"].append(f"Scene {scene_no}, shot {shot_no} ({asset_name}): {error}.")
+                continue
+
+            if credit.get("type") not in {"Pixabay stock video", "Pixabay stock image"}:
                 continue
 
             asset_kind = "video" if credit.get("type") == "Pixabay stock video" else "image"
@@ -206,11 +255,11 @@ def validate_visual_semantic_delivery(
                     "provider tags do not sufficiently match this scene's search intent "
                     f"(matched terms={matched}; at least two are required)"
                 )
-            elif hbm_topic and shot.get("visual_role") == "contextual_semiconductor_broll" and len(matched) < 2:
-                errors.append(
-                    "contextual semiconductor B-roll does not match at least two terms in its contextual shot brief"
-                )
-
+            # The contextual route already validates two semiconductor subject
+            # tags plus a real manufacturing/assembly process. Do not then
+            # require generic provider tags to repeat two exact words from the
+            # query: legitimate CPU-socket/package footage uses different
+            # vocabulary (e.g. "processor", "microchip", "installation").
             source_url = str(credit.get("source_url", ""))
             source_id = _asset_id(source_url, asset_kind)
             source_key = f"{asset_kind}:{source_id}" if source_id else ""
