@@ -274,6 +274,51 @@ class TopicScoringTests(unittest.TestCase):
         }], self.headlines, history, now=NOW)
         self.assertEqual(len(ranked), 1)
 
+    def test_dark_matter_context_cannot_merge_unrelated_cosmic_lensing_stories(self) -> None:
+        # Two independent publishers discuss dark matter generally, but only
+        # ScienceDaily reports the specific cosmic-light distortion/lensing angle.
+        headlines = [
+            {
+                **article(
+                    0,
+                    "Unusual high-energy nuclear recoil leads to a theory of a new fundamental force",
+                    "Phys.org",
+                    2,
+                    "physics_quantum",
+                ),
+                "summary": "A new theory may explain dark matter through an unusual nuclear recoil and a proposed fundamental force.",
+            },
+            {
+                **article(
+                    1,
+                    "Strange distortions in cosmic light could unmask dark matter",
+                    "ScienceDaily",
+                    24,
+                    "space_astronomy",
+                ),
+                "summary": "Wave-like dark matter may leave fingerprints in light from distant cosmic objects through gravitational lensing.",
+            },
+            {
+                **article(
+                    2,
+                    "New particle recoil results revive a theory of dark matter",
+                    "Reuters",
+                    30,
+                    "physics_quantum",
+                ),
+                "summary": "Researchers discuss a possible dark matter signal in nuclear recoil data; the report does not cover telescope observations.",
+            },
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Dark matter detected through cosmic light distortions",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(
+            ranked,
+            [],
+            "Only one publisher supports the cosmic-light-distortion angle; broad dark-matter overlap is insufficient.",
+        )
+
     def test_dedicated_hbm_feed_is_prioritized_before_the_broad_semiconductor_feed(self) -> None:
         names = [name for name, _query in SCIENCE_FEEDS]
         self.assertLess(names.index("ai_memory_hbm"), names.index("semiconductors_computing"))

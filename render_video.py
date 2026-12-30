@@ -2012,6 +2012,21 @@ def visual_query_variants(shot: dict) -> list[str]:
     lower = clean.lower()
     raw_lower = raw.lower()
     candidates: list[str] = [clean]
+    if (
+        any(term in raw_lower for term in (
+            "gravitational", "lensing", "photon", "starlight",
+            "cosmic light", "light bending", "invisible mass", "distortion",
+        ))
+        and any(term in str(_CURRENT_TOPIC).lower() for term in ("dark matter", "gravitational lensing", "cosmolog"))
+    ):
+        # Search for recognisable observed lensing structures rather than vague
+        # abstract phrases that can return unrelated objects (e.g. glass marbles).
+        candidates.extend([
+            "gravitational lensing Einstein ring distant galaxy",
+            "Hubble gravitational lensing galaxy arcs",
+            "galaxy cluster strong gravitational lensing",
+            "starlight bending around massive galaxy cluster",
+        ])
     if is_brain_computer_interface_topic():
         candidates.extend([
             "brain computer interface neural implant",
@@ -4314,6 +4329,14 @@ def hbm_visual_variant(scene_no: int, shot_no: int) -> str:
     return variants.get((int(scene_no), int(shot_no)), "integrated_accelerator_board")
 
 
+def count_local_renderer_visuals() -> int:
+    """Count every renderer-made selected visual against the final 35% ceiling."""
+    return sum(
+        1 for item in CREDITS
+        if str(item.get("source", "")).strip() == "Beyond Tomorrow renderer"
+    )
+
+
 def create_semiconductor_motion_visual(
     shot: dict[str, Any], scene_no: int, shot_no: int
 ) -> Path:
@@ -4322,11 +4345,7 @@ def create_semiconductor_motion_visual(
         raise ValueError("The HBM motion graphic is only valid for a relevant HBM/semiconductor shot.")
 
     max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
-    existing_renderer_beats = sum(
-        1 for item in CREDITS
-        if str(item.get("source", "")).strip() == "Beyond Tomorrow renderer"
-        and "original semiconductor explanatory motion graphic" in str(item.get("type", "")).lower()
-    )
+    existing_renderer_beats = count_local_renderer_visuals()
     if existing_renderer_beats >= max_renderer_beats:
         raise RuntimeError(
             f"Local explanatory-animation cap reached: {existing_renderer_beats}/{_EXPECTED_VISUAL_BEATS} "
@@ -4729,6 +4748,207 @@ def create_semiconductor_motion_visual(
         flush=True,
     )
     return target
+
+
+def is_dark_matter_lensing_motion_eligible(shot: dict[str, Any]) -> bool:
+    """Only allow this conceptual animation for dark-matter light-bending shots."""
+    topic = str(_CURRENT_TOPIC).lower()
+    if not any(term in topic for term in ("dark matter", "gravitational lensing", "cosmolog")):
+        return False
+    description = " ".join(str(shot.get(key, "")) for key in (
+        "search_query", "visual_prompt", "narration", "caption"
+    )).lower()
+    return any(term in description for term in (
+        "photon", "gravitational", "lensing", "starlight", "cosmic light",
+        "light bending", "invisible mass", "distortion",
+    ))
+
+
+def create_dark_matter_lensing_motion_visual(
+    shot: dict[str, Any], scene_no: int, shot_no: int
+) -> Path:
+    """Render a cinematic, disclosed light-bending simulation without paid inference."""
+    if not is_dark_matter_lensing_motion_eligible(shot):
+        raise ValueError("The lensing motion graphic is only valid for a dark-matter light-bending shot.")
+
+    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    existing_renderer_beats = count_local_renderer_visuals()
+    if existing_renderer_beats >= max_renderer_beats:
+        raise RuntimeError(
+            f"Local explanatory-animation cap reached: {existing_renderer_beats}/{_EXPECTED_VISUAL_BEATS} "
+            f"visual beats. Maximum permitted is {max_renderer_beats} (35%)."
+        )
+
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    target = ASSETS / f"editorial_dark_matter_lensing_scene_{scene_no:02}_shot_{shot_no:02}.mp4"
+    if target.is_file() and target.stat().st_size > 10_000:
+        add_credit(
+            "Original dark-matter gravitational-lensing motion graphic", target.name,
+            "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+            "Original conceptual animation; not telescope footage or measured observational data.",
+            "Not applicable",
+            "Illustrative scientific simulation of light paths bending around an invisible foreground mass; "
+            "conceptual explanatory artwork only, not an observed event or a measured dark-matter map.",
+        )
+        return target
+
+    palettes = (
+        ((100, 207, 255), (174, 125, 255), (255, 205, 130)),
+        ((94, 226, 213), (133, 155, 255), (255, 189, 117)),
+        ((126, 188, 255), (207, 138, 255), (255, 218, 145)),
+        ((95, 211, 244), (174, 144, 255), (255, 181, 132)),
+    )
+    primary, secondary, star_color = palettes[(int(scene_no) + int(shot_no)) % len(palettes)]
+    rng = random.Random(9100 + int(scene_no) * 43 + int(shot_no) * 17)
+    frame_count = 120
+    cx = 520 + (int(scene_no) % 3 - 1) * 22
+    cy = 960 + (int(shot_no) % 2) * 24
+
+    base = Image.new("RGB", (W, H), (4, 9, 23))
+    bg = ImageDraw.Draw(base)
+    for y in range(H):
+        t = y / max(1, H - 1)
+        bg.line((0, y, W, y), fill=(int(4 + 4*t), int(9 + 9*t), int(23 + 24*t)))
+    stars = [
+        (rng.randrange(24, W - 24), rng.randrange(35, H - 35), rng.choice((1, 1, 2, 3)))
+        for _ in range(180)
+    ]
+    for x, y, radius in stars:
+        bg.ellipse((x-radius, y-radius, x+radius, y+radius), fill=(42, 70, 103))
+    # A very faint cosmic dust band gives the portrait frame depth without
+    # turning the scene into a flat title card.
+    bg.ellipse((70, 440, 1010, 1510), outline=(13, 29, 53), width=2)
+    bg.ellipse((120, 490, 960, 1460), outline=(10, 25, 47), width=2)
+
+    def curved_path(branch: int) -> list[tuple[int, int]]:
+        points = []
+        for index in range(181):
+            t = index / 180
+            x = int(90 + 900*t)
+            y = int(cy + branch * 340 * math.sin(math.pi*t))
+            points.append((x, y))
+        return points
+
+    upper_path = curved_path(-1)
+    lower_path = curved_path(1)
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+        "-r", str(FPS), "-i", "pipe:0", "-an", "-c:v", "libx264",
+        "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", str(target),
+    ]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    if process.stdin is None:
+        process.kill()
+        raise RuntimeError("Could not open FFmpeg raw-video input for the lensing animation.")
+
+    try:
+        for frame_no in range(frame_count):
+            frame = base.copy()
+            draw = ImageDraw.Draw(frame)
+            phase = frame_no / frame_count
+            pulse = 0.5 + 0.5 * math.sin(phase * math.tau)
+
+            # Foreground mass/halo: a dark core surrounded by a luminous,
+            # translucent Einstein-ring-like structure.
+            for ring in range(9, 0, -1):
+                radius = 98 + ring * 23 + int(5 * math.sin(phase * math.tau + ring))
+                shade = max(0, 10 - ring)
+                draw.ellipse(
+                    (cx-radius, cy-radius, cx+radius, cy+radius),
+                    outline=(12 + shade, 25 + shade*2, 51 + shade*3),
+                    width=2,
+                )
+            draw.ellipse((cx-148, cy-148, cx+148, cy+148),
+                         fill=(6, 13, 30), outline=secondary, width=6)
+            draw.ellipse((cx-112, cy-112, cx+112, cy+112),
+                         outline=(65, 93, 144), width=3)
+            draw.ellipse((cx-67, cy-67, cx+67, cy+67),
+                         fill=(3, 8, 20), outline=(35, 57, 91), width=3)
+            draw.arc((cx-218, cy-218, cx+218, cy+218),
+                     190 + int(12*pulse), 350 - int(12*pulse), fill=primary, width=8)
+            draw.arc((cx-218, cy-218, cx+218, cy+218),
+                     10 + int(12*pulse), 170 - int(12*pulse), fill=secondary, width=8)
+
+            # Two light paths curve around the foreground mass. Bright pulses
+            # travel along the paths to make the mechanism legible on a phone.
+            for path_index, path_points in enumerate((upper_path, lower_path)):
+                glow = tuple(min(255, int(value * 0.34)) for value in (primary if path_index == 0 else secondary))
+                draw.line(path_points, fill=glow, width=31, joint="curve")
+                draw.line(path_points, fill=(primary if path_index == 0 else secondary), width=7, joint="curve")
+                draw.line(path_points, fill=(222, 241, 255), width=2, joint="curve")
+                for particle in range(7):
+                    position = (phase * 0.62 + particle / 7 + path_index * 0.19) % 1.0
+                    point_index = min(len(path_points) - 1, int(position * (len(path_points) - 1)))
+                    px, py = path_points[point_index]
+                    radius = 6 + int(4 * (0.5 + 0.5 * math.sin(phase * math.tau + particle)))
+                    draw.ellipse((px-radius, py-radius, px+radius, py+radius),
+                                 fill=(230, 246, 255), outline=star_color, width=2)
+
+            # A distant source galaxy is drawn as a glowing, tilted spiral.
+            gx, gy = 920, cy
+            draw.ellipse((gx-55, gy-35, gx+55, gy+35), outline=star_color, width=4)
+            draw.ellipse((gx-34, gy-21, gx+34, gy+21), outline=(225, 233, 255), width=3)
+            draw.ellipse((gx-10, gy-10, gx+10, gy+10), fill=(255, 242, 214))
+            for arm in range(2):
+                arm_phase = phase * math.tau * 0.12 + arm * math.pi
+                points = []
+                for step in range(50):
+                    t = step / 49
+                    angle = arm_phase + t * math.tau * 1.15
+                    radius = 10 + t * 74
+                    points.append((int(gx + radius*math.cos(angle)), int(gy + radius*0.42*math.sin(angle))))
+                draw.line(points, fill=secondary, width=3, joint="curve")
+
+            # Foreground lensing glow and small stars drift gently.
+            drift = int(9 * math.sin(phase * math.tau))
+            for index, (x, y, radius) in enumerate(stars[:80]):
+                dx = int((phase * (8 + index % 9) + index * 2) % 26)
+                draw.ellipse((x+dx-radius, y+drift-radius, x+dx+radius, y+drift+radius),
+                             fill=(min(255, primary[0]//2), min(255, primary[1]//2), min(255, primary[2]//2)))
+
+            # A tiny bright observer beacon anchors the direction of propagation.
+            draw.ellipse((68, cy-11, 90, cy+11), fill=(235, 246, 255), outline=primary, width=3)
+            process.stdin.write(frame.tobytes())
+
+        process.stdin.close()
+        return_code = process.wait(timeout=120)
+        if return_code != 0 or not target.is_file() or target.stat().st_size < 10_000:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("FFmpeg failed to encode the gravitational-lensing motion graphic.")
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+        target.unlink(missing_ok=True)
+        raise
+
+    add_credit(
+        "Original dark-matter gravitational-lensing motion graphic", target.name,
+        "Beyond Tomorrow renderer", "Beyond Tomorrow editorial team",
+        "Original conceptual animation; not telescope footage or measured observational data.",
+        "Not applicable",
+        "Illustrative scientific simulation of light paths bending around an invisible foreground mass; "
+        "conceptual explanatory artwork only, not an observed event or a measured dark-matter map.",
+    )
+    duration = media_duration(target)
+    if not 3.5 <= duration <= 4.2:
+        target.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Dark-matter lensing animation duration is {duration:.2f}s; expected approximately 4 seconds."
+        )
+    print(
+        f"ORIGINAL DARK-MATTER LENSING MOTION READY scene {scene_no} shot {shot_no}: "
+        f"{target.name} | {duration:.1f}s | no AI inference/quota used.",
+        flush=True,
+    )
+    return target
+
+
 
 def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
     """Use NASA originals and QA-approved AI motion treatments for the QSO1 film."""
@@ -5175,9 +5395,8 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
         print(f"Rejected Cloudflare FLUX image after frame inspection: {generated_image.name}", flush=True)
         discard_visual(generated_image)
 
-    # Final local visual fallback: use a labelled, credited original chip animation
-    # only after motion generation, Nano Banana, licensed stock/archives, and FLUX
-    # all failed to provide a verified topic-matched image or clip.
+    # Final local science-explainer fallbacks are narrowly topic/shot-specific,
+    # clearly credited as simulations, and included in the global 35% renderer cap.
     if is_semiconductor_motion_eligible(shot):
         try:
             motion = create_semiconductor_motion_visual(shot, scene_no, shot_no)
@@ -5185,6 +5404,18 @@ def get_visual(shot: dict, scene_no: int, shot_no: int) -> tuple[Path, str]:
             return motion, "video"
         except Exception as exc:
             print(f"Original HBM motion fallback unavailable scene {scene_no} shot {shot_no}: {str(exc)[:180]}", flush=True)
+
+    if is_dark_matter_lensing_motion_eligible(shot):
+        try:
+            motion = create_dark_matter_lensing_motion_visual(shot, scene_no, shot_no)
+            shot["visual_role"] = "original_explanatory_motion"
+            return motion, "video"
+        except Exception as exc:
+            print(
+                f"Original gravitational-lensing motion fallback unavailable scene "
+                f"{scene_no} shot {shot_no}: {str(exc)[:180]}",
+                flush=True,
+            )
 
     raise RuntimeError(
         f"No source or generated image passed visual relevance checks for scene {scene_no}, "
@@ -6173,6 +6404,8 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
         return "HISTORICAL ARCHIVE • CONTEXT ONLY"
     if "reconstruction" in metadata or filename.startswith("original_scene_"):
         return "ILLUSTRATIVE RECONSTRUCTION • NOT ARCHIVAL"
+    if "dark-matter gravitational-lensing motion graphic" in metadata:
+        return "ILLUSTRATIVE SIMULATION • NOT OBSERVATIONAL DATA"
     if any(term in metadata for term in ("ai-generated", "generated visualization", "flux image")):
         return "AI VISUALIZATION"
     return ""

@@ -23,7 +23,7 @@ import requests
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
-TOPIC_SELECTOR_VERSION = "3.1"
+TOPIC_SELECTOR_VERSION = "3.2"
 MAX_SUPPORTING_HEADLINE_AGE_HOURS = 72.0
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
@@ -106,6 +106,10 @@ GENERIC_TOPIC_TERMS = {
     # particular, "AI", "your" and "ready" must not connect a brain story to
     # unrelated privacy or sleep articles.
     "ai", "your", "ready", "get", "getting", "through", "using",
+    # Broad scientific context alone must not connect different dark-matter
+    # stories. A light-distortion/lensing report needs its specific terms
+    # (e.g. cosmic light, distortion, lensing) independently supported.
+    "dark", "matter",
 }
 
 STOP_WORDS = {
