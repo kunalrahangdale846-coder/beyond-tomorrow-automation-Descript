@@ -1162,7 +1162,9 @@ def nasa_image(query: str, scene_no: int, shot_no: int) -> Path | None:
 
 
 def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
-    """One bounded Commons search for reusable images with attribution metadata."""
+    """One bounded Commons search for relevant, reusable images with attribution metadata."""
+    from visual_semantic_qa import commons_hbm_metadata_allowed
+
     global _COMMONS_DISABLED_REASON
     if _COMMONS_DISABLED_REASON:
         return None
@@ -1198,6 +1200,20 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                 continue
             info = (page.get("imageinfo") or [{}])[0]
             meta = info.get("extmetadata", {})
+            description = clean_html((meta.get("ImageDescription") or {}).get("value", ""))
+            category_names = [
+                str(category.get("title", "")).replace("Category:", "").strip()
+                for category in (page.get("categories") or [])
+                if isinstance(category, dict) and category.get("title")
+            ]
+            category_text = ", ".join(category_names[:20])
+            metadata_text = f"{title}. {description}. {category_text}"
+            if not commons_hbm_metadata_allowed(query, metadata_text):
+                print(
+                    f"Commons legacy/generic RAM image rejected for HBM query: {title}",
+                    flush=True,
+                )
+                continue
             license_name = clean_html((meta.get("LicenseShortName") or {}).get("value", ""))
             low = license_name.lower()
             allowed = (
@@ -1221,15 +1237,6 @@ def commons_image(query: str, scene_no: int, shot_no: int) -> Path | None:
                     image.convert("RGB").save(path, "JPEG", quality=93, optimize=True)
                 creator = clean_html((meta.get("Artist") or {}).get("value", "Unknown"))
                 license_url = clean_html((meta.get("LicenseUrl") or {}).get("value", ""))
-                description = clean_html(
-                    (meta.get("ImageDescription") or {}).get("value", "")
-                )
-                category_names = [
-                    str(category.get("title", "")).replace("Category:", "").strip()
-                    for category in (page.get("categories") or [])
-                    if isinstance(category, dict) and category.get("title")
-                ]
-                category_text = ", ".join(category_names[:20])
                 source_notes = (
                     f"File title: {title}. "
                     f"Image description: {description[:1000]}. "
