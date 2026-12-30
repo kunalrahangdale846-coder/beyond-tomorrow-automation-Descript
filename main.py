@@ -1056,20 +1056,20 @@ def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
     directions = [
         "Establish a real data-centre environment as illustrative context; do not suggest it is Google's actual facility or the incident location.",
         "Show a secure cloud testing environment as general B-roll, with clear server-room depth and no company logos.",
-        "Show ordinary employee identity and access-control systems; do not depict a real credential, exploit or attack path.",
-        "Show a developer workstation with abstract, unreadable source code; it is illustrative, not Google's source code.",
-        "Show a cybersecurity operations team and layered server isolation; do not imply the footage depicts Google's response.",
-        "Show digital-forensics analysts reviewing a system dashboard; keep the exact scope of copied material explicitly unknown.",
-        "End on secure data-centre infrastructure and access-control layers as a general security lesson, not a claim about Google's actual controls.",
+        "Show an employee using a second-factor login or security key at a workstation; do not display real credentials or a real account.",
+        "Show a software developer workstation with abstract, unreadable source code; it is illustrative, not Google's source code.",
+        "Show cybersecurity analysts monitoring multiple network-security dashboards; do not imply the footage depicts Google's response.",
+        "Show a digital-forensics analyst reviewing generic system logs and evidence panels; keep the exact scope of copied material explicitly unknown.",
+        "Show a physical keycard reader at a secure server-room entrance, then analysts watching network-security dashboards; general security B-roll only, not Google's actual controls.",
     ]
     queries = [
         ["data center server racks", "cloud computing data center aisle"],
         ["cloud testing environment server room", "secure cloud infrastructure data center"],
-        ["employee access badge reader office security", "identity access management secure login computer"],
+        ["employee access badge reader office security", "employee types secure login with multifactor authentication"],
         ["software developer source code terminal", "computer programmer typing code close up"],
-        ["cybersecurity operations center analysts monitors", "security analyst monitoring server network"],
-        ["digital forensics analyst workstation", "cyber incident response operations center"],
-        ["data center server rack access control", "cloud security infrastructure network protection"],
+        ["cybersecurity analysts monitoring network security dashboard computers", "security analyst monitoring server network"],
+        ["digital forensics analyst reviewing computer system logs", "incident response team monitoring network security screens"],
+        ["employee keycard entry secure server room", "cybersecurity analyst monitoring network security dashboard"],
     ]
     sources_by_scene = [
         [sources[0], sources[2]], [sources[0], sources[1]], [sources[0], sources[1]],
