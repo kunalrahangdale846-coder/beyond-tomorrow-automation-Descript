@@ -306,7 +306,7 @@ class TopicScoringTests(unittest.TestCase):
                     30,
                     "physics_quantum",
                 ),
-                "summary": "Researchers discuss a possible dark matter signal in nuclear recoil data, not gravitational lensing or cosmic light.",
+                "summary": "Researchers discuss a possible dark matter signal in nuclear recoil data; the report does not cover telescope observations.",
             },
         ]
         ranked = score_topic_candidates([{
