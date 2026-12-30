@@ -4,10 +4,11 @@ from unittest.mock import Mock, patch
 import requests
 
 from main import (
-    MAX_WORDS, MIN_WORDS, _build_hubble_supernova_fallback,
-    _build_iss_spacewalk_thermal_fallback, _build_little_red_dots_fallback,
-    _build_roman_first_images_fallback, build_fallback_script,
-    is_factory_robotics_topic, is_iss_spacewalk_thermal_topic, make_prompt, research_topic, validate_script,
+    MAX_WORDS, MIN_WORDS, _build_gemini_model_code_theft_fallback,
+    _build_hubble_supernova_fallback, _build_iss_spacewalk_thermal_fallback,
+    _build_little_red_dots_fallback, _build_roman_first_images_fallback,
+    build_fallback_script, is_factory_robotics_topic, is_gemini_model_code_theft_topic,
+    is_iss_spacewalk_thermal_topic, make_prompt, research_topic, validate_script,
 )
 
 
@@ -45,6 +46,39 @@ class ResearchResilienceTests(unittest.TestCase):
         self.assertEqual(sources[0]["title"], work["title"])
         self.assertEqual(sources[0]["url"], "https://example.org/paper")
 
+
+    def test_gemini_code_theft_topic_detector_is_specific(self):
+        self.assertTrue(is_gemini_model_code_theft_topic("Theft of Gemini AI model code"))
+        self.assertTrue(is_gemini_model_code_theft_topic("Google Gemini code stolen in cyber intrusion"))
+        self.assertFalse(is_gemini_model_code_theft_topic("Gemini launches a new AI feature"))
+        self.assertFalse(is_gemini_model_code_theft_topic("AI model security trends"))
+
+    def test_gemini_code_theft_fallback_uses_primary_and_independent_reporting(self):
+        topic = "Theft of Gemini AI model code"
+        data = _build_gemini_model_code_theft_fallback(topic)
+        self.assertEqual(len(data["scenes"]), 7)
+        self.assertEqual(sum(len(scene["shots"]) for scene in data["scenes"]), 14)
+        self.assertTrue(95 <= data["narration_word_count"] <= 110)
+        urls = {source["url"] for source in data["research_sources"]}
+        self.assertIn(
+            "https://blog.google/innovation-and-ai/technology/safety-security/unauthorized-exfiltration-testing-environment/",
+            urls,
+        )
+        self.assertIn(
+            "https://www.reuters.com/business/what-we-know-about-hack-that-hit-googles-ai-models-2026-12-30/",
+            urls,
+        )
+        self.assertIn("https://apnews.com/article/a51f30e04f8287febea1b03cefcbf938", urls)
+        narration = " ".join(scene["narration"] for scene in data["scenes"]).lower()
+        self.assertIn("employee credential", narration)
+        self.assertIn("unreleased models were not accessed", narration)
+        self.assertIn("full scope of stolen code", narration)
+        self.assertNotIn("model weights were stolen", narration)
+        self.assertFalse(any("openalex" in url for url in urls))
+        self.assertTrue(all(
+            shot["visual_role"] == "contextual_ai_security_broll"
+            for scene in data["scenes"] for shot in scene["shots"]
+        ))
 
     def test_hbm4e_fallback_fits_the_safe_edge_tts_short_duration_budget(self):
         from main import _build_hbm4e_fallback
