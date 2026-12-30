@@ -52,11 +52,12 @@ def _slug_tokens(source_url: str) -> set[str]:
 def pixabay_semiconductor_context_candidate_allowed(
     query: str, tags: str, source_url: str = ""
 ) -> bool:
-    """Allow clearly labelled semiconductor-manufacturing B-roll, never generic electronics.
+    """Allow clearly labelled semiconductor assembly/manufacturing B-roll.
 
-    This is a separate contextual-media rule. Exact HBM product imagery still
-    has to pass pixabay_hbm_candidate_allowed; contextual clips must identify
-    at least two semiconductor subjects plus a manufacturing/wafer process.
+    Exact HBM imagery still has to pass pixabay_hbm_candidate_allowed.
+    Contextual clips require at least two semiconductor subjects plus a
+    manufacturing, packaging, or hardware-assembly process. Generic
+    electronics without process evidence remain rejected.
     """
     query_terms = _tokens(query)
     tag_terms = _tokens(tags)
@@ -66,13 +67,14 @@ def pixabay_semiconductor_context_candidate_allowed(
     semantic_subject_terms = tag_terms.intersection(SEMICONDUCTOR_TERMS)
     manufacturing_terms = {
         "wafer", "cleanroom", "fabrication", "manufacturing", "assembly",
-        "production", "packaging", "inspection", "processing",
+        "production", "packaging", "inspection", "processing", "installation",
+        "building",
     }
     matched_process_terms = tag_terms.intersection(manufacturing_terms)
-    query_is_contextual = bool(query_terms.intersection({
-        "semiconductor", "silicon", "wafer", "cleanroom", "fabrication",
-        "manufacturing", "assembly", "packaging", "inspection", "processing",
-    }))
+    # Storyboard context can describe the subject rather than repeat provider
+    # process vocabulary. Require semiconductor terms in the brief and a
+    # genuine assembly/manufacturing process in provider tags.
+    query_is_contextual = bool(query_terms.intersection(SEMICONDUCTOR_TERMS))
     return (
         query_is_contextual
         and len(semantic_subject_terms) >= 2
