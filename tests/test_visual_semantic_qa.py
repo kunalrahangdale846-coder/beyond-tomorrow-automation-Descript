@@ -88,6 +88,25 @@ class VisualSemanticQATests(unittest.TestCase):
         self.assertTrue(report["passed"], report["errors"])
         self.assertEqual(report["checked_pixabay_videos"], 1)
 
+    def test_commons_hbm_gate_rejects_legacy_simm_ddr2_and_1980s_ram(self):
+        legacy_items = [
+            "File title: NE03204C-42-T6.jpg. Image description: Memory Type SIMM; Capacity 16MB; Pins 72.",
+            "File title: Qimonda DDR2 RAM SO-DIMM. Image description: DDR2 RAM.",
+            "File title: VERSAbus memory card. Image description: dynamic RAM; circa 1980.",
+        ]
+        query = "HBM memory stack beside AI accelerator chip package macro"
+        for metadata in legacy_items:
+            self.assertFalse(commons_hbm_metadata_allowed(query, metadata), metadata)
+
+    def test_commons_hbm_gate_accepts_explicit_stacked_dram_or_hbm_metadata(self):
+        query = "HBM stacked DRAM dies high bandwidth memory package"
+        self.assertTrue(commons_hbm_metadata_allowed(
+            query, "File title: HBM4E stacked DRAM memory package."
+        ))
+        self.assertTrue(commons_hbm_metadata_allowed(
+            query, "File description: High Bandwidth Memory with vertically stacked DRAM dies."
+        ))
+
     def test_context_image_title_contradiction_blocks_contextual_fabrication_tags(self):
         query = "semiconductor wafer fabrication cleanroom"
         tags = "semiconductor, silicon, wafer, cleanroom, fabrication, production"
