@@ -38,29 +38,30 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("daily free allocation", render_video._CLOUDFLARE_TTS_DISABLED_REASON)
 
 
-    async def test_edge_tts_single_sentence_creates_multiple_timed_caption_cues(self):
+    async def test_edge_tts_speaks_full_scene_once_and_times_captions_separately(self):
         narration = (
-            "Imagine astronauts repairing a stubborn cooling system outside the station "
-            "while mission controllers guide every careful movement."
+            "Imagine astronauts repairing a stubborn cooling system outside the station. "
+            "Mission controllers guide every careful movement while the crew works above Earth."
         )
+        calls = []
 
         class FakeCommunicate:
             def __init__(self, text, **kwargs):
-                self.text = text
+                calls.append({"text": text, "kwargs": kwargs})
 
             async def save(self, path):
-                Path(path).write_bytes(b"fake Edge TTS phrase audio" * 40)
+                Path(path).write_bytes(b"fake full scene Edge TTS output" * 100)
 
         def fake_ffmpeg(command):
             Path(command[-1]).parent.mkdir(parents=True, exist_ok=True)
-            Path(command[-1]).write_bytes(b"fake concatenated audio" * 80)
+            Path(command[-1]).write_bytes(b"normalized full scene audio" * 100)
 
         with tempfile.TemporaryDirectory() as directory:
             with (
                 patch.object(render_video, "ASSETS", Path(directory)),
                 patch("render_video.edge_tts.Communicate", FakeCommunicate),
-                patch("render_video.media_duration", return_value=1.0),
-                patch("render_video.run", side_effect=fake_ffmpeg),
+                patch("render_video.media_duration", return_value=6.0),
+                patch("render_video.run", side_effect=fake_ffmpeg) as ffmpeg,
                 patch("render_video.add_credit"),
             ):
                 audio = await render_video._create_edge_tts_voice(
@@ -69,6 +70,12 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
                 )
 
             self.assertTrue(audio.is_file())
+            self.assertEqual(len(calls), 1, "The entire scene must be synthesized in one TTS request.")
+            self.assertEqual(calls[0]["text"], narration)
+            self.assertEqual(calls[0]["kwargs"]["voice"], render_video.VOICE)
+            self.assertIn("+5Hz", calls[0]["kwargs"]["pitch"])
+            self.assertEqual(ffmpeg.call_count, 1)
+
             subtitle_path = Path(directory) / "subtitles_01.srt"
             blocks = [
                 block.strip()
@@ -85,8 +92,19 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
                 int(hours) * 3600 + int(minutes) * 60 + int(seconds)
                 + int(millis) / 1000
             )
-            expected_audio_window = len(blocks) + 0.20 * (len(blocks) - 1)
-            self.assertLessEqual(last_end, expected_audio_window + 0.01)
+            self.assertLessEqual(last_end, 6.0)
+            self.assertGreater(last_end, 5.8)
+
+    async def test_edge_tts_failure_uses_quota_independent_piper_backup(self):
+        with (
+            patch("render_video._create_edge_tts_voice", side_effect=RuntimeError("Edge TTS network unavailable")),
+            patch("render_video._create_piper_voice", return_value=Path("piper_voice.mp3")) as piper,
+        ):
+            result = await render_video._create_backup_voice(
+                {"narration": "A complete narration sentence.", "delivery": "warm"}, 1
+            )
+        self.assertEqual(result, Path("piper_voice.mp3"))
+        piper.assert_called_once()
 
     async def test_non_quota_cloudflare_errors_are_not_silently_hidden(self):
         with (
