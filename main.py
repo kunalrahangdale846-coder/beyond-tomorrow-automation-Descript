@@ -1764,10 +1764,6 @@ def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str
     if max_calls <= 0:
         raise RuntimeError("Gemini script generation is disabled by the explicit per-run AI budget.")
     calls_made = 0
-        raise RuntimeError(
-            "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
-            "the deterministic editorial fallback where sufficient evidence exists."
-        )
 
     client = make_genai_client()
     base_prompt = make_prompt(topic, sources)
