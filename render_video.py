@@ -74,6 +74,7 @@ AI_IMAGE_MAX_PER_RUN = max(0, min(4, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", 
 _AI_IMAGE_ATTEMPTS = 0
 ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
+PIPER_VOICE_MODEL = Path(os.environ.get("PIPER_VOICE_MODEL", "models/piper/en_US-amy-medium.onnx"))
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
 CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -113,6 +114,7 @@ _RETRY = Retry(
 _SESSION.mount("https://", HTTPAdapter(max_retries=_RETRY))
 _SESSION.headers.update({"User-Agent": "BeyondTomorrowScienceVideo/3.0 educational video project"})
 _AI_CLIENT = None
+_PIPER_VOICE = None
 _AI_DISABLED_REASON = ""
 _VISION_CLIENT = None
 _VISION_DISABLED_REASON = ""
@@ -2859,17 +2861,48 @@ def _is_independent_source_or_ai_video_credit(credit: dict[str, Any]) -> bool:
     return False
 
 
+def _quota_exhaustion_details() -> str:
+    """Summarize confirmed daily/free quota failures without treating transient errors as exhausted."""
+    reasons = [
+        ("Cloudflare account", _CLOUDFLARE_ACCOUNT_DISABLED_REASON),
+        ("Cloudflare narration", _CLOUDFLARE_TTS_DISABLED_REASON),
+        ("Cloudflare image generation", _CF_IMAGE_DISABLED_REASON),
+        ("Gemini image generation", _AI_DISABLED_REASON),
+        ("Gemini visual review", _VISION_DISABLED_REASON),
+    ]
+    reasons.extend(
+        (f"Cloudflare model {model}", reason)
+        for model, reason in _CLOUDFLARE_MODEL_DISABLED_REASONS.items()
+    )
+    if os.environ.get("AI_QUOTA_EXHAUSTED", "").strip().lower() == "true":
+        reasons.append(("Earlier render attempt", "confirmed AI daily quota exhaustion"))
+    markers = (
+        "daily limit", "daily quota", "daily free allocation", "daily allocation",
+        "quota", "resource_exhausted", "resource exhausted", "free allocation",
+        "neurons", "account limit", "billing limit",
+    )
+    matched = [
+        f"{label}: {str(reason)[:220]}"
+        for label, reason in reasons
+        if str(reason).strip() and any(marker in str(reason).lower() for marker in markers)
+    ]
+    return " | ".join(matched)
+
+
+def active_visual_quality_tier() -> str:
+    """Select medium only after a confirmed AI quota exhaustion; never for arbitrary errors."""
+    enabled = os.environ.get("ALLOW_MEDIUM_QUALITY_FALLBACK", "true").strip().lower()
+    return "medium" if enabled != "false" and _quota_exhaustion_details() else "high"
+
+
 def validate_cinematic_motion_coverage(
     scenes: list[dict[str, Any]],
     minimum_motion_beats: int | None = None,
     minimum_motion_scenes: int | None = None,
     credits: list[dict[str, Any]] | None = None,
+    quality_tier: str | None = None,
 ) -> dict[str, Any]:
-    """Require independently sourced or explicitly AI-generated moving footage.
-
-    A local MP4 animation still has a video file extension, but it is not
-    documentary footage and cannot satisfy the cinematic motion target.
-    """
+    """Require real licensed/AI motion; confirmed quota exhaustion permits a stricter source-still-heavy medium tier."""
     scene_count = len(scenes)
     expected_visual_beats = scene_count * 2
     shots = [
@@ -2877,15 +2910,24 @@ def validate_cinematic_motion_coverage(
         for scene in scenes
         for shot in scene.get("shots", [])
     ]
+    tier = quality_tier or active_visual_quality_tier()
+    if tier not in {"high", "medium"}:
+        tier = "high"
+    high_minimums = {2: (1, 1), 4: (3, 3), 7: (4, 4)}
+    medium_minimums = {2: (1, 1), 4: (1, 1), 7: (2, 2)}
+    default_beats, default_scenes = (
+        medium_minimums if tier == "medium" else high_minimums
+    ).get(scene_count, (1, 1))
     if scene_count not in {2, 4, 7} or len(shots) != expected_visual_beats:
         return {
             "passed": False,
+            "quality_tier": tier,
             "motion_beats": 0,
             "motion_scenes": 0,
             "renderer_motion_beats": 0,
             "expected_visual_beats": expected_visual_beats,
-            "minimum_motion_beats": minimum_motion_beats or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
-            "minimum_motion_scenes": minimum_motion_scenes or ({2: 1, 4: 3, 7: 4}.get(scene_count, 1)),
+            "minimum_motion_beats": minimum_motion_beats or default_beats,
+            "minimum_motion_scenes": minimum_motion_scenes or default_scenes,
             "message": (
                 f"Expected 2, 4 or 7 scenes with 2 visual beats each; found {scene_count} scenes "
                 f"and {len(shots)} visual beats."
@@ -2893,9 +2935,9 @@ def validate_cinematic_motion_coverage(
         }
 
     if minimum_motion_beats is None:
-        minimum_motion_beats = {2: 1, 4: 3, 7: 4}[scene_count]
+        minimum_motion_beats = default_beats
     if minimum_motion_scenes is None:
-        minimum_motion_scenes = {2: 1, 4: 3, 7: 4}[scene_count]
+        minimum_motion_scenes = default_scenes
 
     video_extensions = {".mp4", ".mov", ".m4v", ".webm"}
     credit_items = CREDITS if credits is None else credits
@@ -2924,32 +2966,25 @@ def validate_cinematic_motion_coverage(
             else:
                 renderer_moving.append((scene, shot))
 
-    if invalid:
-        return {
-            "passed": False,
-            "motion_beats": len(moving),
-            "motion_scenes": len({int(scene.get("scene_no", 0)) for scene, _ in moving}),
-            "renderer_motion_beats": len(renderer_moving),
-            "expected_visual_beats": expected_visual_beats,
-            "minimum_motion_beats": minimum_motion_beats,
-            "minimum_motion_scenes": minimum_motion_scenes,
-            "message": "Video-kind/asset mismatch: " + "; ".join(invalid[:5]),
-        }
-
     motion_scenes = {int(scene.get("scene_no", 0)) for scene, _ in moving}
-    passed = len(moving) >= minimum_motion_beats and len(motion_scenes) >= minimum_motion_scenes
-    message = (
-        f"Cinematic source/AI motion coverage PASS: {len(moving)}/{expected_visual_beats} "
-        f"verified moving-footage beats across {len(motion_scenes)} scenes; "
-        f"{len(renderer_moving)} local explanatory animations are not counted."
-        if passed else
-        f"Only {len(moving)}/{expected_visual_beats} verified source/AI moving-footage beats across "
-        f"{len(motion_scenes)} scenes; requires at least {minimum_motion_beats} moving beats "
-        f"across {minimum_motion_scenes} different scenes. "
-        f"{len(renderer_moving)} locally rendered animations are excluded from cinematic footage coverage."
-    )
-    return {
+    if invalid:
+        message = "Video-kind/asset mismatch: " + "; ".join(invalid[:5])
+        passed = False
+    else:
+        passed = len(moving) >= minimum_motion_beats and len(motion_scenes) >= minimum_motion_scenes
+        message = (
+            f"{tier.title()}-tier cinematic coverage PASS: {len(moving)}/{expected_visual_beats} "
+            f"verified source/AI moving beats across {len(motion_scenes)} scenes; "
+            f"{len(renderer_moving)} local explanatory animations are not counted."
+            if passed else
+            f"Only {len(moving)}/{expected_visual_beats} verified source/AI moving-footage beats across "
+            f"{len(motion_scenes)} scenes; {tier} tier requires at least {minimum_motion_beats} moving beats "
+            f"across {minimum_motion_scenes} different scenes. "
+            f"{len(renderer_moving)} locally rendered animations are excluded from footage coverage."
+        )
+    result = {
         "passed": passed,
+        "quality_tier": tier,
         "motion_beats": len(moving),
         "motion_scenes": len(motion_scenes),
         "renderer_motion_beats": len(renderer_moving),
@@ -2958,6 +2993,13 @@ def validate_cinematic_motion_coverage(
         "minimum_motion_scenes": minimum_motion_scenes,
         "message": message,
     }
+    if tier == "medium":
+        result["quota_fallback_reason"] = _quota_exhaustion_details() or "Recorded AI quota exhaustion from prior attempt."
+        result["medium_tier_policy"] = (
+            "Requires at least 2 real source/AI clips across 2 scenes for a 7-scene cut, "
+            "plus individually relevant and credited source stills across the remaining scenes."
+        )
+    return result
 
 
 def write_visual_coverage_report(
@@ -3011,10 +3053,18 @@ def write_visual_coverage_report(
         })
     report = {
         "reason": (
-            "standard_motion_coverage_passed" if motion_report.get("passed")
+            "medium_quota_fallback_passed"
+            if motion_report.get("passed") and motion_report.get("quality_tier") == "medium"
+            else "insufficient_medium_motion_coverage"
+            if not motion_report.get("passed") and motion_report.get("quality_tier") == "medium"
+            else "standard_motion_coverage_passed"
+            if motion_report.get("passed")
             else "insufficient_standard_motion_coverage"
         ),
         "passed": bool(motion_report.get("passed")),
+        "quality_tier": str(motion_report.get("quality_tier", "high")),
+        "quota_fallback_reason": str(motion_report.get("quota_fallback_reason", "")),
+        "medium_tier_policy": str(motion_report.get("medium_tier_policy", "")),
         "motion_beats": int(motion_report.get("motion_beats", 0)),
         "motion_scenes": int(motion_report.get("motion_scenes", 0)),
         "expected_visual_beats": int(motion_report.get("expected_visual_beats", 0)),
@@ -3261,7 +3311,17 @@ def validate_visual_delivery_manifest(
     expected_assets = len(scenes) * 2
     if len(seen_assets) != expected_assets:
         return f"Visual delivery manifest expected {expected_assets} unique assets; found {len(seen_assets)}."
-    motion_report = validate_cinematic_motion_coverage(scenes, credits=credits)
+    quality_tier = "high"
+    coverage_report_path = root / "visual_coverage_report.json"
+    try:
+        saved_coverage = json.loads(coverage_report_path.read_text(encoding="utf-8"))
+        if saved_coverage.get("quality_tier") == "medium":
+            quality_tier = "medium"
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    motion_report = validate_cinematic_motion_coverage(
+        scenes, credits=credits, quality_tier=quality_tier
+    )
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
     renderer_share = renderer_assets / max(1, expected_assets)
@@ -5921,115 +5981,183 @@ def validate_subtitle_content(content: str, narration: str) -> str | None:
 
 
 async def _create_edge_tts_voice(scene: dict, scene_no: int) -> Path:
-    """Fallback narration with scene-specific pace, pitch and phrase pauses."""
+    """Speak a whole scene in one neural-TTS pass so sentence prosody is preserved.
+
+    Caption beats are timed independently from the complete narration audio. They
+    are visual reading aids, not separate speech fragments.
+    """
     path = ASSETS / f"voice_{scene_no:02}.mp3"
+    ASSETS.mkdir(parents=True, exist_ok=True)
     delivery_profiles = {
         "curious": (-1, 5),
-        "urgent": (4, 3),
-        "wonder": (-3, 7),
+        "urgent": (3, 2),
+        "wonder": (-2, 5),
         "explanatory": (0, 0),
-        "reflective": (-4, -3),
-        "emphatic": (3, 5),
+        "reflective": (-3, -2),
+        "emphatic": (2, 4),
         "warm": (-1, 2),
     }
     delivery = str(scene.get("delivery", "explanatory")).lower()
-    rate_delta, pitch_base = delivery_profiles.get(delivery, (0, 0))
+    rate_delta, pitch = delivery_profiles.get(delivery, (0, 0))
     base_rate_match = re.search(r"([+-]?\d+)", VOICE_RATE)
     base_rate = int(base_rate_match.group(1)) if base_rate_match else 0
+    rate = max(-8, min(8, base_rate + rate_delta))
     narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
-    phrases = split_narration_into_caption_beats(narration, max_words=6, minimum_beats=3)
-    if not phrases:
+    if not narration:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
 
-    print(
-        f"EDGE TTS phrase plan: scene={scene_no}; {len(phrases)} speech/caption beats "
-        f"from {len(narration.split())} narration words.",
-        flush=True,
-    )
+    raw_path = ASSETS / f"voice_{scene_no:02}.edge_raw.mp3"
+    polished_path = ASSETS / f"voice_{scene_no:02}.edge_polished.mp3"
+    for temporary in (raw_path, polished_path):
+        temporary.unlink(missing_ok=True)
 
     print(
-        f"EDGE TTS FALLBACK: scene={scene_no} style={delivery} "
-        f"rate={base_rate + rate_delta:+d}% pitch={pitch_base:+d}Hz",
+        f"EDGE TTS FULL-SCENE FALLBACK: scene={scene_no}; words={len(narration.split())}; "
+        f"delivery={delivery}; rate={rate:+d}%; pitch={pitch:+d}Hz. "
+        "Captions will be timed separately.",
         flush=True,
     )
-    pieces: list[Path] = []
-    subtitle_rows: list[tuple[float, float, str]] = []
-    timeline_cursor = 0.0
-    for phrase_no, phrase in enumerate(phrases, 1):
-        rate = base_rate + rate_delta
-        pitch = pitch_base
-        if phrase.endswith("?"):
-            pitch += 3
-            rate -= 1
-        if phrase.endswith("!"):
-            pitch += 4
-            rate += 2
-        if re.search(r"\b(important|crucial|surprising|remarkable|but|however|instead|only|actually)\b", phrase, re.I):
-            pitch += 2
-            rate += 1
-        if phrase_no == 1 and re.match(r"^(look|imagine|what if|here is|here's)\b", phrase, re.I):
-            pitch += 2
-        rate = max(-10, min(10, rate))
-        pitch = max(-9, min(10, pitch))
-        piece = ASSETS / f"voice_{scene_no:02}_part_{phrase_no:02}.mp3"
-        communicator = edge_tts.Communicate(
-            phrase, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
-        )
-        await asyncio.wait_for(communicator.save(str(piece)), timeout=50)
-        if not piece.exists() or piece.stat().st_size < 500:
-            raise RuntimeError(f"Edge TTS did not produce phrase {phrase_no} in scene {scene_no}")
-        pieces.append(piece)
-        phrase_duration = media_duration(piece)
-        subtitle_rows.append((timeline_cursor, timeline_cursor + phrase_duration, phrase))
-        timeline_cursor += phrase_duration
-        if phrase_no < len(phrases):
-            timeline_cursor += 0.28 if phrase.endswith(("?", "!")) else 0.20
+    communicator = edge_tts.Communicate(
+        narration, voice=VOICE, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz"
+    )
+    await asyncio.wait_for(communicator.save(str(raw_path)), timeout=90)
+    if not raw_path.is_file() or raw_path.stat().st_size < 1000:
+        raise RuntimeError(f"Edge TTS did not produce a usable complete-scene track for scene {scene_no}")
 
-    if len(pieces) == 1:
-        pieces[0].replace(path)
-    else:
-        concat_list = ASSETS / f"voice_{scene_no:02}_concat.txt"
-        entries = []
-        for index, piece in enumerate(pieces):
-            entries.append(f"file '{piece.resolve().as_posix()}'")
-            if index < len(pieces) - 1:
-                pause_seconds = 0.28 if phrases[index].endswith(("?", "!")) else 0.20
-                silence = ASSETS / f"voice_{scene_no:02}_pause_{index + 1:02}.mp3"
-                run([
-                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
-                    "-t", f"{pause_seconds:.2f}", "-c:a", "libmp3lame",
-                    "-b:a", "96k", str(silence),
-                ])
-                entries.append(f"file '{silence.resolve().as_posix()}'")
-        concat_list.write_text("\n".join(entries) + "\n", encoding="utf-8")
-        run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "concat", "-safe", "0", "-i", str(concat_list),
-            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", str(path),
-        ])
-    if not path.exists() or path.stat().st_size < 1000:
-        raise RuntimeError(f"Edge TTS did not produce a usable file for scene {scene_no}")
-    subtitle_path = ASSETS / f"subtitles_{scene_no:02}.srt"
-    subtitle_text = "\n\n".join(
-        f"{index}\n{srt_timestamp(begin)} --> {srt_timestamp(finish)}\n{text}"
-        for index, (begin, finish, text) in enumerate(subtitle_rows, 1)
-    ) + "\n"
-    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+    # Broadcast-friendly voice finishing: remove low rumble, add restrained
+    # intelligibility presence, compress gently, and normalize without clipping.
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(raw_path),
+        "-af",
+        "highpass=f=75,lowpass=f=10500,"
+        "equalizer=f=180:t=q:w=1:g=-1.0,"
+        "equalizer=f=3200:t=q:w=1:g=1.2,"
+        "acompressor=threshold=-18dB:ratio=2.4:attack=15:release=180:makeup=2,"
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k",
+        str(polished_path),
+    ])
+    if not polished_path.is_file() or polished_path.stat().st_size < 1000:
+        raw_path.unlink(missing_ok=True)
+        polished_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Edge TTS audio finishing failed for scene {scene_no}")
+    polished_path.replace(path)
+    raw_path.unlink(missing_ok=True)
+
+    duration = media_duration(path)
+    if duration < 1.0:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"Edge TTS returned an invalid complete-scene duration for scene {scene_no}")
+    _write_proportional_subtitles(narration, duration, scene_no)
     add_credit(
         "AI text-to-speech narration", path.name, "Microsoft Edge TTS",
         VOICE, "Microsoft Edge TTS service terms; verify applicable rights before commercial use",
         "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Primary narration; scene delivery: {delivery}; sentence-level pacing, pitch variation and natural pauses.",
-    )
-    add_credit(
-        "Timed subtitles", subtitle_path.name, "Microsoft Edge TTS phrase timing",
-        "Beyond Tomorrow renderer",
-        "Subtitle cues are timed from the duration of each generated spoken phrase.",
-        "https://learn.microsoft.com/en-us/microsoft-edge/edge-tts",
-        f"Sentence-level captions generated from the same narration text for scene {scene_no}.",
+        f"One complete scene was synthesized in a single neural-TTS request to preserve natural sentence prosody. "
+        f"Scene delivery: {delivery}; rate={rate:+d}%; pitch={pitch:+d}Hz; finished with EQ, gentle compression "
+        "and -16 LUFS voice normalization. Captions were timed independently and were not used as speech fragments.",
     )
     return path
+
+
+def _load_piper_voice():
+    """Load the cached quota-independent Piper voice model on first use."""
+    global _PIPER_VOICE
+    if _PIPER_VOICE is not None:
+        return _PIPER_VOICE
+    config_path = Path(str(PIPER_VOICE_MODEL) + ".json")
+    if not PIPER_VOICE_MODEL.is_file() or not config_path.is_file():
+        raise AIProviderUnavailable(
+            f"Offline Piper voice model or its configuration is not available at {PIPER_VOICE_MODEL}."
+        )
+    try:
+        from piper_tts import PiperVoice
+        _PIPER_VOICE = PiperVoice.load(str(PIPER_VOICE_MODEL))
+    except Exception as exc:
+        raise AIProviderUnavailable(f"Could not load the offline Piper voice model: {exc}") from exc
+    return _PIPER_VOICE
+
+
+def _create_piper_voice(scene: dict, scene_no: int) -> Path:
+    """Offline English Amy medium-quality narration for a fully quota-independent backup."""
+    import wave
+    from piper_tts import SynthesisConfig
+
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
+    if not narration:
+        raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    path = ASSETS / f"voice_{scene_no:02}.mp3"
+    wav_path = ASSETS / f"voice_{scene_no:02}.piper_raw.wav"
+    polished_path = ASSETS / f"voice_{scene_no:02}.piper_polished.mp3"
+    wav_path.unlink(missing_ok=True)
+    polished_path.unlink(missing_ok=True)
+    voice = _load_piper_voice()
+    config = SynthesisConfig(
+        length_scale=1.0,
+        noise_scale=0.5,
+        noise_w_scale=0.333,
+        normalize_audio=True,
+    )
+    with wave.open(str(wav_path), "wb") as wav_file:
+        voice.synthesize_wav(narration, wav_file, syn_config=config)
+    if not wav_path.is_file() or wav_path.stat().st_size < 1000:
+        raise RuntimeError(f"Piper did not produce a usable narration WAV for scene {scene_no}")
+
+    run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(wav_path),
+        "-af",
+        "highpass=f=75,lowpass=f=10500,"
+        "equalizer=f=180:t=q:w=1:g=-1.0,"
+        "equalizer=f=3200:t=q:w=1:g=1.2,"
+        "acompressor=threshold=-18dB:ratio=2.4:attack=15:release=180:makeup=2,"
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k",
+        str(polished_path),
+    ])
+    wav_path.unlink(missing_ok=True)
+    if not polished_path.is_file() or polished_path.stat().st_size < 1000:
+        polished_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Piper audio finishing failed for scene {scene_no}")
+    polished_path.replace(path)
+
+    duration = media_duration(path)
+    if duration < 1.0:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"Piper returned an invalid narration duration for scene {scene_no}")
+    _write_proportional_subtitles(narration, duration, scene_no)
+    add_credit(
+        "AI text-to-speech narration", path.name, "Piper TTS offline / en_US-amy-medium",
+        "MycroftAI / Piper voice contributors",
+        "Piper Amy medium model files are published under MIT; the underlying MycroftAI Mimic 3 voice dataset is CC-BY-SA 4.0, with attribution and share-alike conditions. Review both current notices before commercial publication.",
+        "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/amy/medium",
+        "Offline medium-quality English neural voice used only when both Cloudflare Aura-2 and Microsoft Edge TTS are unavailable. "
+        "One complete scene per synthesis request; normalized and gently compressed. The model card and voice dataset licence "
+        "must be reviewed before commercial distribution.",
+    )
+    return path
+
+
+async def _create_backup_voice(scene: dict, scene_no: int) -> Path:
+    """Try full-scene Edge TTS first, then local Piper when the service is unavailable."""
+    try:
+        return await _create_edge_tts_voice(scene, scene_no)
+    except Exception as edge_error:
+        print(
+            f"Microsoft Edge TTS unavailable for scene {scene_no}: {type(edge_error).__name__}: "
+            f"{str(edge_error)[:180]}. Trying the offline Piper medium voice.",
+            flush=True,
+        )
+        try:
+            return await asyncio.to_thread(_create_piper_voice, scene, scene_no)
+        except Exception as piper_error:
+            raise RuntimeError(
+                f"All free narration fallbacks failed for scene {scene_no}; "
+                f"Edge TTS={type(edge_error).__name__}: {str(edge_error)[:160]}; "
+                f"Piper={type(piper_error).__name__}: {str(piper_error)[:160]}."
+            ) from piper_error
 
 
 def cloudflare_api_url(model: str) -> str:
@@ -6409,7 +6537,7 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use Cloudflare Aura-2 until a run-scoped provider breaker opens, then use Edge TTS."""
+    """Use Cloudflare Aura-2, then full-scene Edge TTS, then offline Piper."""
     global _CLOUDFLARE_TTS_DISABLED_REASON
     disabled_reason = (
         "Cloudflare narration is disabled in daily-budget mode."
@@ -6422,11 +6550,11 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
     if disabled_reason:
         _CLOUDFLARE_TTS_DISABLED_REASON = disabled_reason
         print(
-            f"VOICE PROVIDER: using Microsoft Edge TTS for scene {scene_no}; "
+            f"VOICE PROVIDER: using free narration backups for scene {scene_no}; "
             f"Cloudflare is disabled for this render: {disabled_reason[:220]}",
             flush=True,
         )
-        return await _create_edge_tts_voice(scene, scene_no)
+        return await _create_backup_voice(scene, scene_no)
 
     try:
         print(
@@ -6439,11 +6567,10 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         _CLOUDFLARE_TTS_DISABLED_REASON = f"{type(exc).__name__}: {str(exc)[:260]}"
         print(
             f"CLOUDFLARE TTS UNAVAILABLE: {_CLOUDFLARE_TTS_DISABLED_REASON}. "
-            "Switching to Microsoft Edge TTS for this and all remaining scenes.",
+            "Switching to free neural narration backups for this and all remaining scenes.",
             flush=True,
         )
-        return await _create_edge_tts_voice(scene, scene_no)
-
+        return await _create_backup_voice(scene, scene_no)
 
 
 def create_caption_overlay(scene: dict, scene_no: int, total: int) -> Path:
@@ -6538,6 +6665,8 @@ def _voice_provider_for_asset(path: Path) -> str:
     source = str(records[0].get("source", "")).lower()
     if "deepgram" in source and "cloudflare" in source:
         return "Cloudflare Deepgram Aura-2"
+    if "piper tts" in source:
+        return "Piper TTS offline / Amy medium"
     if "microsoft edge tts" in source:
         return "Microsoft Edge TTS"
     raise RuntimeError(f"Unrecognised narration provider for {path.name}: {records[0].get('source')}")
@@ -6718,7 +6847,7 @@ def fit_voice_tracks_to_short_duration(
 
 
 async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
-    """Generate all narration first and enforce one provider across the complete Short."""
+    """Prepare complete scene narrations and lock one provider for the whole video."""
     tracks: list[Path] = []
     for scene_no, scene in enumerate(scenes, 1):
         print(f"VOICE PREPARE: scene {scene_no}/{len(scenes)}", flush=True)
@@ -6729,13 +6858,20 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
         print(
             "VOICE PROVIDER MIX DETECTED: "
             + ", ".join(sorted(providers))
-            + ". Regenerating all narration scenes with Microsoft Edge TTS for consistency.",
+            + ". Rebuilding all scenes with one consistent free neural voice.",
             flush=True,
         )
         stale_names = {
             name
             for scene_no in range(1, len(scenes) + 1)
-            for name in (f"voice_{scene_no:02}.mp3", f"subtitles_{scene_no:02}.srt")
+            for name in (
+                f"voice_{scene_no:02}.mp3",
+                f"subtitles_{scene_no:02}.srt",
+                f"voice_{scene_no:02}.edge_raw.mp3",
+                f"voice_{scene_no:02}.edge_polished.mp3",
+                f"voice_{scene_no:02}.piper_raw.wav",
+                f"voice_{scene_no:02}.piper_polished.mp3",
+            )
         }
         for item in list(CREDITS):
             filename = str(item.get("filename", ""))
@@ -6743,6 +6879,8 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
                 CREDITS.remove(item)
                 _CREDITED.discard((item.get("type", ""), filename))
 
+        for name in stale_names:
+            (ASSETS / name).unlink(missing_ok=True)
         for scene_no in range(1, len(scenes) + 1):
             for pattern in (
                 f"voice_{scene_no:02}_part_*.mp3",
@@ -6752,18 +6890,47 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
                 for temp_path in ASSETS.glob(pattern):
                     temp_path.unlink(missing_ok=True)
 
-        tracks = [
-            await _create_edge_tts_voice(scene, scene_no)
-            for scene_no, scene in enumerate(scenes, 1)
-        ]
-        final_providers = {_voice_provider_for_asset(path) for path in tracks}
-        if final_providers != {"Microsoft Edge TTS"}:
-            raise RuntimeError(
-                "Could not establish a single consistent narration provider for all scenes: "
-                + ", ".join(sorted(final_providers))
+        # Prefer the more expressive full-scene Edge voice for the entire cut.
+        # If Edge fails anywhere, rebuild every scene with the cached offline voice.
+        try:
+            tracks = [
+                await _create_edge_tts_voice(scene, scene_no)
+                for scene_no, scene in enumerate(scenes, 1)
+            ]
+        except Exception as edge_error:
+            print(
+                f"Could not lock Edge TTS for every scene ({str(edge_error)[:180]}). "
+                "Rebuilding all narration with offline Piper.",
+                flush=True,
             )
+            narration_names = {
+                name
+                for scene_no in range(1, len(scenes) + 1)
+                for name in (f"voice_{scene_no:02}.mp3", f"subtitles_{scene_no:02}.srt")
+            }
+            for item in list(CREDITS):
+                if (
+                    str(item.get("filename", "")) in narration_names
+                    and item.get("type") in {
+                        "AI-generated human-style narration",
+                        "AI text-to-speech narration",
+                        "Timed subtitles",
+                    }
+                ):
+                    CREDITS.remove(item)
+                    _CREDITED.discard((item.get("type", ""), item.get("filename", "")))
+            tracks = [
+                await asyncio.to_thread(_create_piper_voice, scene, scene_no)
+                for scene_no, scene in enumerate(scenes, 1)
+            ]
 
-    locked_provider = next(iter({_voice_provider_for_asset(path) for path in tracks}))
+    final_providers = {_voice_provider_for_asset(path) for path in tracks}
+    if len(final_providers) != 1:
+        raise RuntimeError(
+            "Could not establish one consistent narration provider for all scenes: "
+            + ", ".join(sorted(final_providers))
+        )
+    locked_provider = next(iter(final_providers))
     print(
         f"VOICE PROVIDER LOCKED: {locked_provider} for all {len(tracks)} scenes.",
         flush=True,
@@ -7519,6 +7686,8 @@ async def main() -> None:
             )
             adapt_env = os.environ.copy()
             adapt_env["SCRIPT_PROFILE"] = target_profile
+            if motion_report.get("quality_tier") == "medium":
+                adapt_env["AI_QUOTA_EXHAUSTED"] = "true"
             subprocess.run(
                 [sys.executable, "main.py", "--adapt-to-visual-coverage"],
                 check=True,
@@ -7556,6 +7725,8 @@ async def main() -> None:
                 (OUT / filename).unlink(missing_ok=True)
             adaptive_env = os.environ.copy()
             adaptive_env["ADAPTIVE_RENDER_ATTEMPT"] = "1"
+            if motion_report.get("quality_tier") == "medium":
+                adaptive_env["AI_QUOTA_EXHAUSTED"] = "true"
             subprocess.run(
                 [sys.executable, "render_video.py"],
                 check=True,
