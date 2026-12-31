@@ -36,32 +36,60 @@ GENERIC_VISUAL_STOP_TERMS = {
     "and", "with", "from", "into", "over", "under", "for", "near", "show",
 }
 
-# Provider tags frequently use a valid synonym rather than the exact storyboard
-# wording (e.g. "turnstile" for "badge reader", or "coding" for "source code").
-# Count distinct semantic concepts, not raw token overlap, in the final gate.
-SEMANTIC_MATCH_GROUPS = {
-    "access_control": {"badge", "keycard", "card", "reader", "turnstile", "access", "entry", "credential", "authentication"},
-    "people": {"employee", "staff", "person", "worker", "guard", "officer", "analyst", "programmer", "developer"},
-    "computing_hardware": {"computer", "pc", "desktop", "workstation", "terminal", "monitor", "screen", "keyboard", "laptop"},
-    "software_code": {"code", "coding", "programming", "software", "source", "script", "developer", "terminal"},
-    "server_network": {"server", "rack", "data", "center", "cloud", "network", "infrastructure", "ethernet", "switch", "datacenter"},
-    "cybersecurity": {"cybersecurity", "cyber", "security", "secure", "breach", "incident", "forensics", "firewall", "malware", "threat"},
+# Canonicalize common stock-provider synonyms before the final relevance gate.
+# Each match is a distinct concept, so "turnstile" can match "badge reader"
+# and "coding" can match "source code" without broad groups counting one idea twice.
+SEMANTIC_CONCEPT_ALIASES = {
+    "servers": "server", "racks": "rack",
+    "cloud": "network", "infrastructure": "network", "ethernet": "network",
+    "cable": "network", "wiring": "network", "lan": "network",
+    "rj45": "network", "connector": "network", "patch": "network", "switch": "network",
+    "employee": "person", "staff": "person", "worker": "person",
+    "analyst": "person", "programmer": "person", "developer": "person",
+    "guard": "person", "officer": "person",
+    "badge": "credential", "keycard": "credential", "card": "credential",
+    "reader": "credential", "turnstile": "credential", "access": "credential",
+    "entry": "credential", "credential": "credential", "authentication": "credential",
+    "login": "credential", "multifactor": "credential",
+    "computer": "computing_device", "pc": "computing_device",
+    "desktop": "computing_device", "workstation": "computing_device",
+    "terminal": "computing_device", "monitor": "computing_device",
+    "screen": "computing_device", "keyboard": "computing_device", "laptop": "computing_device",
+    "coding": "code", "programming": "code", "script": "code", "source": "code",
+    "secure": "security", "cyber": "cybersecurity",
+    "breach": "incident", "intrusion": "incident",
+    "forensics": "investigation", "logs": "investigation",
+}
+
+SERVER_ROOM_QUERY_TERMS = {
+    "server", "servers", "rack", "racks", "datacenter", "data", "center",
+}
+SERVER_ROOM_CONTRADICTORY_TAGS = {
+    "tower", "towers", "antenna", "antennas", "broadcasting", "radio",
+    "transmission", "telecommunication", "telecommunications", "cityscape",
+    "skyline", "urban", "city", "cellular",
 }
 
 
+def _canonical_semantic_concepts(value: str) -> set[str]:
+    terms = _tokens(value) - GENERIC_VISUAL_STOP_TERMS
+    return {SEMANTIC_CONCEPT_ALIASES.get(term, term) for term in terms}
+
+
 def _matched_semantic_groups(query: str, tags: str) -> list[str]:
-    query_terms = _tokens(query) - GENERIC_VISUAL_STOP_TERMS
-    tag_terms = _tokens(tags)
-    matched = [
-        name for name, terms in SEMANTIC_MATCH_GROUPS.items()
-        if query_terms.intersection(terms) and tag_terms.intersection(terms)
-    ]
-    covered = set().union(*SEMANTIC_MATCH_GROUPS.values())
-    # Preserve strict matching for topics outside the known synonym families.
-    matched.extend(
-        f"term:{term}" for term in sorted((query_terms & tag_terms) - covered)
+    return sorted(
+        _canonical_semantic_concepts(query)
+        & _canonical_semantic_concepts(tags)
     )
-    return matched
+
+
+def pixabay_query_tags_contradict(query: str, tags: str) -> bool:
+    """Reject obvious stock-tag contradictions for data-centre/server-room searches."""
+    query_terms = _tokens(query)
+    tag_terms = _tokens(tags)
+    server_room_intent = bool(query_terms & SERVER_ROOM_QUERY_TERMS)
+    contradiction = tag_terms & SERVER_ROOM_CONTRADICTORY_TAGS
+    return server_room_intent and bool(contradiction - query_terms)
 
 
 def _tokens(value: str) -> set[str]:
@@ -252,6 +280,12 @@ def validate_visual_semantic_delivery(
             matched = sorted((query_terms - GENERIC_VISUAL_STOP_TERMS) & tag_terms)
             matched_groups = _matched_semantic_groups(query, tags_text)
             errors = []
+            if pixabay_query_tags_contradict(query, tags_text):
+                contradictions = sorted(_tokens(tags_text) & SERVER_ROOM_CONTRADICTORY_TAGS)
+                errors.append(
+                    "Pixabay tags contradict the requested server-room/data-centre subject "
+                    f"(contradictory tags={contradictions})"
+                )
 
             if not tags_text:
                 errors.append("provider tags missing; semantic relevance cannot be verified")
@@ -281,7 +315,7 @@ def validate_visual_semantic_delivery(
             elif not hbm_topic and len(matched_groups) < 2:
                 errors.append(
                     "provider tags do not sufficiently match this scene's search intent "
-                    f"(matched semantic groups={matched_groups}; at least two are required)"
+                    f"(matched semantic concepts={matched_groups}; at least two are required)"
                 )
             # The contextual route already validates two semiconductor subject
             # tags plus a real manufacturing/assembly process. Do not then
