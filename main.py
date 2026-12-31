@@ -1753,13 +1753,17 @@ Return ONLY valid JSON with this exact shape:
 
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
     global GEMINI_QUOTA_EXHAUSTED
+    if not API_KEY:
+        raise RuntimeError(
+            "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
+            "the deterministic editorial fallback where sufficient evidence exists."
+        )
     if GEMINI_QUOTA_EXHAUSTED:
         raise RuntimeError("Gemini quota was exhausted earlier in this production run; no more Gemini requests will be made.")
     max_calls = max(0, min(2, int(os.environ.get("GEMINI_SCRIPT_MAX_CALLS", "0"))))
     if max_calls <= 0:
         raise RuntimeError("Gemini script generation is disabled by the explicit per-run AI budget.")
     calls_made = 0
-    if not API_KEY:
         raise RuntimeError(
             "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
             "the deterministic editorial fallback where sufficient evidence exists."

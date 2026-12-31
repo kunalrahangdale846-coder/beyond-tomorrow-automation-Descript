@@ -4106,7 +4106,7 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
-        for attempt in range(1):
+        for attempt in range(2):
             try:
                 _VISION_REVIEW_ATTEMPTS += 1
                 response = _VISION_CLIENT.models.generate_content(
