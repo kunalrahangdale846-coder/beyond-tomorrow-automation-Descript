@@ -5087,16 +5087,22 @@ def is_gemini_security_motion_eligible(shot: dict[str, Any]) -> bool:
 
 
 def gemini_security_visual_variant(shot: dict[str, Any]) -> str:
-    """Choose a distinct explanatory composition from the actual shot subject."""
+    """Choose the graphic from the visible shot brief, not incidental narration words."""
     description = " ".join(str(shot.get(key, "")) for key in (
-        "search_query", "visual_prompt", "narration", "caption",
-    )).lower()
+        "search_query", "visual_prompt",
+    )).lower().strip()
+    if not description:
+        description = " ".join(str(shot.get(key, "")) for key in (
+            "narration", "caption",
+        )).lower()
+
     if any(term in description for term in (
         "badge", "keycard", "credential", "access", "login", "entry", "swipe",
+        "authentication", "security key",
     )):
         return "access_control"
     if any(term in description for term in (
-        "source code", "developer", "programmer", "software", "terminal",
+        "source code", "developer", "programmer", "software", "terminal", "coding",
     )):
         return "code_workstation"
     if any(term in description for term in (
