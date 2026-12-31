@@ -28,6 +28,20 @@ class GeminiSecurityVisualVariantTests(unittest.TestCase):
         }
         self.assertEqual(render_video.gemini_security_visual_variant(shot), "access_control")
 
+    def test_server_network_search_selects_distinct_network_topology_visual(self) -> None:
+        shot = {
+            "search_query": "security analyst monitoring server network",
+            "visual_prompt": "Show connected servers in an abstract network topology.",
+        }
+        self.assertEqual(
+            render_video.gemini_security_visual_variant(shot),
+            "network_infrastructure",
+        )
+
+    def test_renderer_visual_limit_rounds_up_to_a_whole_storyboard_beat(self) -> None:
+        self.assertEqual(render_video.local_renderer_visual_limit(14), 5)
+        self.assertEqual(render_video.local_renderer_visual_limit(8), 3)
+
 
 class DarkMatterLensingFallbackTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -59,7 +73,7 @@ class DarkMatterLensingFallbackTests(unittest.TestCase):
     def test_lensing_animation_obeys_shared_35_percent_renderer_cap(self) -> None:
         credits = [
             {"source": "Beyond Tomorrow renderer", "type": "Original explanatory science diagram"}
-            for _ in range(4)
+            for _ in range(5)
         ]
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
