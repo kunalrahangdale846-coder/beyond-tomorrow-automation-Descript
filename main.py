@@ -1003,14 +1003,24 @@ def _fallback_topic_terms(topic: str, sources: list[dict[str, str]]) -> list[str
 
 
 def is_gemini_model_code_theft_topic(topic: str) -> bool:
-    """Recognize the reported Gemini model-code intrusion without matching generic AI news."""
+    """Recognize this Google/Gemini model-code intrusion across headline wordings.
+
+    Trend selection may return a publisher headline that says "Google's AI code"
+    without repeating the Gemini product name. Route that clearly criminal/code-
+    theft wording to the already verified Google + Reuters + AP storyboard rather
+    than sending it into quota-dependent general research.
+    """
     value = re.sub(r"[^a-z0-9]+", " ", str(topic).lower()).strip()
-    has_gemini = "gemini" in value
-    has_code = "code" in value or "model" in value
-    has_incident = any(term in value for term in (
-        "theft", "stole", "stolen", "hacker", "intrusion", "breach", "exfiltration",
-    ))
-    return has_gemini and has_code and has_incident
+    words = set(value.split())
+    has_google_ai = bool(words & {"google", "gemini"}) and bool(words & {"ai", "artificial"})
+    has_model_name = "gemini" in words
+    has_code = bool(words & {"code", "codes", "model", "models", "source"})
+    has_incident = bool(words & {
+        "theft", "steal", "steals", "stealing", "stole", "stolen",
+        "hacker", "hackers", "hacked", "hacking", "attacker", "attackers",
+        "intrusion", "breach", "exfiltration", "cyberattack",
+    })
+    return (has_model_name or has_google_ai) and has_code and has_incident
 
 
 def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
