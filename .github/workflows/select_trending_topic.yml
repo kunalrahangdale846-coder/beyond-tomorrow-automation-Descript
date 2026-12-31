@@ -19,6 +19,12 @@ on:
   schedule:
     - cron: '30 2 * * *'
   workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional topic override. Leave blank for automatic topic selection."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   actions: write
@@ -89,6 +95,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TOPIC_HISTORY_FILE: .cache/topic_history.json
+          BT_TOPIC_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.topic || (github.event_name == 'push' && contains(github.event.head_commit.message, '[one-off-video]') && 'Google Gemini AI source code theft by hacker') || '' }}
         run: python -u select_trending_topic.py
 
       - name: Upload selected topic and evidence
