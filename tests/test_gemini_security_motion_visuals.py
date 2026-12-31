@@ -44,6 +44,17 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
         self.assertIn("server room network cabling close up", variants)
         self.assertEqual(variants[0], "fiber optic cables glowing rack")
 
+    def test_security_operations_visual_queries_expand_to_monitoring_room_stock(self) -> None:
+        shot = {
+            "search_query": "cybersecurity analyst monitoring network security dashboard",
+            "visual_prompt": "A cybersecurity analyst monitoring a network security dashboard.",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            variants = render_video.visual_query_variants(shot)
+        self.assertIn("modern control room data screens", variants)
+        self.assertIn("security monitoring control room", variants)
+        self.assertIn("network operations center analysts monitors", variants)
+
     def test_keycard_search_variants_prioritize_physical_access_control_footage(self) -> None:
         shot = {
             "search_query": "employee keycard entry secure server room",

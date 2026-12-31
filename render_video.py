@@ -2041,6 +2041,7 @@ def visual_query_variants(shot: dict) -> list[str]:
     lower = clean.lower()
     raw_lower = raw.lower()
     candidates: list[str] = [clean]
+    gemini_monitoring_query = False
     if is_gemini_model_code_theft_topic():
         # The reported incident is not NASA/space content. Search real technology
         # B-roll by the visible subject and retain the explicit illustrative role.
@@ -2063,10 +2064,14 @@ def visual_query_variants(shot: dict) -> list[str]:
                 "software engineering computer workstation",
             ])
         elif any(term in raw_lower for term in ("cyber", "security", "forensic", "incident", "monitor", "dashboard", "network")):
+            gemini_monitoring_query = True
             candidates.extend([
                 "cybersecurity analysts monitoring network dashboard",
                 "cyber incident response security operations room",
                 "digital forensics analyst computer workstation",
+                "modern control room data screens",
+                "security monitoring control room",
+                "network operations center analysts monitors",
             ])
         else:
             candidates.extend([
@@ -2172,7 +2177,7 @@ def visual_query_variants(shot: dict) -> list[str]:
         normalized = " ".join(candidate.split()[:6])
         if normalized and normalized.lower() not in {value.lower() for value in variants}:
             variants.append(normalized)
-    return variants[:4]
+    return variants[:7] if gemini_monitoring_query else variants[:4]
 
 def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a short portrait clip through the Gemini Interactions API when stock video fails."""
