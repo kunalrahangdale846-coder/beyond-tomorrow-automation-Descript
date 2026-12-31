@@ -26,6 +26,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from visual_semantic_qa import (
     pixabay_hbm_candidate_allowed,
+    pixabay_query_tags_contradict,
     pixabay_semiconductor_context_candidate_allowed,
 )
 
@@ -709,6 +710,13 @@ def pixabay_video(
                 continue
             tags = str(item.get("tags") or "").strip()
             page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
+            if pixabay_query_tags_contradict(query, tags):
+                print(
+                    f"Pixabay video candidate {video_id} rejected: provider tags contradict "
+                    f"the server-room/data-centre query ({tags}).",
+                    flush=True,
+                )
+                continue
             if is_hbm4e_topic(_CURRENT_TOPIC) and not pixabay_hbm_candidate_allowed(
                 query, tags, page_url, kind="video", hbm_topic=True
             ):
