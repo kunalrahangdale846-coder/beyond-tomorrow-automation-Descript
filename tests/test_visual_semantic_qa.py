@@ -286,6 +286,15 @@ class VisualSemanticQATests(unittest.TestCase):
         self.assertTrue(report["passed"], report["errors"])
         self.assertGreaterEqual(len(report["asset_results"][0]["matched_semantic_groups"]),2)
 
+    def test_server_room_tags_allow_legitimate_telecommunications_network_vocabulary(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+        query="secure cloud infrastructure data center"
+        valid_tags=(
+            "data center, server rack, network cable, ethernet, "
+            "telecommunications, connectivity, infrastructure, technology"
+        )
+        self.assertFalse(pixabay_query_tags_contradict(query,valid_tags))
+
     def test_server_room_query_rejects_telecommunications_tower_tags(self):
         from visual_semantic_qa import pixabay_query_tags_contradict
         query="secure cloud infrastructure data center"

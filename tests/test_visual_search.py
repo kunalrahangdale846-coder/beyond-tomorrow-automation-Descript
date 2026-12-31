@@ -215,6 +215,18 @@ class VisualSearchTests(unittest.TestCase):
         self.assertFalse(verdict["relevant"])
         self.assertEqual(verdict["score"], 0.12)
 
+    def test_gemini_security_operations_queries_offer_filmable_control_room_variants(self):
+        with patch(
+            "render_video.is_gemini_model_code_theft_topic", return_value=True
+        ):
+            variants = visual_query_variants({
+                "search_query": "cybersecurity analyst monitoring network security dashboard",
+            })
+        joined = " | ".join(variants).lower()
+        self.assertIn("security camera monitoring control room multiple monitors", joined)
+        self.assertIn("surveillance operator watching security monitor wall", joined)
+        self.assertIn("data center security camera server room access monitoring", joined)
+
     def test_curiosity_topic_uses_curated_mars_media(self):
         self.assertTrue(is_curiosity_topic(
             "Scientific exploration and operations of the Curiosity Mars rover"
