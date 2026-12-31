@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 from youtube_readiness import (
     assess_thumbnail_quality,
     assess_visual_mix,
+    assess_still_asset_quality,
     validate_script_structure,
 )
 
@@ -175,6 +176,70 @@ class VisualMixReadinessTests(unittest.TestCase):
         passed, details = assess_visual_mix(scenes, credits)
         self.assertFalse(passed)
         self.assertEqual(details["premium_motion_count"], 0)
+
+
+    def make_medium_quota_inventory(self, moving_scenes=(1, 2)):
+        scenes = []
+        credits = []
+        for scene_no in range(1, 8):
+            shots = []
+            for shot_no in range(1, 3):
+                is_motion = shot_no == 1 and scene_no in moving_scenes
+                filename = (
+                    f"source_clip_{scene_no}_{shot_no}.mp4"
+                    if is_motion else f"source_still_{scene_no}_{shot_no}.jpg"
+                )
+                shots.append({"asset": f"assets/{filename}"})
+                credits.append({
+                    "filename": filename,
+                    "type": "Pixabay stock video" if is_motion else "Pixabay stock image",
+                    "source": "Pixabay",
+                    "creator": "Verified source contributor",
+                    "license": "Pixabay Content License; review item page before use.",
+                    "source_url": (
+                        f"https://pixabay.com/videos/source-clip-{scene_no}-{shot_no}/"
+                        if is_motion else
+                        f"https://pixabay.com/photos/source-still-{scene_no}-{shot_no}/"
+                    ),
+                    "notes": "Individually selected, scene-matched source media for the medium-tier test.",
+                })
+            scenes.append({"shots": shots})
+        return scenes, credits
+
+    def test_medium_quota_tier_allows_source_still_heavy_cut_but_requires_real_motion(self):
+        scenes, credits = self.make_medium_quota_inventory()
+        passed, details = assess_visual_mix(scenes, credits, quality_tier="medium")
+        self.assertTrue(passed, details["detail"])
+        self.assertEqual(details["premium_visual_count"], 14)
+        self.assertEqual(details["premium_motion_count"], 2)
+        self.assertEqual(details["premium_motion_scene_count"], 2)
+        self.assertEqual(details["quality_tier"], "medium")
+
+    def test_medium_quota_tier_still_rejects_a_stills_only_slideshow(self):
+        scenes, credits = self.make_medium_quota_inventory(moving_scenes=(1,))
+        passed, details = assess_visual_mix(scenes, credits, quality_tier="medium")
+        self.assertFalse(passed)
+        self.assertEqual(details["premium_motion_count"], 1)
+        self.assertIn("2 real moving clip", details["detail"])
+
+    def test_medium_tier_source_stills_must_meet_resolution_and_clarity_floor(self):
+        scenes, credits = self.make_medium_quota_inventory()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for scene in scenes:
+                for shot in scene["shots"]:
+                    name = Path(shot["asset"]).name
+                    if name.endswith(".jpg"):
+                        image = Image.new("RGB", (1280, 720), (10, 24, 42))
+                        draw = ImageDraw.Draw(image)
+                        for x in range(0, 1280, 32):
+                            draw.line((x, 0, 1279 - x, 719), fill=(100, 180, 230), width=3)
+                        image.save(root / shot["asset"])
+            passed, details = assess_still_asset_quality(
+                scenes, credits, root, quality_tier="medium"
+            )
+        self.assertTrue(passed, details["errors"])
+        self.assertEqual(details["checked_source_stills"], 12)
 
 
 class ThumbnailQualityTests(unittest.TestCase):
