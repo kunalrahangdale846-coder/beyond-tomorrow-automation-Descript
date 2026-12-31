@@ -43,7 +43,13 @@ jobs:
           ENABLE_CLOUDFLARE_TTS: 'false'
           ENABLE_CLOUDFLARE_IMAGES: 'false'
           ENABLE_NANO_BANANA: 'false'
-          GEMINI_VISION_MAX_PER_RUN: '0'
+          GEMINI_TOPIC_MAX_CALLS: '1'
+          GEMINI_SCRIPT_MAX_CALLS: '2'
+          GEMINI_VISION_MAX_PER_RUN: '4'
+          AI_IMAGE_MAX_PER_RUN: '1'
+          CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: '7'
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
+          AI_QUOTA_EXHAUSTED: 'false'
         run: python -m unittest discover -s tests -v
       - name: Verify production workflow safety policy
         run: python -u scripts/validate_workflow_safety.py
