@@ -59,6 +59,43 @@ class VisualDeliveryManifestTests(unittest.TestCase):
                 result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
         self.assertIsNone(result)
 
+    def test_confirmed_quota_exhaustion_uses_medium_motion_minimum_with_reported_tier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes, credits, _ = self._build_package(
+                root, video_scenes={1, 2}, scene_count=7
+            )
+            with patch.object(
+                render_video, "_CLOUDFLARE_ACCOUNT_DISABLED_REASON",
+                "Cloudflare daily neuron quota exhausted",
+            ):
+                report = render_video.validate_cinematic_motion_coverage(
+                    scenes, credits=credits
+                )
+                self.assertTrue(report["passed"], report["message"])
+                self.assertEqual(report["quality_tier"], "medium")
+                self.assertEqual(report["minimum_motion_beats"], 2)
+                self.assertEqual(report["minimum_motion_scenes"], 2)
+                render_video.write_visual_coverage_report(report, scenes, root / "visual_coverage_report.json")
+                with patch("render_video.media_duration", return_value=5.5):
+                    result = render_video.validate_visual_delivery_manifest(scenes, credits, root)
+            self.assertIsNone(result)
+
+    def test_normal_tier_does_not_lower_motion_minimum_without_quota_exhaustion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes, credits, _ = self._build_package(
+                root, video_scenes={1, 2}, scene_count=7
+            )
+            with patch.object(render_video, "_CLOUDFLARE_ACCOUNT_DISABLED_REASON", ""):
+                report = render_video.validate_cinematic_motion_coverage(
+                    scenes, credits=credits
+                )
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["quality_tier"], "high")
+        self.assertEqual(report["minimum_motion_beats"], 4)
+        self.assertEqual(report["minimum_motion_scenes"], 4)
+
     def test_compact_four_scene_manifest_accepts_three_well_distributed_video_beats(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
