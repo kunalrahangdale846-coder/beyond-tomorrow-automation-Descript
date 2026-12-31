@@ -98,9 +98,9 @@ def pixabay_query_tags_contradict(query: str, tags: str) -> bool:
     # footage of a physical server room. This strict source-tag requirement is
     # only for explicit physical data-centre/rack searches.
     server_room_intent = bool(
-        re.search(r"\bserver (?:room|rooms|rack|racks|aisle|aisles)\\b", normalized_query)
-        or re.search(r"\bdata cent(?:er|re)\\b", normalized_query)
-        or re.search(r"\bdatacent(?:er|re)\\b", normalized_query)
+        re.search(r"\bserver (?:room|rooms|rack|racks|aisle|aisles)\b", normalized_query)
+        or re.search(r"\bdata cent(?:er|re)\b", normalized_query)
+        or re.search(r"\bdatacent(?:er|re)\b", normalized_query)
     )
     if not server_room_intent:
         return False
