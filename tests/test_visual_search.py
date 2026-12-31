@@ -216,8 +216,8 @@ class VisualSearchTests(unittest.TestCase):
         self.assertEqual(verdict["score"], 0.12)
 
     def test_gemini_security_operations_queries_offer_filmable_control_room_variants(self):
-        with patch.object(
-            render_video, "_CURRENT_TOPIC", "Google Gemini model code theft intrusion"
+        with patch(
+            "render_video.is_gemini_model_code_theft_topic", return_value=True
         ):
             variants = visual_query_variants({
                 "search_query": "cybersecurity analyst monitoring network security dashboard",
