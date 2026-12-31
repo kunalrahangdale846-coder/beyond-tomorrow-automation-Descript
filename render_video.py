@@ -6077,7 +6077,7 @@ def _create_piper_voice(scene: dict, scene_no: int) -> Path:
     import wave
     from piper_tts import SynthesisConfig
 
-    narration = re.sub(r"\\s+", " ", str(scene.get("narration", "")).strip())
+    narration = re.sub(r"\s+", " ", str(scene.get("narration", "")).strip())
     if not narration:
         raise RuntimeError(f"Scene {scene_no} has no narration to synthesize")
     ASSETS.mkdir(parents=True, exist_ok=True)
