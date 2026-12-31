@@ -4450,6 +4450,11 @@ def hbm_visual_variant(scene_no: int, shot_no: int) -> str:
     return variants.get((int(scene_no), int(shot_no)), "integrated_accelerator_board")
 
 
+def local_renderer_visual_limit(total_visual_beats: int) -> int:
+    """Return a whole-shot renderer budget rounded up from the 35% share."""
+    return max(1, math.ceil(max(0, int(total_visual_beats)) * 0.35))
+
+
 def count_local_renderer_visuals() -> int:
     """Count every renderer-made selected visual against the final 35% ceiling."""
     return sum(
@@ -4465,7 +4470,7 @@ def create_semiconductor_motion_visual(
     if not is_semiconductor_motion_eligible(shot):
         raise ValueError("The HBM motion graphic is only valid for a relevant HBM/semiconductor shot.")
 
-    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    max_renderer_beats = local_renderer_visual_limit(_EXPECTED_VISUAL_BEATS)
     existing_renderer_beats = count_local_renderer_visuals()
     if existing_renderer_beats >= max_renderer_beats:
         raise RuntimeError(
@@ -4892,7 +4897,7 @@ def create_dark_matter_lensing_motion_visual(
     if not is_dark_matter_lensing_motion_eligible(shot):
         raise ValueError("The lensing motion graphic is only valid for a dark-matter light-bending shot.")
 
-    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    max_renderer_beats = local_renderer_visual_limit(_EXPECTED_VISUAL_BEATS)
     existing_renderer_beats = count_local_renderer_visuals()
     if existing_renderer_beats >= max_renderer_beats:
         raise RuntimeError(
@@ -5110,6 +5115,11 @@ def gemini_security_visual_variant(shot: dict[str, Any]) -> str:
     )):
         return "digital_forensics"
     if any(term in description for term in (
+        "server network", "network topology", "network map", "network nodes",
+        "connected servers", "network architecture", "network infrastructure",
+    )):
+        return "network_infrastructure"
+    if any(term in description for term in (
         "cybersecurity", "security operations", "incident response", "analysts",
         "monitoring", "network security", "dashboard",
     )):
@@ -5124,7 +5134,7 @@ def create_gemini_security_motion_visual(
     if not is_gemini_security_motion_eligible(shot):
         raise ValueError("The AI-security motion graphic is only valid for relevant Gemini code-incident shots.")
 
-    max_renderer_beats = max(1, int(_EXPECTED_VISUAL_BEATS * 0.35))
+    max_renderer_beats = local_renderer_visual_limit(_EXPECTED_VISUAL_BEATS)
     existing_renderer_beats = count_local_renderer_visuals()
     if existing_renderer_beats >= max_renderer_beats:
         raise RuntimeError(
@@ -5154,6 +5164,7 @@ def create_gemini_security_motion_visual(
         "code_workstation": ((87, 194, 255), (168, 135, 255), (99, 225, 194)),
         "digital_forensics": ((104, 203, 242), (157, 166, 255), (255, 199, 120)),
         "security_operations": ((81, 221, 201), (117, 159, 255), (255, 194, 111)),
+        "network_infrastructure": ((88, 190, 255), (192, 126, 255), (90, 220, 190)),
         "data_center": ((100, 207, 255), (174, 125, 255), (255, 205, 130)),
     }
     primary, secondary, green = accent_sets[variant]
@@ -5232,6 +5243,39 @@ def create_gemini_security_motion_visual(
         bg.ellipse((570, 910, 820, 1160), outline=primary, width=13)
         bg.line((770, 1120, 900, 1285), fill=secondary, width=22)
         bg.ellipse((646, 986, 742, 1082), outline=(208, 234, 251), width=4)
+    elif variant == "network_infrastructure":
+        # Distinct network-topology visual: connected nodes and a secure hub,
+        # not another SOC room or a depiction of Google's actual network.
+        nodes = [
+            (160, 430), (345, 310), (735, 350), (905, 575),
+            (850, 1110), (585, 1420), (245, 1285), (540, 820),
+        ]
+        edges = [
+            (0, 1), (1, 7), (7, 2), (2, 3), (3, 4),
+            (4, 5), (5, 6), (6, 0), (0, 7), (7, 4), (1, 2),
+        ]
+        for left, right in edges:
+            bg.line((nodes[left], nodes[right]), fill=(18, 54, 88), width=18)
+            bg.line((nodes[left], nodes[right]), fill=primary, width=4)
+        bg.rounded_rectangle((382, 650, 698, 1120), radius=30,
+                             fill=(6, 24, 44), outline=secondary, width=6)
+        for bay in range(5):
+            top = 690 + bay * 80
+            bg.rounded_rectangle((420, top, 660, top + 55), radius=9,
+                                 fill=(7, 35, 59), outline=(44, 103, 147), width=3)
+            for led in range(4):
+                xx = 445 + led * 51
+                bg.ellipse((xx, top + 18, xx + 10, top + 28),
+                           fill=(green, primary, secondary, green)[led])
+            bg.line((445, top + 40, 630, top + 40), fill=(35, 73, 108), width=3)
+        for index, (nx, ny) in enumerate(nodes):
+            radius = 30 if index == 7 else 23
+            colour = secondary if index in {1, 4} else primary
+            bg.ellipse((nx-radius-13, ny-radius-13, nx+radius+13, ny+radius+13),
+                       outline=(31, 80, 119), width=3)
+            bg.ellipse((nx-radius, ny-radius, nx+radius, ny+radius),
+                       fill=(7, 29, 51), outline=colour, width=5)
+            bg.ellipse((nx-7, ny-7, nx+7, ny+7), fill=green)
     elif variant == "security_operations":
         # Cybersecurity operations room: multiple monitoring screens and
         # network graphs, not a depiction of Google's real response centre.
@@ -5297,10 +5341,12 @@ def create_gemini_security_motion_visual(
         bg.polygon(shield_points, fill=(8, 35, 61), outline=primary)
         bg.line((cx-75, 955, cx-18, 1015, cx+95, 865), fill=green, width=13)
 
-    packet_path = [
-        (90, 980), (175, 930), (260, 920), (335, 945),
-        (405, 960), (470, 960), (520, 960),
-    ]
+    packet_path = (
+        [(160, 430), (345, 310), (540, 820), (735, 350), (905, 575), (850, 1110), (585, 1420)]
+        if variant == "network_infrastructure"
+        else [(90, 980), (175, 930), (260, 920), (335, 945),
+              (405, 960), (470, 960), (520, 960)]
+    )
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
