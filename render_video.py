@@ -6061,9 +6061,10 @@ def _load_piper_voice():
     global _PIPER_VOICE
     if _PIPER_VOICE is not None:
         return _PIPER_VOICE
-    if not PIPER_VOICE_MODEL.is_file():
+    config_path = Path(str(PIPER_VOICE_MODEL) + ".json")
+    if not PIPER_VOICE_MODEL.is_file() or not config_path.is_file():
         raise AIProviderUnavailable(
-            f"Offline Piper voice model is not available at {PIPER_VOICE_MODEL}."
+            f"Offline Piper voice model or its configuration is not available at {PIPER_VOICE_MODEL}."
         )
     try:
         from piper_tts import PiperVoice
@@ -6090,8 +6091,8 @@ def _create_piper_voice(scene: dict, scene_no: int) -> Path:
     voice = _load_piper_voice()
     config = SynthesisConfig(
         length_scale=1.0,
-        noise_scale=0.667,
-        noise_w_scale=0.8,
+        noise_scale=0.5,
+        noise_w_scale=0.333,
         normalize_audio=True,
     )
     with wave.open(str(wav_path), "wb") as wav_file:
@@ -6897,6 +6898,22 @@ async def prepare_voice_tracks(scenes: list[dict[str, Any]]) -> list[Path]:
                 "Rebuilding all narration with offline Piper.",
                 flush=True,
             )
+            narration_names = {
+                name
+                for scene_no in range(1, len(scenes) + 1)
+                for name in (f"voice_{scene_no:02}.mp3", f"subtitles_{scene_no:02}.srt")
+            }
+            for item in list(CREDITS):
+                if (
+                    str(item.get("filename", "")) in narration_names
+                    and item.get("type") in {
+                        "AI-generated human-style narration",
+                        "AI text-to-speech narration",
+                        "Timed subtitles",
+                    }
+                ):
+                    CREDITS.remove(item)
+                    _CREDITED.discard((item.get("type", ""), item.get("filename", "")))
             tracks = [
                 await asyncio.to_thread(_create_piper_voice, scene, scene_no)
                 for scene_no, scene in enumerate(scenes, 1)
