@@ -292,6 +292,26 @@ class VisualSemanticQATests(unittest.TestCase):
         tags="telecommunication tower, antenna, broadcasting, radio, transmission, infrastructure, cloud, cityscape"
         self.assertTrue(pixabay_query_tags_contradict(query,tags))
 
+    def test_server_room_query_keeps_explicit_server_rack_with_secondary_transmission_tags(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+        query="server room network cabling close up cloud computing server room"
+        tags=(
+            "data center, server rack, network cable, fiber-optic, ethernet, cable management, "
+            "computer network, server, networking, internet, digital infrastructure, "
+            "information technology, communication, connectivity, data transmission, "
+            "technology, close-up, colorful, equipment"
+        )
+        self.assertFalse(pixabay_query_tags_contradict(query,tags))
+
+    def test_server_rack_evidence_overrides_telecommunications_secondary_tags(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+        query="cloud computing server room"
+        tags=(
+            "server rack, data center, server, telecommunications, data transmission, "
+            "network cable, ethernet, connectivity"
+        )
+        self.assertFalse(pixabay_query_tags_contradict(query,tags))
+
     def test_final_qa_rejects_tower_video_even_when_cloud_tag_overlaps(self):
         timeline=[{"scene_no":1,"shots":[shot("tower.mp4","secure cloud infrastructure data center")]}]
         credits=[credit(
