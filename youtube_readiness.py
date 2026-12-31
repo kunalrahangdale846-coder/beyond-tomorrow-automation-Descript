@@ -224,7 +224,9 @@ def assess_visual_mix(
         required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
             scene_count, (4, 4)
         )
-        required_motion_beats, required_motion_scenes = (1, 1)
+        required_motion_beats, required_motion_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
+            scene_count, (4, 4)
+        )
 
     enough_visuals = len(premium_files) >= required_assets and len(premium_scenes) >= required_scenes
     enough_motion = (
