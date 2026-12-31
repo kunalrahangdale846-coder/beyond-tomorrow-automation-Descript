@@ -3053,7 +3053,12 @@ def write_visual_coverage_report(
         })
     report = {
         "reason": (
-            "standard_motion_coverage_passed" if motion_report.get("passed")
+            "medium_quota_fallback_passed"
+            if motion_report.get("passed") and motion_report.get("quality_tier") == "medium"
+            else "insufficient_medium_motion_coverage"
+            if not motion_report.get("passed") and motion_report.get("quality_tier") == "medium"
+            else "standard_motion_coverage_passed"
+            if motion_report.get("passed")
             else "insufficient_standard_motion_coverage"
         ),
         "passed": bool(motion_report.get("passed")),
