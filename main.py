@@ -30,6 +30,7 @@ from research_relevance import filter_relevant_scholarly_records
 OUT = Path("output")
 REQUESTED_TOPIC = os.environ.get("VIDEO_TOPIC", "").strip()
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_QUOTA_EXHAUSTED = os.environ.get("AI_QUOTA_EXHAUSTED", "false").strip().lower() == "true"
 SCRIPT_MODELS = [
     os.environ.get("SCRIPT_MODEL", "").strip(),
     "gemini-3.1-flash-lite",
@@ -92,13 +93,15 @@ TOPIC_HISTORY_FILE = Path(
 def discover_trending_topic(
     client: genai.Client | None,
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    global GEMINI_QUOTA_EXHAUSTED
     """Select a fresh, evidence-backed topic from multiple independent science feeds."""
     headlines = fetch_recent_headlines()
     history = load_topic_history(TOPIC_HISTORY_FILE)
     candidates: list[dict[str, Any]] = []
     selection_method = "deterministic multi-feed RSS clustering"
 
-    if client is not None:
+    topic_call_budget = max(0, min(1, int(os.environ.get("GEMINI_TOPIC_MAX_CALLS", "0"))))
+    if client is not None and topic_call_budget > 0 and not GEMINI_QUOTA_EXHAUSTED:
         # The RSS collector sorts all subject areas together by publication
         # time. A 48-item prefix can hide later AI/chips/robotics feeds behind
         # a burst of space or general-science headlines, so give the editor a
@@ -137,7 +140,7 @@ def discover_trending_topic(
             "Do not invent facts, metrics, or supporting headlines.\n\n"
             + json.dumps(compact_headlines, ensure_ascii=False, indent=2)
         )
-        for model in SCRIPT_MODELS[:2]:
+        for model in SCRIPT_MODELS[:1]:
             try:
                 result = client.models.generate_content(
                     model=model,
@@ -166,6 +169,7 @@ def discover_trending_topic(
                 authentication_error = is_gemini_authentication_error(exc)
                 if quota_error or timeout_error or authentication_error:
                     if quota_error:
+                        GEMINI_QUOTA_EXHAUSTED = True
                         reason = "quota/rate limit"
                     elif timeout_error:
                         reason = "request timeout"
@@ -193,6 +197,7 @@ def discover_trending_topic(
 
     selected = ranked[0]
     decision = build_selection_decision(selected, method=selection_method)
+    decision["gemini_quota_exhausted"] = bool(GEMINI_QUOTA_EXHAUSTED)
     decision["alternatives"] = [
         {
             "topic": item["topic"],
@@ -1747,6 +1752,13 @@ Return ONLY valid JSON with this exact shape:
 
 
 def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
+    global GEMINI_QUOTA_EXHAUSTED
+    if GEMINI_QUOTA_EXHAUSTED:
+        raise RuntimeError("Gemini quota was exhausted earlier in this production run; no more Gemini requests will be made.")
+    max_calls = max(0, min(2, int(os.environ.get("GEMINI_SCRIPT_MAX_CALLS", "0"))))
+    if max_calls <= 0:
+        raise RuntimeError("Gemini script generation is disabled by the explicit per-run AI budget.")
+    calls_made = 0
     if not API_KEY:
         raise RuntimeError(
             "GEMINI_API_KEY is unavailable; continuing with linked-source research and "
@@ -1758,14 +1770,17 @@ def generate_script(topic: str, sources: list[dict[str, str]]) -> tuple[dict[str
     last_error = None
 
     try:
-        for model in SCRIPT_MODELS:
+        for model in SCRIPT_MODELS[:1]:
             for attempt in range(1, 3):
+                if calls_made >= max_calls:
+                    raise RuntimeError(f"Gemini script-generation budget exhausted ({calls_made}/{max_calls} calls).")
                 try:
                     print(
                         f"Generating with {model}, attempt {attempt}/2",
                         flush=True
                     )
 
+                    calls_made += 1
                     response = client.models.generate_content(
                         model=model,
                         contents=base_prompt,
@@ -1818,6 +1833,9 @@ VALIDATION PROBLEM:
 {validation_error}
 """
 
+                        if calls_made >= max_calls:
+                            raise RuntimeError("Gemini script repair skipped: per-run call budget exhausted.")
+                        calls_made += 1
                         repaired = client.models.generate_content(
                             model=model,
                             contents=repair_prompt,
@@ -1854,6 +1872,7 @@ VALIDATION PROBLEM:
                         break
 
                     if is_gemini_quota_or_rate_limit_error(exc):
+                        GEMINI_QUOTA_EXHAUSTED = True
                         raise RuntimeError(
                             "Gemini quota/rate limit reached; stopped further model attempts "
                             "to avoid repeating a project-level failure. Use the linked-research "
@@ -2285,6 +2304,7 @@ APPROVED SOURCE SCENES:
 
 
 def main() -> None:
+    global GEMINI_QUOTA_EXHAUSTED
     OUT.mkdir(parents=True, exist_ok=True)
     # Gemini is an enhancement, not a hard dependency. Without a key (or when
     # the project quota is exhausted), discovery can still use deterministic RSS
@@ -2305,6 +2325,7 @@ def main() -> None:
                 topic_selection, trend_headlines = load_upstream_topic_selection(
                     topic, upstream_selection_file
                 )
+                GEMINI_QUOTA_EXHAUSTED = GEMINI_QUOTA_EXHAUSTED or topic_selection.get("gemini_quota_exhausted") is True
                 print(
                     f"Loaded upstream trend evidence: {len(trend_headlines)} headlines "
                     f"from {len({str(item['publisher']).lower() for item in trend_headlines})} publishers.",
@@ -2361,7 +2382,8 @@ def main() -> None:
                 "Switching to source-linked Google Search research.",
                 flush=True,
             )
-            if not API_KEY:
+            if (not API_KEY or GEMINI_QUOTA_EXHAUSTED
+                or os.environ.get("ENABLE_GEMINI_RESEARCH", "false").strip().lower() != "true"):
                 raise RuntimeError(
                     "OpenAlex research was unavailable and Gemini Google Search grounding "
                     "cannot run because GEMINI_API_KEY is not configured. No unsourced script "
@@ -2402,10 +2424,9 @@ def main() -> None:
             )
         if grounded is None:
             try:
-                if not API_KEY:
-                    raise RuntimeError(
-                        "Gemini Google Search grounding skipped because GEMINI_API_KEY is unavailable."
-                    )
+                if (not API_KEY or GEMINI_QUOTA_EXHAUSTED
+                    or os.environ.get("ENABLE_GEMINI_RESEARCH", "false").strip().lower() != "true"):
+                    raise RuntimeError("Gemini Google Search grounding is disabled by the explicit AI budget or an earlier quota failure.")
                 research_client = make_genai_client()
                 try:
                     grounded = research_with_google_search(research_client, topic)
@@ -2415,6 +2436,8 @@ def main() -> None:
                 research_type = "primary-source research synthesis"
                 print("Using Gemini Google Search-grounded research.", flush=True)
             except Exception as exc:
+                if is_gemini_quota_or_rate_limit_error(exc):
+                    GEMINI_QUOTA_EXHAUSTED = True
                 # Gemini quota/availability must not block a sourced documentary draft.
                 # OpenAlex records remain linked to their DOI/landing pages and are explicitly labelled.
                 scholarly = [

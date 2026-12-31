@@ -7,6 +7,7 @@ from typing import Any
 import json
 import os
 
+import main as main_module
 from main import API_KEY, discover_trending_topic, make_genai_client
 from topic_selector import TOPIC_SELECTOR_VERSION, record_topic_history
 
@@ -24,6 +25,8 @@ def _write_github_outputs(topic: str, decision: dict[str, Any]) -> None:
         with open(output_path, "a", encoding="utf-8") as handle:
             handle.write(f"topic<<{delimiter}\n{topic}\n{delimiter}\n")
             handle.write(f"trend_score={decision['trend_score']}\n")
+            exhausted = bool(decision.get("gemini_quota_exhausted", main_module.GEMINI_QUOTA_EXHAUSTED))
+            handle.write(f"gemini_quota_exhausted={str(exhausted).lower()}\n")
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if not summary_path:
@@ -119,7 +122,8 @@ def _write_no_selection_report(reason: str) -> None:
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     topic_override = os.environ.get("BT_TOPIC_OVERRIDE", "").strip()
-    client = make_genai_client() if API_KEY and not topic_override else None
+    topic_budget = max(0, min(1, int(os.environ.get("GEMINI_TOPIC_MAX_CALLS", "0"))))
+    client = make_genai_client() if API_KEY and topic_budget > 0 and not topic_override else None
     try:
         if topic_override:
             # This override is for an explicitly requested rerender or manual
@@ -190,6 +194,7 @@ def main() -> None:
             science_area=decision.get("science_area"),
         )
 
+    decision["gemini_quota_exhausted"] = bool(decision.get("gemini_quota_exhausted", main_module.GEMINI_QUOTA_EXHAUSTED))
     report = {
         "selected_topic": topic,
         "decision": decision,
