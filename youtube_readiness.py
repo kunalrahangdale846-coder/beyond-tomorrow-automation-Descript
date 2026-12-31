@@ -131,14 +131,12 @@ def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
 
 
 def assess_visual_mix(
-    timeline_scenes: list[dict[str, Any]], credits: list[dict[str, Any]]
+    timeline_scenes: list[dict[str, Any]],
+    credits: list[dict[str, Any]],
+    quality_tier: str = "high",
 ) -> tuple[bool, dict[str, Any]]:
-    """Count external/AI visuals from item-level provenance, including NASA+ URLs.
-
-    Older code relied mainly on the free-form source label. This normalizes
-    filename, type, source and source URL so credited official NASA clips are
-    not accidentally classified as local renderer graphics.
-    """
+    """Count traceable source/AI visuals and enforce a distinct quota-aware release tier."""
+    quality_tier = quality_tier if quality_tier in {"high", "medium"} else "high"
     credit_by_name = {
         Path(str(item.get("filename", ""))).name.lower(): item
         for item in credits if isinstance(item, dict) and item.get("filename")
@@ -146,6 +144,7 @@ def assess_visual_mix(
     premium_files: list[str] = []
     premium_scenes: set[int] = set()
     premium_motion_files: list[str] = []
+    premium_motion_scenes: set[int] = set()
     categories: dict[str, int] = {}
     renderer_files: list[str] = []
     missing_provenance: list[str] = []
@@ -156,8 +155,7 @@ def assess_visual_mix(
         license_text = str(credit.get("license", "")).strip()
         source_url = str(credit.get("source_url", "")).strip()
         combined = f"{kind} {source}".lower()
-        suffix = Path(filename).suffix.lower()
-        is_motion = suffix in {".mp4", ".mov", ".m4v", ".webm"}
+        is_motion = Path(filename).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"}
 
         if (
             source == "beyond tomorrow renderer"
@@ -173,16 +171,12 @@ def assess_visual_mix(
         except ValueError:
             host = ""
 
-        # AI images/videos are explicitly labelled as generated, not represented
-        # as documentary footage.
         if any(term in combined for term in (
             "ai-generated image", "ai-generated video", "gemini",
             "nano banana", "cloudflare workers ai", "flux",
         )):
             return "ai_motion" if is_motion else "ai_still"
 
-        # Accept source media only when the provider/item URL and licence fields
-        # identify a traceable asset. NASA+ is a first-party nasa.gov subdomain.
         nasa_url = host == "nasa.gov" or host.endswith(".nasa.gov")
         pixabay_url = host == "pixabay.com" or host.endswith(".pixabay.com")
         commons_url = host == "commons.wikimedia.org"
@@ -214,36 +208,49 @@ def assess_visual_mix(
                 continue
             premium_files.append(name)
             premium_scenes.add(scene_index)
-            if category.endswith("_motion") or Path(name).suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"}:
+            if category.endswith("_motion"):
                 premium_motion_files.append(name)
+                premium_motion_scenes.add(scene_index)
 
     scene_count = len(timeline_scenes)
-    required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
-        scene_count, (4, 4)
-    )
+    if quality_tier == "medium":
+        required_assets, required_scenes = {2: (2, 2), 4: (6, 3), 7: (10, 5)}.get(
+            scene_count, (10, 5)
+        )
+        required_motion_beats, required_motion_scenes = {2: (1, 1), 4: (1, 1), 7: (2, 2)}.get(
+            scene_count, (2, 2)
+        )
+    else:
+        required_assets, required_scenes = {2: (1, 1), 4: (3, 3), 7: (4, 4)}.get(
+            scene_count, (4, 4)
+        )
+        required_motion_beats, required_motion_scenes = (1, 1)
+
     enough_visuals = len(premium_files) >= required_assets and len(premium_scenes) >= required_scenes
-    has_premium_motion = scene_count < 4 or bool(premium_motion_files)
-    # Renderer-made line art may support an explanation, but cannot dominate
-    # the delivered film. This fails closed if the whole package is local art.
+    enough_motion = (
+        len(premium_motion_files) >= required_motion_beats
+        and len(premium_motion_scenes) >= required_motion_scenes
+    )
     total_visuals = sum(len(scene.get("shots", [])) for scene in timeline_scenes)
     renderer_dominance_ok = total_visuals == 0 or len(renderer_files) / total_visuals <= 0.35
-    passed = enough_visuals and has_premium_motion and renderer_dominance_ok
+    passed = enough_visuals and enough_motion and renderer_dominance_ok
     detail = (
-        f"{len(premium_files)} traceable external/AI visual beats across "
-        f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips; "
-        f"{len(renderer_files)}/{total_visuals} renderer illustrations; categories={categories}. "
-        f"Required: {required_assets} beats across {required_scenes} scenes"
-        + (" plus one source/AI motion clip." if scene_count >= 4 else ".")
+        f"{quality_tier.title()}-tier mix: {len(premium_files)} traceable external/AI visual beats across "
+        f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips across "
+        f"{len(premium_motion_scenes)} scenes; {len(renderer_files)}/{total_visuals} renderer illustrations; "
+        f"categories={categories}. Required: {required_assets} external/AI visuals across {required_scenes} scenes "
+        f"and {required_motion_beats} real moving clip(s) across {required_motion_scenes} scene(s)."
     )
     if not renderer_dominance_ok:
         detail += " Renderer illustrations exceed the 35% maximum."
     if missing_provenance:
         detail += f" Missing item-level provenance for {len(missing_provenance)} selected assets."
     return passed, {
-        "passed": passed,
+        "passed": passed, "quality_tier": quality_tier,
         "premium_visual_count": len(premium_files),
         "premium_scene_count": len(premium_scenes),
         "premium_motion_count": len(premium_motion_files),
+        "premium_motion_scene_count": len(premium_motion_scenes),
         "premium_visual_files": premium_files,
         "premium_motion_files": premium_motion_files,
         "renderer_visual_count": len(renderer_files),
@@ -251,6 +258,8 @@ def assess_visual_mix(
         "missing_provenance_files": missing_provenance,
         "required_visual_count": required_assets,
         "required_scene_count": required_scenes,
+        "required_motion_count": required_motion_beats,
+        "required_motion_scenes": required_motion_scenes,
         "detail": detail,
     }
 
@@ -259,8 +268,9 @@ def assess_still_asset_quality(
     timeline_scenes: list[dict[str, Any]],
     credits: list[dict[str, Any]],
     output_dir: Path,
+    quality_tier: str = "high",
 ) -> tuple[bool, dict[str, Any]]:
-    """Reject visibly soft/undersized AI stills and all-renderer visual packages."""
+    """Reject soft AI stills and enforce a practical clarity floor in medium mode."""
     credit_by_name = {
         Path(str(item.get("filename", ""))).name.lower(): item
         for item in credits if isinstance(item, dict) and item.get("filename")
@@ -274,11 +284,15 @@ def assess_still_asset_quality(
             credit = credit_by_name.get(name.lower(), {})
             kind = str(credit.get("type", "")).lower()
             source = str(credit.get("source", "")).lower()
-            is_ai = any(term in f"{kind} {source}" for term in (
+            combined = f"{kind} {source}"
+            is_ai = any(term in combined for term in (
                 "ai-generated", "gemini", "nano banana", "cloudflare workers ai", "flux"
             ))
+            is_source = any(term in combined for term in (
+                "nasa", "pixabay", "wikimedia", "openverse"
+            ))
             is_still = path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
-            if not is_still or not is_ai:
+            if not is_still or not (is_ai or (quality_tier == "medium" and is_source)):
                 continue
             try:
                 with Image.open(path) as image:
@@ -289,23 +303,30 @@ def assess_still_asset_quality(
                     gray = rgb.convert("L")
                     contrast = ImageStat.Stat(gray).stddev[0]
                     edge_mean = ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).mean[0]
-                passed = width >= 1000 and height >= 1500 and contrast >= 12 and edge_mean >= 0.7
+                if is_ai:
+                    passed = width >= 1000 and height >= 1500 and contrast >= 12 and edge_mean >= 0.7
+                    floor = "AI still threshold: 1000x1500, contrast 12, edge detail 0.7"
+                else:
+                    passed = width >= 1000 and height >= 700 and contrast >= 10 and edge_mean >= 0.45
+                    floor = "medium-tier source still threshold: 1000x700, contrast 10, edge detail 0.45"
                 checked.append({
                     "asset": name, "scene": scene_index, "width": width, "height": height,
                     "contrast_stddev": round(contrast, 2), "edge_mean": round(edge_mean, 2),
-                    "passed": passed,
+                    "passed": passed, "visual_origin": "AI" if is_ai else "licensed source",
                 })
                 if not passed:
                     errors.append(
-                        f"{name}: AI still quality below threshold "
+                        f"{name}: {floor} not met "
                         f"({width}x{height}, contrast={contrast:.1f}, edge={edge_mean:.2f})."
                     )
             except (OSError, ValueError) as exc:
-                errors.append(f"{name}: generated still is unreadable ({exc}).")
+                errors.append(f"{name}: still image is unreadable ({exc}).")
     return not errors, {
-        "passed": not errors, "checked_ai_stills": len(checked),
+        "passed": not errors, "checked_stills": len(checked),
+        "checked_ai_stills": sum(item.get("visual_origin") == "AI" for item in checked),
+        "checked_source_stills": sum(item.get("visual_origin") == "licensed source" for item in checked),
         "checked": checked, "errors": errors,
-        "detail": f"{len(checked)} AI still(s) checked for resolution, contrast and sharpness.",
+        "detail": f"{len(checked)} still(s) checked for resolution, contrast and sharpness at {quality_tier} tier.",
     }
 
 
@@ -352,6 +373,10 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     metadata = _load_json(output_dir / "video_metadata.json", errors)
     diversity = _load_json(output_dir / "visual_diversity_report.json", errors)
     semantic = _load_json(output_dir / "visual_semantic_qa_report.json", errors)
+    coverage = _load_json(output_dir / "visual_coverage_report.json", errors)
+    quality_tier = coverage.get("quality_tier", "high")
+    if quality_tier not in {"high", "medium"}:
+        quality_tier = "high"
     timeline = _load_json(output_dir / "remotion_timeline.json", errors)
 
     script_ok, script_detail = validate_script_structure(script)
@@ -431,10 +456,12 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     record("item_level_asset_credits", credits_ok,
            f"{len(visual_names)} selected visuals; {len(credits)} credit records.")
 
-    visual_mix_ok, visual_mix = assess_visual_mix(timeline_scenes, credits)
+    visual_mix_ok, visual_mix = assess_visual_mix(timeline_scenes, credits, quality_tier=quality_tier)
     record("cinematic_visual_mix", visual_mix_ok, visual_mix["detail"])
 
-    still_quality_ok, still_quality = assess_still_asset_quality(timeline_scenes, credits, output_dir)
+    still_quality_ok, still_quality = assess_still_asset_quality(
+        timeline_scenes, credits, output_dir, quality_tier=quality_tier
+    )
     record("ai_still_resolution_and_sharpness", still_quality_ok, still_quality["detail"]
            if still_quality_ok else "; ".join(still_quality["errors"]))
 
@@ -476,6 +503,8 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
         if voice_sources and all("Deepgram Aura-2" in item for item in voice_sources)
         else "Microsoft Edge TTS fallback"
         if voice_sources and all("Microsoft Edge TTS" in item for item in voice_sources)
+        else "Piper TTS offline Amy medium"
+        if voice_sources and all("Piper TTS offline" in item for item in voice_sources)
         else "unknown or mixed"
     )
     narration_ok = len(voice_sources) == len(scenes) and voice_provider != "unknown or mixed"
@@ -506,6 +535,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
         "schema_version": 1,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "channel": "Beyond Tomorrow",
+        "quality_tier": quality_tier,
         "video_title": metadata.get("title", script.get("title", "")),
         "topic": script.get("selected_topic", metadata.get("selected_topic", "")),
         "automated_checks_passed": passed,
