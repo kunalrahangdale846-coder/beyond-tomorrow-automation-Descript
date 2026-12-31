@@ -1,43 +1,75 @@
-name: Beyond Tomorrow - Trend-to-Video Pipeline
+name: Beyond Tomorrow - Approved Production Pipeline
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/select_trending_topic.yml'
-      - '.github/workflows/generate_script.yml'
-      - 'main.py'
-      - 'select_trending_topic.py'
-      - 'topic_selector.py'
-      - 'render_video.py'
-      - 'visual_diversity.py'
-      - 'visual_semantic_qa.py'
-      - 'scripts/write_canva_brand_handoff.py'
-      - 'scripts/write_implementation_checkpoints.py'
-      - 'branding/**'
-      - 'requirements.txt'
-      - 'tests/**'
-  schedule:
-    - cron: '30 2 * * *'
   workflow_dispatch:
     inputs:
+      approve_production:
+        description: I explicitly approve one production render. Leave unchecked for a safe no-op.
+        required: true
+        type: boolean
+        default: false
       topic:
-        description: "Optional topic override. Leave blank for automatic topic selection."
+        description: Optional topic override. Leave blank for deterministic evidence-backed trend selection.
         required: false
         type: string
         default: ""
+      allow_gemini_api:
+        description: Allow the bounded Gemini topic/research/script API budget. Otherwise use deterministic/source-linked fallbacks.
+        required: true
+        type: boolean
+        default: false
+      enable_gemini_visual_review:
+        description: Allow at most 4 Gemini visual-review calls. Off means local metadata/frame-quality checks only.
+        required: true
+        type: boolean
+        default: false
+      enable_cloudflare_tts:
+        description: Allow Cloudflare Aura-2 narration, at most 7 scene requests. Off uses Edge TTS/Piper.
+        required: true
+        type: boolean
+        default: false
+      allow_nano_banana:
+        description: Allow at most 1 paid Gemini image generation request.
+        required: true
+        type: boolean
+        default: false
+      enable_cloudflare_flux:
+        description: Allow at most 1 Cloudflare FLUX image request.
+        required: true
+        type: boolean
+        default: false
+      enable_gemini_video:
+        description: Allow at most 1 Gemini video generation request.
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: write
   contents: read
 
 concurrency:
-  group: beyond-tomorrow-topic-selection-${{ github.repository }}
+  group: beyond-tomorrow-approved-production-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
+  production-not-approved:
+    name: Safe no-op - production approval was not given
+    if: ${{ inputs.approve_production != true }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Explain the production lock
+        run: |
+          echo "No production tasks were started. No AI provider was called and no render credits were consumed."
+          {
+            echo "## Production not started"
+            echo ""
+            echo "The explicit approve_production input was false. Select the approval checkbox only when you are ready to authorize one production run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   canva-worker-probe:
     name: Inspect Canva OAuth worker configuration
+    if: ${{ inputs.approve_production == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     continue-on-error: true
@@ -64,25 +96,24 @@ jobs:
 
   select-topic:
     name: Select an evidence-backed trending topic
+    if: ${{ inputs.approve_production == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     outputs:
       topic: ${{ steps.select.outputs.topic }}
       trend_score: ${{ steps.select.outputs.trend_score }}
+      gemini_quota_exhausted: ${{ steps.select.outputs.gemini_quota_exhausted }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-
       - name: Install topic-selection dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install requests google-genai
-
       - name: Restore recent topic history
         uses: actions/cache/restore@v6
         with:
@@ -90,15 +121,13 @@ jobs:
           key: bt-topic-history-${{ github.repository_id }}-${{ github.run_id }}
           restore-keys: |
             bt-topic-history-${{ github.repository_id }}-
-
       - name: Select a fresh, evidence-backed science topic
         id: select
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ inputs.allow_gemini_api && secrets.GEMINI_API_KEY || '' }}
           TOPIC_HISTORY_FILE: .cache/topic_history.json
-          BT_TOPIC_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.topic || (github.event_name == 'push' && contains(github.event.head_commit.message, '[one-off-video]') && 'Google Gemini AI source code theft by hacker') || '' }}
+          BT_TOPIC_OVERRIDE: ${{ inputs.topic }}
         run: python -u select_trending_topic.py
-
       - name: Upload selected topic and evidence
         uses: actions/upload-artifact@v7
         with:
@@ -108,24 +137,29 @@ jobs:
             output/selected_topic.txt
           if-no-files-found: error
           retention-days: 30
-
       - name: Report when no qualifying topic is available
         if: steps.select.outputs.topic == ''
         run: |
-          echo "::notice title=No qualified topic today::The selector found no story with enough recent, directly relevant independent coverage. No video or YouTube upload was started; this is an intentional quality hold, not a rendering failure."
+          echo "::notice title=No qualified topic::No video render was started."
           {
             echo "## No video generated"
             echo ""
-            echo "No science or technology topic met the evidence and freshness requirements. The pipeline stopped before research, image generation, narration and rendering."
-            echo ""
-            echo "No video was uploaded. The topic-selection artifact contains the reason."
+            echo "No science or technology topic met the evidence and freshness requirements. The pipeline stopped before research, visual sourcing, narration and rendering."
           } >> "$GITHUB_STEP_SUMMARY"
 
   generate-video:
-    name: Generate and QA the selected topic in this run
+    name: Generate and QA one explicitly approved production video
     needs: select-topic
-    if: needs.select-topic.outputs.topic != ''
+    if: ${{ inputs.approve_production == true && needs.select-topic.result == 'success' && needs.select-topic.outputs.topic != '' }}
     uses: ./.github/workflows/generate_script.yml
     with:
       topic: ${{ needs.select-topic.outputs.topic }}
+      production_approved: ${{ inputs.approve_production }}
+      allow_gemini_api: ${{ inputs.allow_gemini_api }}
+      gemini_quota_exhausted: ${{ needs.select-topic.outputs.gemini_quota_exhausted == 'true' }}
+      enable_gemini_visual_review: ${{ inputs.enable_gemini_visual_review }}
+      enable_cloudflare_tts: ${{ inputs.enable_cloudflare_tts }}
+      allow_nano_banana: ${{ inputs.allow_nano_banana }}
+      enable_cloudflare_flux: ${{ inputs.enable_cloudflare_flux }}
+      enable_gemini_video: ${{ inputs.enable_gemini_video }}
     secrets: inherit
