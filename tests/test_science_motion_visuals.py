@@ -8,6 +8,27 @@ from unittest.mock import patch
 import render_video
 
 
+class GeminiSecurityVisualVariantTests(unittest.TestCase):
+    def test_shot_brief_wins_over_incidental_access_word_in_narration(self) -> None:
+        shot = {
+            "search_query": "cybersecurity analysts monitoring network security dashboard computers",
+            "visual_prompt": "Show analysts monitoring multiple network-security dashboards.",
+            "narration": (
+                "Google says it blocked access and found no signs of tampering, "
+                "insider involvement or user-data access."
+            ),
+        }
+        self.assertEqual(render_video.gemini_security_visual_variant(shot), "security_operations")
+
+    def test_keycard_search_selects_access_control_visual(self) -> None:
+        shot = {
+            "search_query": "employee keycard entry secure server room",
+            "visual_prompt": "Show a person using a security badge reader at a secure room.",
+            "narration": "The investigation continues.",
+        }
+        self.assertEqual(render_video.gemini_security_visual_variant(shot), "access_control")
+
+
 class DarkMatterLensingFallbackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.topic = "Dark matter detected through cosmic light distortions"
