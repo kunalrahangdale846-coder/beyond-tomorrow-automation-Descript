@@ -50,8 +50,15 @@ class ResearchResilienceTests(unittest.TestCase):
     def test_gemini_code_theft_topic_detector_is_specific(self):
         self.assertTrue(is_gemini_model_code_theft_topic("Theft of Gemini AI model code"))
         self.assertTrue(is_gemini_model_code_theft_topic("Google Gemini code stolen in cyber intrusion"))
+        self.assertTrue(is_gemini_model_code_theft_topic(
+            "Hacker steals Google's powerful AI code, feds search for attacker"
+        ))
+        self.assertTrue(is_gemini_model_code_theft_topic(
+            "Google's AI model source code was stolen by hackers"
+        ))
         self.assertFalse(is_gemini_model_code_theft_topic("Gemini launches a new AI feature"))
         self.assertFalse(is_gemini_model_code_theft_topic("AI model security trends"))
+        self.assertFalse(is_gemini_model_code_theft_topic("Google launches new AI tools"))
 
     def test_gemini_code_theft_fallback_uses_primary_and_independent_reporting(self):
         topic = "Theft of Gemini AI model code"
