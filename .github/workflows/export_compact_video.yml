@@ -2,7 +2,7 @@ name: Beyond Tomorrow - Compact Video Export
 
 on:
   workflow_run:
-    workflows: ["Beyond Tomorrow - Trend-to-Video Pipeline"]
+    workflows: ["Beyond Tomorrow - Approved Production Pipeline"]
     types: [completed]
 
 permissions:
