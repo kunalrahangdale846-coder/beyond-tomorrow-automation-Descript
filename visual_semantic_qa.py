@@ -93,7 +93,15 @@ def pixabay_query_tags_contradict(query: str, tags: str) -> bool:
     """
     query_terms = _tokens(query)
     tag_terms = _tokens(tags)
-    server_room_intent = bool(query_terms & SERVER_ROOM_QUERY_TERMS)
+    normalized_query = " ".join(re.findall(r"[a-z0-9]+", str(query).lower()))
+    # Do not confuse a "server network" or "network security" search with
+    # footage of a physical server room. This strict source-tag requirement is
+    # only for explicit physical data-centre/rack searches.
+    server_room_intent = bool(
+        re.search(r"\\bserver (?:room|rooms|rack|racks|aisle|aisles)\\b", normalized_query)
+        or re.search(r"\\bdata cent(?:er|re)\\b", normalized_query)
+        or re.search(r"\\bdatacent(?:er|re)\\b", normalized_query)
+    )
     if not server_room_intent:
         return False
 

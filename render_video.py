@@ -2048,6 +2048,8 @@ def visual_query_variants(shot: dict) -> list[str]:
         if any(term in raw_lower for term in ("credential", "badge", "keycard", "access", "identity", "login", "entry", "swipe")):
             candidates.extend([
                 "employee security badge reader access control",
+                "office employee badge swipe door reader",
+                "corporate office access card reader entrance",
                 "secure server room keycard entry",
                 "data center access control door",
             ])
@@ -3771,6 +3773,39 @@ def local_source_relevance_score(credit: dict[str, str], shot: dict) -> int:
         })
     metadata_tokens = set(re.findall(r"[a-z0-9]+", metadata))
     overlap = len(query_tokens & metadata_tokens)
+
+    # During Gemini quota outages the metadata-only fallback must be stricter
+    # for this story. Broad words such as "security", "secure" or "access"
+    # must not make a subway fare gate or a legal padlock photo look like an
+    # employee's corporate badge reader.
+    if (
+        is_gemini_model_code_theft_topic()
+        and shot.get("visual_role") == "contextual_ai_security_broll"
+    ):
+        query_lower = query_text.lower()
+        is_employee_access = any(term in query_lower for term in (
+            "badge", "keycard", "access card", "card reader", "credential",
+        ))
+        if is_employee_access:
+            transit_terms = {
+                "metro", "subway", "passenger", "fare", "turnstile",
+                "ticket", "commute", "commuter", "station", "transport",
+            }
+            badge_terms = {
+                "badge", "keycard", "accesscard", "rfid", "cardreader",
+                "reader", "employee", "office", "door",
+            }
+            has_badge_evidence = bool(metadata_tokens & badge_terms)
+            has_workplace_or_entry_context = bool(metadata_tokens & {
+                "employee", "office", "door", "entrance", "corporate",
+                "workplace", "server", "security",
+            })
+            if (
+                metadata_tokens & transit_terms
+                or not has_badge_evidence
+                or not has_workplace_or_entry_context
+            ):
+                return 0
 
     if is_hbm4e_topic(_CURRENT_TOPIC):
         memory_terms = {

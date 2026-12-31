@@ -66,6 +66,64 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
         self.assertIn("employee security badge reader access control", variants)
         self.assertIn("secure server room keycard entry", variants)
 
+    def test_metadata_fallback_rejects_transit_turnstile_for_employee_badge_story(self) -> None:
+        credit = {
+            "type": "Pixabay stock video",
+            "source": "Pixabay",
+            "creator": "Expatsiam",
+            "notes": (
+                "Pixabay API tags: metro, Bangkok, public transport, passenger, fare gate, "
+                "turnstile, ticket, travel card, contactless payment, commute, station, entry, "
+                "access control. Selected rendition: large."
+            ),
+        }
+        shot = {
+            "search_query": "employee access badge reader office security",
+            "visual_prompt": "A real employee using a badge reader at a corporate office door.",
+            "narration": "A weakness involving an employee credential enabled access.",
+            "visual_role": "contextual_ai_security_broll",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            self.assertEqual(render_video.local_source_relevance_score(credit, shot), 0)
+
+    def test_metadata_fallback_rejects_generic_padlock_contract_photo_for_badge_story(self) -> None:
+        credit = {
+            "type": "Pixabay stock image",
+            "source": "Pixabay",
+            "creator": "TyliJura",
+            "notes": (
+                "Pixabay API tags: contract, agreement, document, legal, business, signature, "
+                "paperwork, padlock, lock, key, security, protection, confidential, secure."
+            ),
+        }
+        shot = {
+            "search_query": "employee keycard entry secure server room",
+            "visual_prompt": "An employee entering a secure server room with a keycard.",
+            "narration": "Layered protection begins with employee credentials.",
+            "visual_role": "contextual_ai_security_broll",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            self.assertEqual(render_video.local_source_relevance_score(credit, shot), 0)
+
+    def test_metadata_fallback_accepts_specific_employee_badge_reader_metadata(self) -> None:
+        credit = {
+            "type": "Pixabay stock video",
+            "source": "Pixabay",
+            "creator": "OfficeBroll",
+            "notes": (
+                "Pixabay API tags: employee, office, security badge, RFID access card, "
+                "card reader, corporate door, entrance, authentication."
+            ),
+        }
+        shot = {
+            "search_query": "employee access badge reader office security",
+            "visual_prompt": "An employee using a badge reader at an office entrance.",
+            "narration": "A weakness involving an employee credential enabled access.",
+            "visual_role": "contextual_ai_security_broll",
+        }
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            self.assertGreaterEqual(render_video.local_source_relevance_score(credit, shot), 2)
+
     def test_local_motion_composition_varies_by_the_actual_shot_subject(self) -> None:
         cases = [
             ({"search_query": "employee keycard entry secure server room"}, "access_control"),

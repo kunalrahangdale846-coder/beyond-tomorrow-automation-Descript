@@ -249,6 +249,21 @@ class VisualSemanticQATests(unittest.TestCase):
         report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
         self.assertFalse(report["passed"])
 
+    def test_network_security_analyst_query_is_not_misclassified_as_physical_server_room(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+
+        tags = "cybersecurity, analyst, network, security, dashboard, computer monitor"
+        self.assertFalse(pixabay_query_tags_contradict(
+            "security analyst monitoring server network", tags
+        ))
+
+    def test_explicit_data_centre_query_still_requires_physical_server_evidence(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+
+        self.assertTrue(pixabay_query_tags_contradict(
+            "data center server racks", "cybersecurity, analyst, network, dashboard"
+        ))
+
     def test_general_astronomy_video_matches_its_own_query_terms(self):
         timeline=[{"scene_no":1,"shots":[shot("nebula.mp4","supernova explosion nebula star field")]}]
         credits=[credit("nebula.mp4","astro-creator","https://pixabay.com/videos/id-18040/","supernova, nebula, star field, space")]

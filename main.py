@@ -1070,7 +1070,7 @@ def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
         "Show a software developer workstation with abstract, unreadable source code; it is illustrative, not Google's source code.",
         "Show cybersecurity analysts monitoring multiple network-security dashboards; do not imply the footage depicts Google's response.",
         "Show a digital-forensics analyst reviewing generic system logs and evidence panels; keep the exact scope of copied material explicitly unknown.",
-        "Show a physical keycard reader at a secure server-room entrance, then analysts watching network-security dashboards; general security B-roll only, not Google's actual controls.",
+        "Show a physical keycard reader at a secure server-room entrance, then a generic biometric identity-verification scan as a separate security layer; these are illustrative contexts only, not Google's actual controls.",
     ]
     queries = [
         ["data center server racks", "cloud computing data center aisle"],
@@ -1079,7 +1079,7 @@ def _build_gemini_model_code_theft_fallback(topic: str) -> dict[str, Any]:
         ["software developer source code terminal", "computer programmer typing code close up"],
         ["cybersecurity analysts monitoring network security dashboard computers", "security analyst monitoring server network"],
         ["digital forensics analyst reviewing computer system logs", "incident response team monitoring network security screens"],
-        ["employee keycard entry secure server room", "cybersecurity analyst monitoring network security dashboard"],
+        ["employee keycard entry secure server room", "biometric identity verification facial recognition security"],
     ]
     sources_by_scene = [
         [sources[0], sources[2]], [sources[0], sources[1]], [sources[0], sources[1]],
