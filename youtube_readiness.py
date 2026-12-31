@@ -370,7 +370,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     required = [
         "beyond_tomorrow_short.mp4", "script.json", "video_metadata.json",
         "asset_credits.json", "asset_credits.txt", "thumbnail.jpg",
-        "visual_contact_sheet.jpg", "visual_coverage_report.json",
+        "visual_contact_sheet.jpg", "visual_coverage_report.json", "visual_sourcing_preflight.json",
         "visual_diversity_report.json", "visual_semantic_qa_report.json",
         "remotion_timeline.json",
     ]
@@ -383,6 +383,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     metadata = _load_json(output_dir / "video_metadata.json", errors)
     diversity = _load_json(output_dir / "visual_diversity_report.json", errors)
     semantic = _load_json(output_dir / "visual_semantic_qa_report.json", errors)
+    visual_preflight = _load_json(output_dir / "visual_sourcing_preflight.json", errors)
     coverage = _load_json(output_dir / "visual_coverage_report.json", errors)
     quality_tier = coverage.get("quality_tier", "high")
     if quality_tier not in {"high", "medium"}:
@@ -391,6 +392,17 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
 
     script_ok, script_detail = validate_script_structure(script)
     record("editorial_story_structure", script_ok, script_detail)
+    expected_preflight_visuals = len(script.get("scenes", [])) * 2
+    preflight_ok = (
+        visual_preflight.get("passed") is True
+        and visual_preflight.get("selected_visual_count") == expected_preflight_visuals
+    )
+    record(
+        "visual_sourcing_before_narration",
+        preflight_ok,
+        f"{visual_preflight.get('selected_visual_count', 0)}/{expected_preflight_visuals} item-credited visuals locked before narration."
+        if preflight_ok else "Visual sourcing preflight is missing, incomplete or failed.",
+    )
 
     sources = script.get("research_sources", [])
     try:

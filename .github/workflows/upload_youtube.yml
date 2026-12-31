@@ -97,6 +97,8 @@ jobs:
               Path('output/thumbnail.jpg'),
               Path('output/asset_credits.json'),
               Path('output/visual_coverage_report.json'),
+              Path('output/visual_sourcing_preflight.json'),
+              Path('output/visual_contact_sheet.jpg'),
               Path('output/visual_diversity_report.json'),
               Path('output/visual_semantic_qa_report.json'),
               Path('output/remotion_timeline.json'),
@@ -120,6 +122,11 @@ jobs:
               report = json.loads(Path('output', name).read_text(encoding='utf-8'))
               if report.get('passed') is not True:
                   raise SystemExit(f'{name} is not approved; refusing upload.')
+          script = json.loads(Path('output/script.json').read_text(encoding='utf-8'))
+          preflight = json.loads(Path('output/visual_sourcing_preflight.json').read_text(encoding='utf-8'))
+          expected_visuals = len(script.get('scenes', [])) * 2
+          if preflight.get('passed') is not True or preflight.get('selected_visual_count') != expected_visuals:
+              raise SystemExit('Visual sourcing did not pass before narration; refusing upload.')
           readiness = json.loads(Path('output/youtube_readiness_report.json').read_text(encoding='utf-8'))
           if readiness.get('automated_checks_passed') is not True:
               raise SystemExit('Automated readiness report did not pass; refusing upload.')

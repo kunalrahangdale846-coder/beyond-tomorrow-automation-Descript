@@ -310,7 +310,7 @@ jobs:
           CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: ${{ inputs.enable_cloudflare_tts && '7' || '0' }}
           ENABLE_CLOUDFLARE_WHISPER: 'false'
           ENABLE_CLOUDFLARE_IMAGES: ${{ inputs.enable_cloudflare_flux && 'true' || 'false' }}
-          ENABLE_AI_IMAGES: ${{ (inputs.allow_nano_banana && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && secrets.GEMINI_API_KEY != '') || inputs.enable_cloudflare_flux && 'true' || 'false' }}
+          ENABLE_AI_IMAGES: ${{ (inputs.allow_nano_banana && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && secrets.GEMINI_API_KEY != '' || inputs.enable_cloudflare_flux) && 'true' || 'false' }}
           AI_IMAGE_MAX_PER_RUN: ${{ inputs.allow_nano_banana && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '1' || '0' }}
           ENABLE_AI_VIDEO: ${{ inputs.enable_gemini_video && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && 'true' || 'false' }}
           AI_VIDEO_MAX_CLIPS: ${{ inputs.enable_gemini_video && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '1' || '0' }}
@@ -746,14 +746,18 @@ jobs:
         timeout-minutes: 4
         run: python -u youtube_readiness.py
 
-      - name: Write five implementation checkpoints and sound-design status
+      - name: Write production safety checkpoints
         if: always() && github.event_name != 'pull_request'
         env:
-          ENABLE_NANO_BANANA: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && secrets.GEMINI_API_KEY != '' && 'true' || 'false' }}
-          ENABLE_CLOUDFLARE_IMAGES: ${{ vars.ENABLE_CLOUDFLARE_IMAGES || 'false' }}
+          ENABLE_NANO_BANANA: ${{ inputs.allow_nano_banana && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && 'true' || 'false' }}
+          ENABLE_CLOUDFLARE_IMAGES: ${{ inputs.enable_cloudflare_flux && 'true' || 'false' }}
+          ENABLE_CLOUDFLARE_TTS: ${{ inputs.enable_cloudflare_tts && 'true' || 'false' }}
           AI_IMAGE_MODEL: gemini-3-pro-image
-          AI_IMAGE_MAX_PER_RUN: ${{ vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true' && (vars.AI_IMAGE_MAX_PER_RUN || '2') || '0' }}
-          CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
+          AI_IMAGE_MAX_PER_RUN: ${{ inputs.allow_nano_banana && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '1' || '0' }}
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ inputs.enable_cloudflare_flux && '1' || '0' }}
+          AI_VIDEO_MAX_CLIPS: ${{ inputs.enable_gemini_video && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '1' || '0' }}
+          GEMINI_VISION_MAX_PER_RUN: ${{ inputs.enable_gemini_visual_review && inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '4' || '0' }}
+          CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: ${{ inputs.enable_cloudflare_tts && '7' || '0' }}
         run: python -u scripts/write_implementation_checkpoints.py
 
       - name: Upload failed render package for diagnosis

@@ -125,6 +125,7 @@ jobs:
         id: select
         env:
           GEMINI_API_KEY: ${{ inputs.allow_gemini_api && secrets.GEMINI_API_KEY || '' }}
+          GEMINI_TOPIC_MAX_CALLS: ${{ inputs.allow_gemini_api && '1' || '0' }}
           TOPIC_HISTORY_FILE: .cache/topic_history.json
           BT_TOPIC_OVERRIDE: ${{ inputs.topic }}
         run: python -u select_trending_topic.py
