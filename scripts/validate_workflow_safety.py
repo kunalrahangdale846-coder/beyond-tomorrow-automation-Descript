@@ -20,6 +20,24 @@ def validate() -> list[str]:
         errors.append("Production must not start on push or on a schedule.")
     if "production_approved" not in reusable or "inputs.production_approved == true" not in reusable:
         errors.append("Reusable production renderer must enforce a second approval guard.")
+    # An approved production run should use the quality tools the user has authorized
+    # by default, while each provider remains bounded in generate_script.yml.
+    ai_inputs = (
+        "allow_gemini_api", "enable_gemini_visual_review", "enable_cloudflare_tts",
+        "allow_nano_banana", "enable_cloudflare_flux", "enable_gemini_video",
+    )
+    import re
+    for input_name in ai_inputs:
+        block = re.search(
+            rf"(?ms)^      {input_name}:\n(.*?)(?=^      [a-z_]+:\n|^\npermissions:)",
+            production,
+        )
+        if not block or not re.search(r"^        default: true$", block.group(1), re.M):
+            errors.append(f"Approved production input {input_name} must default to enabled.")
+    if "GEMINI_VISION_MAX_PER_RUN: ${{ inputs.enable_gemini_visual_review" not in reusable:
+        errors.append("Gemini visual review must remain linked to its bounded production input.")
+    if "CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: ${{ inputs.enable_cloudflare_tts && '7' || '0' }}" not in reusable:
+        errors.append("Aura-2 narration must retain its seven-scene hard cap.")
     if "publish-approved-video:" in reusable:
         errors.append("Rendering must not upload to YouTube automatically.")
     if "push:" not in ci or "pull_request:" not in ci or "GEMINI_API_KEY: ''" not in ci:
