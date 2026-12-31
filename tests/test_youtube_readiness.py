@@ -35,6 +35,15 @@ def make_script():
     }
 
 
+class RendererVisualBudgetTests(unittest.TestCase):
+    def test_35_percent_renderer_budget_is_rounded_to_whole_visual_beats(self):
+        from youtube_readiness import renderer_visual_limit
+
+        self.assertEqual(renderer_visual_limit(14), 5)
+        self.assertEqual(renderer_visual_limit(8), 3)
+        self.assertEqual(renderer_visual_limit(0), 1)
+
+
 class ScriptReadinessStructureTests(unittest.TestCase):
     def test_two_scene_story_with_distinct_shot_briefs_passes(self):
         passed, detail = validate_script_structure(make_script())
