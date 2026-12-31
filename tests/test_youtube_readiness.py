@@ -226,6 +226,7 @@ class VisualMixReadinessTests(unittest.TestCase):
         scenes, credits = self.make_medium_quota_inventory()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "assets").mkdir(parents=True, exist_ok=True)
             for scene in scenes:
                 for shot in scene["shots"]:
                     name = Path(shot["asset"]).name
