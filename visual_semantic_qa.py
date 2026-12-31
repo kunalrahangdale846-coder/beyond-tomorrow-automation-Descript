@@ -84,12 +84,35 @@ def _matched_semantic_groups(query: str, tags: str) -> list[str]:
 
 
 def pixabay_query_tags_contradict(query: str, tags: str) -> bool:
-    """Reject obvious stock-tag contradictions for data-centre/server-room searches."""
+    """Reject telecom-tower stock results without discarding clearly tagged server hardware.
+
+    Pixabay tags can describe a genuine data-centre clip with broad secondary terms
+    such as "data transmission" or "telecommunications". Explicit server+rack or
+    server+data-centre metadata is stronger evidence of the depicted subject than
+    those generic secondary tags. A tower-only result still fails closed.
+    """
     query_terms = _tokens(query)
     tag_terms = _tokens(tags)
     server_room_intent = bool(query_terms & SERVER_ROOM_QUERY_TERMS)
+    if not server_room_intent:
+        return False
+
     contradiction = tag_terms & SERVER_ROOM_CONTRADICTORY_TAGS
-    return server_room_intent and bool(contradiction - query_terms)
+    if not (contradiction - query_terms):
+        return False
+
+    has_server = bool(tag_terms & {"server", "servers"})
+    has_rack = bool(tag_terms & {"rack", "racks"})
+    has_data_centre = (
+        "datacenter" in tag_terms
+        or {"data", "center"}.issubset(tag_terms)
+    )
+    # Keep the explicit telecom-tower rejection, but do not treat broad
+    # networking/transmission vocabulary as proof that a tagged server rack
+    # is actually a broadcast mast or city scene.
+    if has_server and (has_rack or has_data_centre):
+        return False
+    return True
 
 
 def _tokens(value: str) -> set[str]:
