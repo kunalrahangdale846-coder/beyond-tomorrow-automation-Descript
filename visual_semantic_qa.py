@@ -36,6 +36,33 @@ GENERIC_VISUAL_STOP_TERMS = {
     "and", "with", "from", "into", "over", "under", "for", "near", "show",
 }
 
+# Provider tags frequently use a valid synonym rather than the exact storyboard
+# wording (e.g. "turnstile" for "badge reader", or "coding" for "source code").
+# Count distinct semantic concepts, not raw token overlap, in the final gate.
+SEMANTIC_MATCH_GROUPS = {
+    "access_control": {"badge", "keycard", "card", "reader", "turnstile", "access", "entry", "credential", "authentication"},
+    "people": {"employee", "staff", "person", "worker", "guard", "officer", "analyst", "programmer", "developer"},
+    "computing_hardware": {"computer", "pc", "desktop", "workstation", "terminal", "monitor", "screen", "keyboard", "laptop"},
+    "software_code": {"code", "coding", "programming", "software", "source", "script", "developer", "terminal"},
+    "server_network": {"server", "rack", "data", "center", "cloud", "network", "infrastructure", "ethernet", "switch", "datacenter"},
+    "cybersecurity": {"cybersecurity", "cyber", "security", "secure", "breach", "incident", "forensics", "firewall", "malware", "threat"},
+}
+
+
+def _matched_semantic_groups(query: str, tags: str) -> list[str]:
+    query_terms = _tokens(query) - GENERIC_VISUAL_STOP_TERMS
+    tag_terms = _tokens(tags)
+    matched = [
+        name for name, terms in SEMANTIC_MATCH_GROUPS.items()
+        if query_terms.intersection(terms) and tag_terms.intersection(terms)
+    ]
+    covered = set().union(*SEMANTIC_MATCH_GROUPS.values())
+    # Preserve strict matching for topics outside the known synonym families.
+    matched.extend(
+        f"term:{term}" for term in sorted((query_terms & tag_terms) - covered)
+    )
+    return matched
+
 
 def _tokens(value: str) -> set[str]:
     return set(TOKEN.findall(value.lower()))
@@ -223,6 +250,7 @@ def validate_visual_semantic_delivery(
             query_terms = _tokens(query)
             tag_terms = _tokens(tags_text)
             matched = sorted((query_terms - GENERIC_VISUAL_STOP_TERMS) & tag_terms)
+            matched_groups = _matched_semantic_groups(query, tags_text)
             errors = []
 
             if not tags_text:
@@ -250,10 +278,10 @@ def validate_visual_semantic_delivery(
                         "Pixabay video lacks explicit HBM/DRAM/memory/RAM/DIMM tags; "
                         "generic processor/PCB footage is not accepted for this story"
                     )
-            elif not hbm_topic and len(matched) < 2:
+            elif not hbm_topic and len(matched_groups) < 2:
                 errors.append(
                     "provider tags do not sufficiently match this scene's search intent "
-                    f"(matched terms={matched}; at least two are required)"
+                    f"(matched semantic groups={matched_groups}; at least two are required)"
                 )
             # The contextual route already validates two semiconductor subject
             # tags plus a real manufacturing/assembly process. Do not then
@@ -291,6 +319,7 @@ def validate_visual_semantic_delivery(
                 "creator": creator,
                 "source_id": source_id,
                 "matched_subject_terms": matched,
+                "matched_semantic_groups": matched_groups,
                 "matched_memory_terms": sorted(tag_terms & HBM_MEMORY_TERMS),
                 "passed": not errors,
                 "errors": errors,
