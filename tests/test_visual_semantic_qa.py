@@ -312,6 +312,16 @@ class VisualSemanticQATests(unittest.TestCase):
         )
         self.assertFalse(pixabay_query_tags_contradict(query,tags))
 
+    def test_cloud_bridge_is_not_accepted_as_server_room_footage(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+        query="secure cloud infrastructure data center"
+        tags=(
+            "bridge, railway bridge, Linz, Danube, Austria, river, steel, architecture, "
+            "infrastructure, arch bridge, cable-stayed bridge, modern, landmark, "
+            "reflection, cloud, sky, hill, water, timelapse, panorama"
+        )
+        self.assertTrue(pixabay_query_tags_contradict(query,tags))
+
     def test_final_qa_rejects_tower_video_even_when_cloud_tag_overlaps(self):
         timeline=[{"scene_no":1,"shots":[shot("tower.mp4","secure cloud infrastructure data center")]}]
         credits=[credit(
