@@ -71,6 +71,22 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
     expected_sfx = len(scenes) if scenes else len(timeline_scenes)
     sfx_credit_count = _count_credits(credits, "original procedurally synthesized sound effect")
 
+    production_workflow = repo_root / ".github/workflows/select_trending_topic.yml"
+    production_text = production_workflow.read_text(encoding="utf-8", errors="replace") if production_workflow.is_file() else ""
+    reusable_workflow = repo_root / ".github/workflows/generate_script.yml"
+    reusable_text = reusable_workflow.read_text(encoding="utf-8", errors="replace") if reusable_workflow.is_file() else ""
+    ci_workflow = repo_root / ".github/workflows/offline_ci.yml"
+    ci_text = ci_workflow.read_text(encoding="utf-8", errors="replace") if ci_workflow.is_file() else ""
+    preflight = _read_json(root / "visual_sourcing_preflight.json", {})
+    visual_preflight_implemented = (
+        "def preflight_visuals(" in render_text and "preflight_visuals(scenes)" in render_text
+    )
+    manual_production_only = (
+        "workflow_dispatch:" in production_text and "push:" not in production_text
+        and "schedule:" not in production_text and "approve_production" in production_text
+        and "production_approved" in reusable_text and "publish-approved-video:" not in reusable_text
+        and "push:" in ci_text and "pull_request:" in ci_text
+    )
     upload_workflow = repo_root / ".github/workflows/upload_youtube.yml"
     upload_text = upload_workflow.read_text(encoding="utf-8", errors="replace") if upload_workflow.is_file() else ""
     approval_upload = (
@@ -92,7 +108,7 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
             "nano_banana_2k_enabled": nano_enabled,
             "independent_cloudflare_flux_fallback_enabled": flux_enabled,
             "generation_caps": {
-                "nano_banana_max_per_run": int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "2")),
+                "nano_banana_max_per_run": int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "0")),
                 "cloudflare_flux_max_per_run": int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "0")),
             },
             "runtime_assets": {
@@ -162,6 +178,30 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
                 "unapproved public publish is performed."
             ),
         },
+        "F_production_safety": {
+            "status": "implemented" if manual_production_only else "blocked",
+            "code_pushes_run_offline_ci_only": bool(ci_text and "push:" in ci_text and "pull_request:" in ci_text),
+            "production_requires_explicit_manual_approval": bool("workflow_dispatch:" in production_text and "approve_production" in production_text and "push:" not in production_text and "schedule:" not in production_text and "production_approved" in reusable_text),
+            "inline_auto_upload_removed": "publish-approved-video:" not in reusable_text,
+            "provider_budgets": {
+                "Gemini topic selection": 1,
+                "Gemini research": 1,
+                "Gemini script plus repair": 2,
+                "Gemini visual review": int(os.environ.get("GEMINI_VISION_MAX_PER_RUN", "0")),
+                "Nano Banana images": int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "0")),
+                "Cloudflare FLUX images": int(os.environ.get("CLOUDFLARE_IMAGE_MAX_PER_RUN", "0")),
+                "Cloudflare TTS scenes": int(os.environ.get("CLOUDFLARE_TTS_MAX_SCENES_PER_RUN", "0")),
+                "Gemini video clips": int(os.environ.get("AI_VIDEO_MAX_CLIPS", "0")),
+            },
+            "details": "Code pushes/PRs run offline CI only. Production is manual and approval-gated. All AI options default off; opted-in services have explicit per-run ceilings. HTTP 429 circuit-breaks the provider for the remainder of the run.",
+        },
+        "G_visual_sourcing_preflight": {
+            "status": "implemented" if visual_preflight_implemented else "blocked",
+            "runtime_passed": preflight.get("passed") is True,
+            "expected_visual_count": preflight.get("expected_visual_count", len(scenes) * 2 if scenes else 0),
+            "selected_visual_count": preflight.get("selected_visual_count", 0),
+            "details": "Every storyboard shot is resolved, checked and item-credited before narration/TTS and timeline assembly. Runtime evidence is recorded separately; an incomplete or failed preflight blocks the render and upload.",
+        },
         "sound_design": {
             "status": "implemented" if expected_sfx > 0 and len(sfx_files) == expected_sfx and sfx_credit_count >= expected_sfx else "blocked",
             "scene_sfx_files": len(sfx_files),
@@ -183,9 +223,13 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
             "max_local_renderer_visual_share": 0.35,
             "video_review_sample_points": [0.12, 0.36, 0.62, 0.88],
             "nano_banana_output": "2K portrait",
-            "nano_banana_default_max_requests_per_run": 2,
+            "nano_banana_default_max_requests_per_run": 0,
             "cloudflare_flux_opt_in_only": True,
             "human_and_rights_review_required_before_upload": True,
+            "production_render_requires_manual_approval": True,
+            "code_pushes_are_offline_ci_only": True,
+            "all_ai_generation_options_default_off": True,
+            "visual_sourcing_precedes_narration": True,
         },
         "checkpoints": checkpoints,
         "release_state": "ready_for_human_review" if machine_pass else "blocked_or_not_yet_checked",
@@ -207,6 +251,8 @@ def main() -> None:
             "D_visual_quality_gates": "D — Visual and release quality gates",
             "E_youtube_approval_gated_publishing": "E — Approval-gated YouTube publishing",
             "sound_design": "Sound design — background music and scene SFX",
+            "F_production_safety": "F — Production approval and AI-credit safeguards",
+            "G_visual_sourcing_preflight": "G — Visual sourcing before narration",
         }
         lines = [
             "## Beyond Tomorrow — Production implementation checkpoints",
@@ -223,6 +269,7 @@ def main() -> None:
             f"**Release state:** {report['release_state']}.",
             "",
             "The Canva checkpoint is deliberately marked partial until the live Worker export route and repository logo asset are verified.",
+            "The render workflow creates a review package only; YouTube upload is a separate manual workflow requiring full-video and rights attestations.",
             "",
             "Implementation status is not a monetization guarantee.",
             "",
