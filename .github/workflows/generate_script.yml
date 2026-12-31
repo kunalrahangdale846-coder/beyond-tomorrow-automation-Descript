@@ -87,6 +87,33 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --no-cache-dir -r requirements.txt
 
+      - name: Cache offline Piper Amy medium voice model
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@v6
+        with:
+          path: models/piper
+          key: beyond-tomorrow-piper-en-us-amy-medium-v1
+
+      - name: Install quota-independent Piper voice backup
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 8
+        run: |
+          set +e
+          python -m pip install --no-cache-dir 'piper-tts==1.9.3'
+          pip_status=$?
+          if [ "$pip_status" -ne 0 ]; then
+            echo "::warning::Piper package could not be installed; full-scene Edge TTS remains the narration fallback."
+            exit 0
+          fi
+          mkdir -p models/piper
+          python -m piper_tts.download_voices en_US-amy-medium --data-dir models/piper
+          model_status=$?
+          if [ "$model_status" -ne 0 ] || [ ! -s models/piper/en_US-amy-medium.onnx ] || [ ! -s models/piper/en_US-amy-medium.onnx.json ]; then
+            echo "::warning::Piper Amy medium model unavailable; full-scene Edge TTS remains the narration fallback."
+          else
+            echo "Offline Piper Amy medium voice model ready."
+          fi
+
       - name: Prepare clean output folders
         run: |
           rm -rf output
@@ -218,10 +245,11 @@ jobs:
           print("Seven scene-specific fallback visuals and thumbnail preflight passed.")
           PY
 
-      - name: Report quota-free production mode
+      - name: Report quota-resilient production mode
         if: github.event_name != 'pull_request'
         run: |
-          echo "::notice title=Budgeted AI production::Gemini research/vision and up to two Nano Banana stills run when GEMINI_API_KEY is configured. Cloudflare Aura-2/Whisper run when Cloudflare credentials exist. FLUX and Gemini Omni video stay opt-in. Quota, authentication, or provider failures fall back to the verified source-media and Edge TTS path."
+          echo "::notice title=Budgeted AI production::AI providers are optional accelerators, not quality dependencies. Quota failures select a clearly labelled medium visual tier that requires high-clarity licensed source stills plus real sourced/AI motion. Narration falls back to full-scene Edge TTS, then local Piper Amy medium if Edge is unavailable."
+
 
       - name: Research topic and generate script/storyboard
         if: github.event_name != 'pull_request'
@@ -256,6 +284,8 @@ jobs:
           AI_VIDEO_MAX_CLIPS: ${{ vars.AI_VIDEO_MAX_CLIPS || '1' }}
           CLOUDFLARE_IMAGE_MAX_PER_RUN: ${{ vars.CLOUDFLARE_IMAGE_MAX_PER_RUN || '1' }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          PIPER_VOICE_MODEL: models/piper/en_US-amy-medium.onnx
+          ALLOW_MEDIUM_QUALITY_FALLBACK: 'true'
         run: python -u render_video.py
 
       - name: Write Canva brand-reference metadata (not a Canva design export)
@@ -637,6 +667,9 @@ jobs:
           edge_voice_credits = [item for item in credits
                                 if item.get('type') == 'AI text-to-speech narration'
                                 and 'Microsoft Edge TTS' in item.get('source', '')]
+          piper_voice_credits = [item for item in credits
+                                 if item.get('type') == 'AI text-to-speech narration'
+                                 and 'Piper TTS offline' in item.get('source', '')]
           whisper_credits = [item for item in credits
                              if item.get('type') == 'AI speech transcription and timed subtitles'
                              and 'Whisper Large V3 Turbo' in item.get('source', '')]
@@ -652,12 +685,14 @@ jobs:
               )
           if len(deepgram_voice_credits) == len(scenes) and len(edge_voice_credits) == 0:
               actual_voice_provider = 'Deepgram Aura-2 via Cloudflare Workers AI'
-          elif len(edge_voice_credits) == len(scenes) and len(deepgram_voice_credits) == 0:
-              actual_voice_provider = 'Microsoft Edge TTS quota fallback'
+          elif len(edge_voice_credits) == len(scenes) and len(deepgram_voice_credits) == 0 and len(piper_voice_credits) == 0:
+              actual_voice_provider = 'Microsoft Edge TTS full-scene quota fallback'
+          elif len(piper_voice_credits) == len(scenes) and len(deepgram_voice_credits) == 0 and len(edge_voice_credits) == 0:
+              actual_voice_provider = 'Piper offline Amy medium quota backup'
           else:
               raise SystemExit(
                   'Production narrator gate failed: all {len(scenes)} scenes must use one consistent voice provider; '
-                  f'Deepgram={len(deepgram_voice_credits)}, Edge TTS={len(edge_voice_credits)}.'
+                  f'Deepgram={len(deepgram_voice_credits)}, Edge TTS={len(edge_voice_credits)}, Piper={len(piper_voice_credits)}.'
               )
           caption_timing_count = len(whisper_credits) + len(edge_subtitle_credits) + len(local_subtitle_credits)
           if caption_timing_count != len(scenes):
