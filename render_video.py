@@ -70,9 +70,14 @@ ENABLE_CLOUDFLARE_IMAGES = os.environ.get("ENABLE_CLOUDFLARE_IMAGES", "false").l
 ENABLE_NANO_BANANA = os.environ.get("ENABLE_NANO_BANANA", "false").lower() == "true"
 # Hard cap paid Nano Banana image generations so a single daily run cannot fan out
 # across every storyboard shot. Source media remains preferred; AI images are rescue assets.
-AI_IMAGE_MAX_PER_RUN = max(0, min(4, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "2"))))
+AI_IMAGE_MAX_PER_RUN = max(0, min(1, int(os.environ.get("AI_IMAGE_MAX_PER_RUN", "0"))))
 _AI_IMAGE_ATTEMPTS = 0
+GEMINI_VISION_MAX_PER_RUN = max(0, min(4, int(os.environ.get("GEMINI_VISION_MAX_PER_RUN", "0"))))
+_VISION_REVIEW_ATTEMPTS = 0
 ENABLE_CLOUDFLARE_TTS = os.environ.get("ENABLE_CLOUDFLARE_TTS", "false").lower() == "true"
+ENABLE_CLOUDFLARE_WHISPER = os.environ.get("ENABLE_CLOUDFLARE_WHISPER", "false").lower() == "true"
+CLOUDFLARE_TTS_MAX_SCENES_PER_RUN = max(0, min(7, int(os.environ.get("CLOUDFLARE_TTS_MAX_SCENES_PER_RUN", "0"))))
+_CLOUDFLARE_TTS_SCENE_ATTEMPTS = 0
 VOICE = os.environ.get("TTS_VOICE", "en-US-AriaNeural")
 PIPER_VOICE_MODEL = Path(os.environ.get("PIPER_VOICE_MODEL", "models/piper/en_US-amy-medium.onnx"))
 VOICE_RATE = os.environ.get("TTS_RATE", "-2%")
@@ -123,6 +128,7 @@ _SCENE_STILL_CACHE: dict[int, tuple[Path, str]] = {}
 REMOTION_SCENES: list[dict[str, Any]] = []
 _ADAPTIVE_VISUAL_REUSE: dict[tuple[int, int], dict[str, Any]] = {}
 _EXPECTED_VISUAL_BEATS = 14
+_PREFLIGHTED_VISUALS: dict[tuple[int, int], tuple[Path, str, dict[str, Any]]] = {}
 
 
 def run(command: list[str]) -> None:
@@ -4007,7 +4013,7 @@ def normalize_multiframe_visual_qa_verdict(raw: Any, expected_frames: int) -> di
 
 def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int) -> bool:
     """Review the portrait-visible crop at four points; every moving frame must match."""
-    global _VISION_CLIENT, _VISION_DISABLED_REASON
+    global _VISION_CLIENT, _VISION_DISABLED_REASON, _VISION_REVIEW_ATTEMPTS
     frames: list[Image.Image] = []
     is_video = path.suffix.lower() in {".mp4", ".mov", ".m4v"}
     try:
@@ -4060,6 +4066,14 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             return local_source_visual_gate(path, shot, frames, scene_no, shot_no)
         if _VISION_DISABLED_REASON:
             return local_source_visual_gate(path, shot, frames, scene_no, shot_no)
+        if _VISION_REVIEW_ATTEMPTS >= GEMINI_VISION_MAX_PER_RUN:
+            _VISION_DISABLED_REASON = (
+                f"Gemini visual-review budget exhausted "
+                f"({_VISION_REVIEW_ATTEMPTS}/{GEMINI_VISION_MAX_PER_RUN}); "
+                "remaining shots use the local source/quality gate."
+            )
+            print(f"GEMINI VISUAL REVIEW BUDGET: {_VISION_DISABLED_REASON}", flush=True)
+            return local_source_visual_gate(path, shot, frames, scene_no, shot_no)
         if _VISION_CLIENT is None:
             _VISION_CLIENT = genai.Client(
                 api_key=AI_KEY,
@@ -4092,8 +4106,9 @@ def visual_matches_narration(path: Path, shot: dict, scene_no: int, shot_no: int
             f"VISUAL ROLE: {shot.get('visual_role', 'primary')}"
         )
         verdict: dict[str, Any] | None = None
-        for attempt in range(2):
+        for attempt in range(1):
             try:
+                _VISION_REVIEW_ATTEMPTS += 1
                 response = _VISION_CLIENT.models.generate_content(
                     model=os.environ.get("VISUAL_QA_MODEL", "gemini-3.1-flash-lite"),
                     contents=[
@@ -6291,7 +6306,7 @@ def cloudflare_post_with_retry(
     timeout: tuple[int, int],
     purpose: str,
 ) -> requests.Response:
-    """Use at most two bounded attempts, then open a per-model/account circuit breaker."""
+    """Bound transient retries; any HTTP 429 immediately opens the account/model circuit breaker."""
     global _CLOUDFLARE_ACCOUNT_DISABLED_REASON
     disabled_reason = cloudflare_provider_disabled_reason(model)
     if disabled_reason:
@@ -6351,12 +6366,7 @@ def cloudflare_post_with_retry(
         body = response.text[:700]
         detail = body.lower()
         status = response.status_code
-        account_quota = status == 429 and any(term in detail for term in (
-            "daily limit", "daily quota", "daily free allocation", "daily allocation",
-            "used up your daily free allocation", "neuron", "quota exceeded",
-            "insufficient neurons", "account quota", "account limit", "billing limit",
-            "resource_exhausted",
-        ))
+        account_quota = status == 429
         if account_quota:
             reason = f"account quota exhausted (HTTP 429): {body}"
             _CLOUDFLARE_ACCOUNT_DISABLED_REASON = reason[:420]
@@ -6373,7 +6383,7 @@ def cloudflare_post_with_retry(
                 f"Cloudflare Workers AI {purpose} cannot authenticate: {body}"
             )
 
-        retryable_status = status == 429 or status in (500, 502, 503, 504)
+        retryable_status = status in (500, 502, 503, 504)
         if retryable_status and attempt == 0:
             last_detail = f"HTTP {status}: {body}"
             print(
@@ -6593,7 +6603,10 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
         flush=True,
     )
     try:
-        _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+        if ENABLE_CLOUDFLARE_WHISPER:
+            _write_cloudflare_whisper_subtitles(path, narration, scene_no, duration)
+        else:
+            _write_proportional_subtitles(narration, duration, scene_no)
     except Exception as exc:
         print(
             f"Whisper subtitle timing unavailable for scene {scene_no} "
@@ -6631,8 +6644,8 @@ def _create_cloudflare_voice(scene: dict, scene_no: int) -> Path:
 
 
 async def create_voice(scene: dict, scene_no: int) -> Path:
-    """Use Cloudflare Aura-2, then full-scene Edge TTS, then offline Piper."""
-    global _CLOUDFLARE_TTS_DISABLED_REASON
+    """Use a capped Cloudflare Aura-2 budget, then full-scene Edge TTS/Piper."""
+    global _CLOUDFLARE_TTS_DISABLED_REASON, _CLOUDFLARE_TTS_SCENE_ATTEMPTS
     disabled_reason = (
         "Cloudflare narration is disabled in daily-budget mode."
         if not ENABLE_CLOUDFLARE_TTS
@@ -6641,6 +6654,12 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
             or cloudflare_provider_disabled_reason(CLOUDFLARE_TTS_MODEL)
         )
     )
+    if not disabled_reason and _CLOUDFLARE_TTS_SCENE_ATTEMPTS >= CLOUDFLARE_TTS_MAX_SCENES_PER_RUN:
+        disabled_reason = (
+            f"Cloudflare Aura-2 scene budget exhausted "
+            f"({_CLOUDFLARE_TTS_SCENE_ATTEMPTS}/{CLOUDFLARE_TTS_MAX_SCENES_PER_RUN}); "
+            "using a consistent free backup voice."
+        )
     if disabled_reason:
         _CLOUDFLARE_TTS_DISABLED_REASON = disabled_reason
         print(
@@ -6651,6 +6670,7 @@ async def create_voice(scene: dict, scene_no: int) -> Path:
         return await _create_backup_voice(scene, scene_no)
 
     try:
+        _CLOUDFLARE_TTS_SCENE_ATTEMPTS += 1
         print(
             f"VOICE PROVIDER: Deepgram Aura-2 via Cloudflare; scene={scene_no}; "
             f"speaker={CLOUDFLARE_TTS_SPEAKER}.",
@@ -7055,6 +7075,93 @@ def visual_label_for_asset(visual: Path, credit: dict[str, Any], visual_role: st
 
 
 
+def preflight_visuals(scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Resolve and item-credit every shot before narration/TTS or timeline assembly."""
+    _PREFLIGHTED_VISUALS.clear()
+    expected = len(scenes) * 2
+    report: dict[str, Any] = {
+        "schema_version": 1,
+        "stage": "before_narration_and_timeline_assembly",
+        "passed": False,
+        "expected_visual_count": expected,
+        "selected_visual_count": 0,
+        "scenes": [],
+        "errors": [],
+    }
+    try:
+        for scene_no, scene in enumerate(scenes, 1):
+            shots = scene.get("shots", [])
+            if len(shots) != 2:
+                raise RuntimeError(f"Scene {scene_no} must have exactly two visual briefs.")
+            scene_report = {"scene_no": scene_no, "shots": []}
+            for shot_no, shot in enumerate(shots, 1):
+                shot_context = dict(shot, narration=str(scene.get("narration", "")))
+                reuse_record = _ADAPTIVE_VISUAL_REUSE.get((scene_no, shot_no))
+                if reuse_record is not None:
+                    relative_asset = Path(str(reuse_record.get("asset", "")))
+                    if (
+                        relative_asset.is_absolute()
+                        or ".." in relative_asset.parts
+                        or not relative_asset.parts
+                        or relative_asset.parts[0] != "assets"
+                    ):
+                        raise RuntimeError(f"Adaptive visual path is unsafe: {relative_asset}")
+                    if str(reuse_record.get("search_query", "")) != str(shot.get("search_query", "")):
+                        raise RuntimeError(f"Adaptive visual query mismatch at scene {scene_no}, shot {shot_no}.")
+                    visual = OUT / relative_asset
+                    kind = str(reuse_record.get("kind", ""))
+                    saved_credit = reuse_record.get("credit", {})
+                    if not isinstance(saved_credit, dict) or not saved_credit:
+                        raise RuntimeError(f"Adaptive visual {visual.name} has no item-level credit.")
+                    if not any(item.get("filename") == visual.name for item in CREDITS):
+                        CREDITS.append(dict(saved_credit))
+                        _CREDITED.add((str(saved_credit.get("type", "")), visual.name))
+                else:
+                    visual, kind = get_visual(shot_context, scene_no, shot_no)
+
+                if not visual.is_file() or visual.stat().st_size < 10_000:
+                    raise RuntimeError(f"No usable visual file for scene {scene_no}, shot {shot_no}.")
+                credit = next((item for item in CREDITS if item.get("filename") == visual.name), None)
+                if not isinstance(credit, dict):
+                    raise RuntimeError(f"Selected visual {visual.name} has no item-level credit.")
+                for field in ("type", "source", "creator", "license", "source_url"):
+                    if not str(credit.get(field, "")).strip():
+                        raise RuntimeError(f"Selected visual {visual.name} has incomplete credit field: {field}.")
+                _PREFLIGHTED_VISUALS[(scene_no, shot_no)] = (visual, kind, shot_context)
+                scene_report["shots"].append({
+                    "shot_no": shot_no,
+                    "asset": visual.relative_to(OUT).as_posix(),
+                    "kind": kind,
+                    "source": str(credit.get("source", "")),
+                    "creator": str(credit.get("creator", "")),
+                    "license": str(credit.get("license", "")),
+                    "source_url": str(credit.get("source_url", "")),
+                    "visual_role": str(shot_context.get("visual_role", shot.get("visual_role", "primary"))),
+                })
+                report["selected_visual_count"] += 1
+            report["scenes"].append(scene_report)
+
+        if report["selected_visual_count"] != expected or len(_PREFLIGHTED_VISUALS) != expected:
+            raise RuntimeError(
+                f"Only {report['selected_visual_count']}/{expected} shot visuals passed preflight."
+            )
+        report["passed"] = True
+        print(
+            f"VISUAL SOURCING PREFLIGHT PASS: {expected} item-credited shots locked before narration.",
+            flush=True,
+        )
+    except Exception as exc:
+        report["errors"].append(str(exc))
+        print(f"VISUAL SOURCING PREFLIGHT FAILED before narration: {str(exc)[:280]}", flush=True)
+
+    target = OUT / "visual_sourcing_preflight.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if not report["passed"]:
+        raise RuntimeError("VISUAL SOURCING PREFLIGHT FAILED: " + "; ".join(report["errors"]))
+    return report
+
+
 async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | None = None) -> Path:
     """Collect original source assets and voice tracks for the Remotion editorial timeline."""
     if voice is None:
@@ -7066,40 +7173,15 @@ async def render_scene(scene: dict, scene_no: int, total: int, voice: Path | Non
 
     shot_manifest: list[dict[str, str]] = []
     for shot_no, shot in enumerate(shots, 1):
-        shot_context = dict(shot, narration=str(scene.get("narration", "")))
-        reuse_record = _ADAPTIVE_VISUAL_REUSE.get((scene_no, shot_no))
-        if reuse_record is not None:
-            relative_asset = Path(str(reuse_record.get("asset", "")))
-            if (
-                relative_asset.is_absolute()
-                or ".." in relative_asset.parts
-                or not relative_asset.parts
-                or relative_asset.parts[0] != "assets"
-            ):
-                raise RuntimeError(
-                    f"Adaptive visual reuse contains an unsafe asset path: {relative_asset}"
-                )
-            if str(reuse_record.get("search_query", "")) != str(shot.get("search_query", "")):
-                raise RuntimeError(
-                    f"Adaptive visual reuse does not match the revised scene {scene_no} shot {shot_no} query."
-                )
-            visual = OUT / relative_asset
-            kind = str(reuse_record.get("kind", ""))
-            saved_credit = reuse_record.get("credit", {})
-            if not isinstance(saved_credit, dict) or not saved_credit:
-                raise RuntimeError(f"Adaptive visual {visual.name} has no original item-level credit.")
-            if not visual.is_file() or visual.stat().st_size < 10_000:
-                raise RuntimeError(f"Reviewed adaptive visual is missing: {visual}")
-            if not any(item.get("filename") == visual.name for item in CREDITS):
-                CREDITS.append(dict(saved_credit))
-                _CREDITED.add((str(saved_credit.get("type", "")), visual.name))
-            print(
-                f"ADAPTIVE VISUAL REUSED: scene={scene_no} shot={shot_no} "
-                f"kind={kind} asset={visual.name}",
-                flush=True,
+        locked = _PREFLIGHTED_VISUALS.get((scene_no, shot_no))
+        if locked is None:
+            raise RuntimeError(
+                f"Scene {scene_no} shot {shot_no} has no visual locked by preflight; "
+                "refusing to assemble a partial scene."
             )
-        else:
-            visual, kind = get_visual(shot_context, scene_no, shot_no)
+        visual, kind, shot_context = locked
+        if str(shot_context.get("search_query", "")) != str(shot.get("search_query", "")):
+            raise RuntimeError(f"Preflight visual query changed for scene {scene_no}, shot {shot_no}.")
         if not visual.is_file() or visual.stat().st_size < 10_000:
             raise RuntimeError(f"Scene {scene_no} shot {shot_no} produced no usable source visual.")
         credit = next((item for item in CREDITS if item.get("filename") == visual.name), {})
@@ -7741,6 +7823,8 @@ async def main() -> None:
     _EXPECTED_VISUAL_BEATS = len(scenes) * 2
     final_scenes: list[Path] = []
     first_visual: Path | None = None
+    # Source, inspect and item-credit every shot before the first narration/TTS request.
+    preflight_visuals(scenes)
     voice_tracks = await prepare_voice_tracks(scenes)
     for scene_no, (scene, voice_track) in enumerate(zip(scenes, voice_tracks), 1):
         if len(scene.get("shots", [])) != 2:
