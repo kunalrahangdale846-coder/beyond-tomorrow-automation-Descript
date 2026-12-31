@@ -11,6 +11,7 @@ class VoiceProviderTests(unittest.IsolatedAsyncioTestCase):
         render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
         render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON = ""
         render_video._CLOUDFLARE_MODEL_DISABLED_REASONS.clear()
+        render_video._CLOUDFLARE_TTS_SCENE_ATTEMPTS = 0
 
     async def test_exhausted_cloudflare_quota_switches_to_edge_once(self):
         quota_error = render_video.AIProviderUnavailable(

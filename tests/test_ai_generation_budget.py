@@ -9,8 +9,11 @@ import render_video
 class NanoBananaBudgetTests(unittest.TestCase):
     def test_workflow_disables_paid_gemini_images_without_explicit_opt_in(self):
         workflow = Path(".github/workflows/generate_script.yml").read_text(encoding="utf-8")
-        self.assertIn("vars.ALLOW_PAID_GEMINI_IMAGE_GENERATION == 'true'", workflow)
-        self.assertIn("|| '0' }}", workflow)
+        self.assertIn("allow_nano_banana:", workflow)
+        self.assertIn("default: false", workflow)
+        self.assertIn("inputs.allow_nano_banana", workflow)
+        self.assertIn("AI_IMAGE_MAX_PER_RUN: ${{ inputs.allow_nano_banana", workflow)
+        self.assertIn("'1' || '0'", workflow)
         self.assertNotIn("secrets.GEMINI_API_KEY != '' && (vars.ENABLE_NANO_BANANA || 'true')", workflow)
         self.assertNotIn("secrets.GEMINI_API_KEY != '' && (vars.ENABLE_AI_IMAGES || 'true')", workflow)
 

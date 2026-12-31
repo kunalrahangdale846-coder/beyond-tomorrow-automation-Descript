@@ -24,6 +24,9 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
         render_video._CLOUDFLARE_MODEL_DISABLED_REASONS.clear()
         render_video._CLOUDFLARE_TTS_DISABLED_REASON = ""
         render_video._CF_IMAGE_DISABLED_REASON = ""
+        render_video._CLOUDFLARE_TTS_SCENE_ATTEMPTS = 0
+        render_video._AI_IMAGE_ATTEMPTS = 0
+        render_video._VISION_REVIEW_ATTEMPTS = 0
 
     def cloudflare_credentials(self):
         return (
@@ -73,23 +76,27 @@ class CloudflareCircuitBreakerTests(unittest.TestCase):
         sleep.assert_called_once_with(1)
         self.assertIn("account/network connection unavailable", render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON)
 
-    def test_temporary_429_honours_only_one_short_retry_not_long_retry_after(self):
-        responses = [
-            make_response(429, '{"errors":[{"message":"rate limit exceeded"}]}', {"Retry-After": "120"}),
-            make_response(200, '{"result":{"ok":true}}'),
-        ]
+    def test_any_429_opens_account_breaker_without_retry_or_sleep(self):
+        response = make_response(
+            429, '{"errors":[{"message":"rate limit exceeded"}]}',
+            {"Retry-After": "120"},
+        )
         account, token = self.cloudflare_credentials()
         with account, token, patch.object(
-            render_video._SESSION, "post", side_effect=responses
+            render_video._SESSION, "post", return_value=response
         ) as post, patch("render_video.time.sleep") as sleep:
-            result = render_video.cloudflare_post_with_retry(
-                "@cf/test/model", {"text": "hello"}, (15, 180), "test request"
-            )
+            with self.assertRaises(render_video.AIProviderUnavailable):
+                render_video.cloudflare_post_with_retry(
+                    "@cf/test/model", {"text": "hello"}, (15, 180), "test request"
+                )
+            with self.assertRaises(render_video.AIProviderUnavailable):
+                render_video.cloudflare_post_with_retry(
+                    "@cf/another-model", {"text": "again"}, (15, 180), "test request"
+                )
 
-        self.assertEqual(result.status_code, 200)
-        self.assertEqual(post.call_count, 2)
-        sleep.assert_called_once_with(1)
-        self.assertNotIn("@cf/test/model", render_video._CLOUDFLARE_MODEL_DISABLED_REASONS)
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 429", render_video._CLOUDFLARE_ACCOUNT_DISABLED_REASON)
 
     def test_repeated_5xx_disables_only_the_failing_model_after_one_retry(self):
         responses = [make_response(503, "temporarily unavailable")] * 2
@@ -189,6 +196,8 @@ class GeminiCircuitBreakerTests(unittest.TestCase):
     def setUp(self):
         render_video._AI_DISABLED_REASON = ""
         render_video._VISION_DISABLED_REASON = ""
+        render_video._VISION_REVIEW_ATTEMPTS = 0
+        render_video._AI_IMAGE_ATTEMPTS = 0
 
     def test_gemini_image_timeout_disables_further_image_generation_calls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(render_video, "ASSETS", Path(directory)), patch.object(

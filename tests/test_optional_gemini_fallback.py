@@ -10,6 +10,8 @@ import main
 
 
 class OptionalGeminiFallbackTests(unittest.TestCase):
+    def setUp(self):
+        main.GEMINI_QUOTA_EXHAUSTED = False
     def test_hbm4e_fallback_keeps_the_topic_specific_and_caveated(self):
         topic = "Mass Production of High-Bandwidth Memory (HBM) Chips"
         script = main.build_fallback_script(topic, [])
@@ -181,7 +183,9 @@ class OptionalGeminiFallbackTests(unittest.TestCase):
             with self.subTest(failure=str(failure)):
                 generate = Mock(side_effect=failure)
                 client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+                main.GEMINI_QUOTA_EXHAUSTED = False
                 with (
+                    patch.dict(os.environ, {"GEMINI_TOPIC_MAX_CALLS": "1"}),
                     patch.object(main, "fetch_recent_headlines", return_value=headlines),
                     patch.object(main, "load_topic_history", return_value=[]),
                     patch.object(main, "score_topic_candidates", return_value=ranked),
