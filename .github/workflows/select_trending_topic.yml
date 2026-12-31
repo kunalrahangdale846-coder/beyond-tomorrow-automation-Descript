@@ -11,6 +11,7 @@ on:
       - 'topic_selector.py'
       - 'render_video.py'
       - 'visual_diversity.py'
+      - 'visual_semantic_qa.py'
       - 'scripts/write_canva_brand_handoff.py'
       - 'scripts/write_implementation_checkpoints.py'
       - 'branding/**'
