@@ -266,9 +266,9 @@ class VisualSemanticQATests(unittest.TestCase):
         credits=[credit("badge.mp4","badge-creator","https://pixabay.com/videos/id-18042/","person, turnstile, credential, security, office")]
         report=validate_visual_semantic_delivery(timeline,credits,topic="How a cyber breach exposed employee credentials")
         self.assertTrue(report["passed"], report["errors"])
-        groups=report["asset_results"][0]["matched_semantic_groups"]
-        self.assertIn("access_control", groups)
-        self.assertIn("people", groups)
+        concepts=report["asset_results"][0]["matched_semantic_groups"]
+        self.assertIn("credential", concepts)
+        self.assertIn("person", concepts)
 
     def test_code_and_computer_synonyms_match_distinct_concepts(self):
         timeline=[{"scene_no":1,"shots":[shot("coding.mp4","computer programmer typing source code")]}]
