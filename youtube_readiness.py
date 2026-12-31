@@ -7,6 +7,7 @@ not a promise of audience performance, copyright clearance, or monetization.
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -18,6 +19,11 @@ from urllib.parse import urlparse
 from PIL import Image, ImageFilter, ImageStat
 
 ROOT = Path("output")
+
+
+def renderer_visual_limit(total_visual_beats: int) -> int:
+    """Round the 35% renderer illustration budget up to a usable whole shot."""
+    return max(1, math.ceil(max(0, int(total_visual_beats)) * 0.35))
 
 
 def _load_json(path: Path, errors: list[str]) -> dict[str, Any]:
@@ -234,17 +240,19 @@ def assess_visual_mix(
         and len(premium_motion_scenes) >= required_motion_scenes
     )
     total_visuals = sum(len(scene.get("shots", [])) for scene in timeline_scenes)
-    renderer_dominance_ok = total_visuals == 0 or len(renderer_files) / total_visuals <= 0.35
+    renderer_limit = renderer_visual_limit(total_visuals)
+    renderer_dominance_ok = total_visuals == 0 or len(renderer_files) <= renderer_limit
     passed = enough_visuals and enough_motion and renderer_dominance_ok
     detail = (
         f"{quality_tier.title()}-tier mix: {len(premium_files)} traceable external/AI visual beats across "
         f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips across "
         f"{len(premium_motion_scenes)} scenes; {len(renderer_files)}/{total_visuals} renderer illustrations; "
-        f"categories={categories}. Required: {required_assets} beats across {required_scenes} scenes "
+        f"categories={categories}. Renderer limit: {renderer_limit}/{total_visuals} shots (35%, rounded up). "
+        f"Required: {required_assets} beats across {required_scenes} scenes "
         f"and {required_motion_beats} real moving clip(s) across {required_motion_scenes} scene(s)."
     )
     if not renderer_dominance_ok:
-        detail += " Renderer illustrations exceed the 35% maximum."
+        detail += f" Renderer illustrations exceed the rounded 35% whole-shot maximum ({renderer_limit})."
     if missing_provenance:
         detail += f" Missing item-level provenance for {len(missing_provenance)} selected assets."
     return passed, {
