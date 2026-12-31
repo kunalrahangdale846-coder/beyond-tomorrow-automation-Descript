@@ -1,0 +1,55 @@
+name: Beyond Tomorrow - Compact Video Export
+
+on:
+  workflow_run:
+    workflows: ["Beyond Tomorrow - Trend-to-Video Pipeline"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package-video:
+    name: Package the finished MP4 and review essentials
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Download the full review package from the completed production run
+        uses: actions/download-artifact@v7
+        with:
+          name: beyond-tomorrow-review-${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: source
+
+      - name: Keep only the deliverables and QA evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p export
+          for file in \
+            beyond_tomorrow_short.mp4 \
+            thumbnail.jpg \
+            visual_contact_sheet.jpg \
+            youtube_readiness_report.json \
+            video_metadata.json \
+            visual_semantic_qa_report.json \
+            visual_diversity_report.json \
+            asset_credits.txt; do
+            test -s "source/$file"
+            cp "source/$file" export/
+          done
+          echo "Compact export contains:"
+          ls -lh export
+
+      - name: Upload compact Beyond Tomorrow deliverables
+        uses: actions/upload-artifact@v7
+        with:
+          name: beyond-tomorrow-video-${{ github.event.workflow_run.id }}
+          path: export/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
