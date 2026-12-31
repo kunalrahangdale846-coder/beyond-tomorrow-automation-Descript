@@ -276,6 +276,45 @@ class VisualSemanticQATests(unittest.TestCase):
         report=validate_visual_semantic_delivery(timeline,credits,topic="A software source-code security incident")
         self.assertTrue(report["passed"], report["errors"])
 
+    def test_server_room_cable_tags_match_distinct_requested_concepts(self):
+        timeline=[{"scene_no":1,"shots":[shot("server.mp4","data center server racks")]}]
+        credits=[credit(
+            "server.mp4","server-creator","https://pixabay.com/videos/id-18045/",
+            "cable, ethernet, patch panel, network, server rack, data center, RJ45 connector",
+        )]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="A cloud security incident")
+        self.assertTrue(report["passed"], report["errors"])
+        self.assertGreaterEqual(len(report["asset_results"][0]["matched_semantic_groups"]),2)
+
+    def test_server_room_query_rejects_telecommunications_tower_tags(self):
+        from visual_semantic_qa import pixabay_query_tags_contradict
+        query="secure cloud infrastructure data center"
+        tags="telecommunication tower, antenna, broadcasting, radio, transmission, infrastructure, cloud, cityscape"
+        self.assertTrue(pixabay_query_tags_contradict(query,tags))
+
+    def test_final_qa_rejects_tower_video_even_when_cloud_tag_overlaps(self):
+        timeline=[{"scene_no":1,"shots":[shot("tower.mp4","secure cloud infrastructure data center")]}]
+        credits=[credit(
+            "tower.mp4","tower-creator","https://pixabay.com/videos/id-18046/",
+            "telecommunication tower, antenna, broadcasting, radio, transmission, infrastructure, cloud, cityscape",
+        )]
+        report=validate_visual_semantic_delivery(timeline,credits,topic="A cloud security incident")
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("contradict" in error for error in report["errors"]))
+
+    def test_scene_specific_aliases_match_access_and_security_queries(self):
+        from visual_semantic_qa import _matched_semantic_groups
+        access=_matched_semantic_groups(
+            "employee access badge reader office security",
+            "person, turnstile, credential, security, office",
+        )
+        self.assertGreaterEqual(len(access),2)
+        code=_matched_semantic_groups(
+            "computer programmer typing source code",
+            "workstation, developer, coding, keyboard",
+        )
+        self.assertGreaterEqual(len(code),2)
+
     def test_semantic_gate_still_rejects_single_generic_overlap(self):
         timeline=[{"scene_no":1,"shots":[shot("weak.mp4","employee keycard entry secure server room")]}]
         credits=[credit("weak.mp4","weak-creator","https://pixabay.com/videos/id-18044/","secure, abstract, technology, background")]
