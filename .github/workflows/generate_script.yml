@@ -163,6 +163,26 @@ jobs:
             bt-topic-history-${{ github.repository_id }}-
 
       - name: Check Python syntax and research fallback
+        # Unit tests intentionally exercise mocked provider retries/circuit breakers.
+        # Give those mocks their bounded test budgets while keeping every real
+        # credential and provider feature disabled in this validation step.
+        env:
+          GEMINI_API_KEY: ''
+          PIXABAY_API_KEY: ''
+          CLOUDFLARE_ACCOUNT_ID: ''
+          CLOUDFLARE_API_TOKEN: ''
+          ENABLE_AI_VIDEO: 'false'
+          ENABLE_AI_IMAGES: 'false'
+          ENABLE_CLOUDFLARE_TTS: 'false'
+          ENABLE_CLOUDFLARE_IMAGES: 'false'
+          ENABLE_NANO_BANANA: 'false'
+          GEMINI_TOPIC_MAX_CALLS: '1'
+          GEMINI_SCRIPT_MAX_CALLS: '2'
+          GEMINI_VISION_MAX_PER_RUN: '4'
+          AI_IMAGE_MAX_PER_RUN: '1'
+          CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: '7'
+          CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
+          AI_QUOTA_EXHAUSTED: 'false'
         run: |
           python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py
           python -m unittest discover -s tests -v
