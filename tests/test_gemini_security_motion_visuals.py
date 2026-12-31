@@ -70,7 +70,7 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
     def test_ai_security_motion_visual_obeys_shared_35_percent_cap(self) -> None:
         credits = [
             {"source": "Beyond Tomorrow renderer", "type": "Original explanatory science diagram"}
-            for _ in range(4)
+            for _ in range(5)
         ]
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
