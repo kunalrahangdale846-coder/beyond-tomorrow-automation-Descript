@@ -14,35 +14,35 @@ on:
         type: string
         default: ""
       allow_gemini_api:
-        description: Allow the bounded Gemini topic/research/script API budget. Otherwise use deterministic/source-linked fallbacks.
+        description: Allow up to 1 Gemini topic-selection request and 2 research/script requests for this approved render.
         required: true
         type: boolean
-        default: false
+        default: true
       enable_gemini_visual_review:
-        description: Allow at most 4 Gemini visual-review calls. Off means local metadata/frame-quality checks only.
+        description: Allow up to 4 Gemini visual-relevance/quality review calls. Quota errors stop further Gemini calls.
         required: true
         type: boolean
-        default: false
+        default: true
       enable_cloudflare_tts:
-        description: Allow Cloudflare Aura-2 narration, at most 7 scene requests. Off uses Edge TTS/Piper.
+        description: Use Cloudflare Deepgram Aura-2 for up to 7 narration scenes; quota errors switch to the consistent local voice fallback.
         required: true
         type: boolean
-        default: false
+        default: true
       allow_nano_banana:
-        description: Allow at most 1 paid Gemini image generation request.
+        description: Allow up to 1 Nano Banana Pro 2K cinematic image when source media cannot provide a suitable hero visual.
         required: true
         type: boolean
-        default: false
+        default: true
       enable_cloudflare_flux:
-        description: Allow at most 1 Cloudflare FLUX image request.
+        description: Allow up to 1 Cloudflare FLUX image as a rescue visual when stronger source options fail.
         required: true
         type: boolean
-        default: false
+        default: true
       enable_gemini_video:
-        description: Allow at most 1 Gemini video generation request.
+        description: Allow up to 1 Gemini-generated short motion clip when a suitable source clip is unavailable.
         required: true
         type: boolean
-        default: false
+        default: true
 
 permissions:
   actions: write
