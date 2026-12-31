@@ -2065,6 +2065,14 @@ def visual_query_variants(shot: dict) -> list[str]:
                 "cybersecurity analysts monitoring network dashboard",
                 "cyber incident response security operations room",
                 "digital forensics analyst computer workstation",
+                # Broader, filmable security-operations B-roll. These terms target
+                # real control rooms, CCTV monitoring and secured server spaces,
+                # avoiding over-specific "analyst dashboard" searches that return
+                # stylized fingerprint effects, branded sleeves or screen graphics.
+                "security camera monitoring control room multiple monitors",
+                "surveillance operator watching security monitor wall",
+                "data center security camera server room access monitoring",
+                "server room security guard monitoring entrance",
             ])
         else:
             candidates.extend([
