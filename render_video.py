@@ -2076,6 +2076,14 @@ def visual_query_variants(shot: dict) -> list[str]:
                 "modern control room data screens",
                 "security monitoring control room",
                 "network operations center analysts monitors",
+                # Broader, plain-language queries target real people at desks and
+                # multi-monitor operations rooms. These are alternatives for the
+                # same visual subject, not permission to accept abstract graphics.
+                "network operations center operator at computers",
+                "cybersecurity analyst workstation multiple monitors",
+                "security operations center staff computer monitors",
+                "control room operators watching computer screens",
+                "IT support technician monitoring computers office",
             ])
         else:
             candidates.extend([
@@ -2181,7 +2189,7 @@ def visual_query_variants(shot: dict) -> list[str]:
         normalized = " ".join(candidate.split()[:6])
         if normalized and normalized.lower() not in {value.lower() for value in variants}:
             variants.append(normalized)
-    return variants[:7] if (gemini_monitoring_query or gemini_access_query) else variants[:4]
+    return variants[:12] if gemini_monitoring_query else (variants[:7] if gemini_access_query else variants[:4])
 
 def gemini_video(prompt: str, scene_no: int, shot_no: int) -> Path | None:
     """Generate a short portrait clip through the Gemini Interactions API when stock video fails."""
