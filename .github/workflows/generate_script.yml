@@ -15,7 +15,7 @@ on:
       allow_gemini_api:
         required: false
         type: boolean
-        default: false
+        default: true
       gemini_quota_exhausted:
         required: false
         type: boolean
@@ -23,23 +23,23 @@ on:
       enable_gemini_visual_review:
         required: false
         type: boolean
-        default: false
+        default: true
       enable_cloudflare_tts:
         required: false
         type: boolean
-        default: false
+        default: true
       allow_nano_banana:
         required: false
         type: boolean
-        default: false
+        default: true
       enable_cloudflare_flux:
         required: false
         type: boolean
-        default: false
+        default: true
       enable_gemini_video:
         required: false
         type: boolean
-        default: false
+        default: true
 permissions:
   actions: read
   contents: read
