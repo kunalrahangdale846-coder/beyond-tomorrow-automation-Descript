@@ -1,14 +1,14 @@
 """Run the lightweight, reviewable science-topic selection stage without rendering video."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 import json
 import os
 
 from main import API_KEY, discover_trending_topic, make_genai_client
-from topic_selector import record_topic_history
+from topic_selector import TOPIC_SELECTOR_VERSION, record_topic_history
 
 
 OUT = Path("output")
@@ -118,33 +118,77 @@ def _write_no_selection_report(reason: str) -> None:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    client = make_genai_client() if API_KEY else None
+    topic_override = os.environ.get("BT_TOPIC_OVERRIDE", "").strip()
+    client = make_genai_client() if API_KEY and not topic_override else None
     try:
-        try:
-            topic, headlines, decision = discover_trending_topic(client)
-        except RuntimeError as exc:
-            reason = str(exc)
-            expected_no_selection = (
-                reason.startswith("No recent science topic met the selection rules")
-                or reason.startswith("Fewer than two recent science headlines were available")
+        if topic_override:
+            # This override is for an explicitly requested rerender or manual
+            # workflow_dispatch input. It bypasses trend selection and does not
+            # write cooldown history; the generation job records it only after
+            # successful final video QA.
+            topic = topic_override
+            headlines: list[dict[str, Any]] = []
+            decision = {
+                "topic": topic,
+                "selected_at": datetime.now(timezone.utc).isoformat(),
+                "selection_method": "explicit owner-requested topic override",
+                "trend_score": 0.0,
+                "headline_count": 0,
+                "publisher_count": 0,
+                "all_publisher_count": 0,
+                "trusted_publisher_count": 0,
+                "feed_count": 0,
+                "mean_headline_age_hours": 0.0,
+                "publishers": [],
+                "independent_publishers": [],
+                "trusted_publishers": [],
+                "science_areas": ["ai_model_security"],
+                "science_area": "ai_model_security",
+                "reason": (
+                    "Explicit rerender of a current technology story after earlier outputs "
+                    "failed final QA. The topic-specific storyboard supplies primary and "
+                    "independent sources; normal research, visual and final readiness gates "
+                    "remain mandatory. Trend score is not calculated for a manual override."
+                ),
+                "model_reason": "Owner-requested rerender; not trend-ranked.",
+                "supporting_headlines": [],
+                "alternatives": [],
+                "trend_window_days": 7,
+                "duplicate_cooldown_days": 21,
+                "selector_version": TOPIC_SELECTOR_VERSION,
+            }
+            print(
+                f"OWNER-REQUESTED TOPIC OVERRIDE: {topic}. "
+                "Trend history is not changed unless final video QA succeeds.",
+                flush=True,
             )
-            if not expected_no_selection:
-                raise
-            _write_no_selection_report(reason)
-            return
+        else:
+            try:
+                topic, headlines, decision = discover_trending_topic(client)
+            except RuntimeError as exc:
+                reason = str(exc)
+                expected_no_selection = (
+                    reason.startswith("No recent science topic met the selection rules")
+                    or reason.startswith("Fewer than two recent science headlines were available")
+                )
+                if not expected_no_selection:
+                    raise
+                _write_no_selection_report(reason)
+                return
     finally:
         if client is not None:
             client.close()
 
-    record_topic_history(
-        TOPIC_HISTORY_FILE,
-        topic,
-        selected_at=datetime.fromisoformat(
-            str(decision["selected_at"]).replace("Z", "+00:00")
-        ),
-        mode="automatic",
-        science_area=decision.get("science_area"),
-    )
+    if not topic_override:
+        record_topic_history(
+            TOPIC_HISTORY_FILE,
+            topic,
+            selected_at=datetime.fromisoformat(
+                str(decision["selected_at"]).replace("Z", "+00:00")
+            ),
+            mode="automatic",
+            science_area=decision.get("science_area"),
+        )
 
     report = {
         "selected_topic": topic,
