@@ -66,8 +66,7 @@ SERVER_ROOM_QUERY_TERMS = {
 }
 SERVER_ROOM_CONTRADICTORY_TAGS = {
     "tower", "towers", "antenna", "antennas", "broadcasting", "radio",
-    "transmission", "telecommunication", "telecommunications", "cityscape",
-    "skyline", "urban", "city", "cellular",
+    "cityscape", "skyline", "urban", "city", "cellular",
 }
 
 
