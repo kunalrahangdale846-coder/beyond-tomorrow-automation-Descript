@@ -2877,8 +2877,9 @@ def _quota_exhaustion_details() -> str:
     if os.environ.get("AI_QUOTA_EXHAUSTED", "").strip().lower() == "true":
         reasons.append(("Earlier render attempt", "confirmed AI daily quota exhaustion"))
     markers = (
-        "daily", "quota", "resource_exhausted", "resource exhausted",
-        "free allocation", "neurons", "account limit", "billing limit",
+        "daily limit", "daily quota", "daily free allocation", "daily allocation",
+        "quota", "resource_exhausted", "resource exhausted", "free allocation",
+        "neurons", "account limit", "billing limit",
     )
     matched = [
         f"{label}: {str(reason)[:220]}"
@@ -6092,7 +6093,6 @@ def _create_piper_voice(scene: dict, scene_no: int) -> Path:
         noise_scale=0.667,
         noise_w_scale=0.8,
         normalize_audio=True,
-        sentence_silence=0.22,
     )
     with wave.open(str(wav_path), "wb") as wav_file:
         voice.synthesize_wav(narration, wav_file, syn_config=config)
@@ -6125,7 +6125,7 @@ def _create_piper_voice(scene: dict, scene_no: int) -> Path:
     add_credit(
         "AI text-to-speech narration", path.name, "Piper TTS offline / en_US-amy-medium",
         "MycroftAI / Piper voice contributors",
-        "Piper Amy medium voice model; CC-BY-SA 4.0 attribution and share-alike conditions apply; verify current model-card terms before publication",
+        "Piper Amy medium model files are published under MIT; the underlying MycroftAI Mimic 3 voice dataset is CC-BY-SA 4.0, with attribution and share-alike conditions. Review both current notices before commercial publication.",
         "https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/amy/medium",
         "Offline medium-quality English neural voice used only when both Cloudflare Aura-2 and Microsoft Edge TTS are unavailable. "
         "One complete scene per synthesis request; normalized and gently compressed. The model card and voice dataset licence "
