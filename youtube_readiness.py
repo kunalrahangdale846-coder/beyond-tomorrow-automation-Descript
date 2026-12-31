@@ -240,7 +240,7 @@ def assess_visual_mix(
         f"{quality_tier.title()}-tier mix: {len(premium_files)} traceable external/AI visual beats across "
         f"{len(premium_scenes)} scenes; {len(premium_motion_files)} source/AI motion clips across "
         f"{len(premium_motion_scenes)} scenes; {len(renderer_files)}/{total_visuals} renderer illustrations; "
-        f"categories={categories}. Required: {required_assets} external/AI visuals across {required_scenes} scenes "
+        f"categories={categories}. Required: {required_assets} beats across {required_scenes} scenes "
         f"and {required_motion_beats} real moving clip(s) across {required_motion_scenes} scene(s)."
     )
     if not renderer_dominance_ok:
