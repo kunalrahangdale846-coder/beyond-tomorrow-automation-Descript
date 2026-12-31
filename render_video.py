@@ -904,6 +904,13 @@ def pixabay_image(
                 continue
             tags = str(item.get("tags", ""))
             page_url = str(item.get("pageURL") or "").strip()
+            if pixabay_query_tags_contradict(query, tags):
+                print(
+                    f"Pixabay image candidate {image_id} rejected: provider tags contradict "
+                    f"the server-room/data-centre query ({tags}).",
+                    flush=True,
+                )
+                continue
             if is_hbm4e_topic(_CURRENT_TOPIC) and not pixabay_hbm_candidate_allowed(
                 query, tags, page_url, kind="image", hbm_topic=True
             ):
