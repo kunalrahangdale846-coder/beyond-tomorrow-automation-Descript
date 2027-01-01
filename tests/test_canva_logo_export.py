@@ -73,6 +73,8 @@ class CanvaLogoExportTests(unittest.TestCase):
             worker_calls = [call for call in session.calls if call[0] != "DOWNLOAD"]
             self.assertEqual([call[0] for call in worker_calls], ["GET", "POST", "GET"])
             self.assertEqual(worker_calls[1][2]["json"]["format"]["export_quality"], "regular")
+            self.assertEqual(worker_calls[1][2]["json"]["format"]["pages"], [1])
+            self.assertNotIn("pages", worker_calls[1][2]["json"])
 
     def test_rejects_download_url_outside_canva_domain(self):
         with self.assertRaisesRegex(RuntimeError, "outside the trusted"):
