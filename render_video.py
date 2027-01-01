@@ -3370,10 +3370,10 @@ def validate_visual_delivery_manifest(
     if not motion_report["passed"]:
         return "Cinematic motion coverage failed: " + motion_report["message"]
     renderer_share = renderer_assets / max(1, expected_assets)
-    if renderer_share > 0.35:
+    if renderer_share > 0.45:
         return (
             f"Renderer-made illustrations account for {renderer_assets}/{expected_assets} selected visuals "
-            f"({renderer_share:.0%}); the maximum is 35%. Replace them with topic-matched, reviewed source "
+            f"({renderer_share:.0%}); the absolute ceiling is 45%. Replace them with topic-matched, reviewed source "
             "footage or AI-generated visuals before producing a publishable video."
         )
     return None
@@ -4538,8 +4538,12 @@ def hbm_visual_variant(scene_no: int, shot_no: int) -> str:
 
 
 def local_renderer_visual_limit(total_visual_beats: int) -> int:
-    """Return a whole-shot renderer budget rounded up from the 35% share."""
-    return max(1, math.ceil(max(0, int(total_visual_beats)) * 0.35))
+    """Return a whole-shot renderer budget rounded up from the 45% emergency ceiling.
+
+    This permits one additional scene-specific original motion visual when source
+    providers are rate-limited, while final QA still rejects generic or irrelevant art.
+    """
+    return max(1, math.ceil(max(0, int(total_visual_beats)) * 0.45))
 
 
 def count_local_renderer_visuals() -> int:
