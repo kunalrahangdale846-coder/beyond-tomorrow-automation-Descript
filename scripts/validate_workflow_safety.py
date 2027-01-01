@@ -22,20 +22,51 @@ def validate() -> list[str]:
         errors.append("Production must not start on push or on a schedule.")
     if "production_approved" not in reusable or "inputs.production_approved == true" not in reusable:
         errors.append("Reusable production renderer must enforce a second approval guard.")
+    canva_job = production.split("  canva-worker-probe:", 1)[1].split("  select-topic:", 1)[0] if "  canva-worker-probe:" in production and "  select-topic:" in production else ""
+    if "needs: select-topic" not in canva_job:
+        errors.append("Canva export preflight must run only after the topic has been selected.")
+    if "continue-on-error: true" in canva_job:
+        errors.append("Canva logo export is a required production preflight and must fail the workflow if unavailable.")
+    if "scripts/export_canva_brand_logo.py" not in canva_job:
+        errors.append("The parent workflow must perform the real Canva export before production research.")
+    if "beyond-tomorrow-canva-logo-${{ github.run_id }}" not in canva_job:
+        errors.append("The preflight job must upload the verified Canva logo artifact for the renderer.")
+    generate_job = production.split("  generate-video:", 1)[1] if "  generate-video:" in production else ""
+    if "needs: [select-topic, canva-worker-probe]" not in generate_job:
+        errors.append("Video generation must depend on both topic selection and successful Canva export preflight.")
+    if "needs.canva-worker-probe.result == 'success'" not in generate_job:
+        errors.append("Video generation must fail closed when Canva export preflight did not pass.")
+    if "exit 1" not in production.split("Report when no qualifying topic is available", 1)[-1].split("  generate-video:", 1)[0]:
+        errors.append("A missing qualifying topic must end the production workflow with a visible failure.")
+    canva_download = reusable.find("Download Canva logo verified before production research")
+    research_step = reusable.find("Research topic and generate script/storyboard")
+    old_export_step = reusable.find("Export the approved Beyond Tomorrow logo from Canva")
+    if canva_download < 0 or research_step < 0 or canva_download > research_step:
+        errors.append("The verified Canva logo artifact must be downloaded before Gemini research/script generation.")
+    if old_export_step >= 0:
+        errors.append("The reusable render job must not rotate Canva tokens a second time; export belongs in the parent preflight job.")
     # An approved production run should use the quality tools the user has authorized
     # by default, while each provider remains bounded in generate_script.yml.
-    ai_inputs = (
-        "allow_gemini_api", "enable_gemini_visual_review", "enable_cloudflare_tts",
-        "allow_nano_banana", "enable_cloudflare_flux", "enable_gemini_video",
-    )
+    ai_default_policy = {
+        "allow_gemini_api": True,
+        "enable_gemini_visual_review": True,
+        "enable_cloudflare_tts": True,
+        "allow_nano_banana": False,
+        "enable_cloudflare_flux": True,
+        "enable_gemini_video": False,
+    }
     import re
-    for input_name in ai_inputs:
+    for input_name, expected_default in ai_default_policy.items():
         block = re.search(
             rf"(?ms)^      {input_name}:\n(.*?)(?=^      [a-z_]+:\n|^\npermissions:)",
             production,
         )
-        if not block or not re.search(r"^        default: true$", block.group(1), re.M):
-            errors.append(f"Approved production input {input_name} must default to enabled.")
+        expected_line = f"        default: {str(expected_default).lower()}"
+        if not block or expected_line not in block.group(1).splitlines():
+            errors.append(
+                f"Production input {input_name} must default to {str(expected_default).lower()} "
+                "under the free-first budget policy."
+            )
     if "GEMINI_VISION_MAX_PER_RUN: ${{ inputs.enable_gemini_visual_review" not in reusable:
         errors.append("Gemini visual review must remain linked to its bounded production input.")
     if "CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: ${{ inputs.enable_cloudflare_tts && '7' || '0' }}" not in reusable:
