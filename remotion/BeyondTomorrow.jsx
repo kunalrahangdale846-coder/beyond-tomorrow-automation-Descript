@@ -111,7 +111,7 @@ const Caption = ({cue, frame}) => {
   );
 };
 
-const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart, title, hook}) => {
+const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart, title, hook, brandLogo}) => {
   const frame = useCurrentFrame();
   const openingOpacity = Math.min(
     interpolate(frame, [0, 12], [0, 1], clamp),
@@ -131,12 +131,21 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
         background: "linear-gradient(180deg, rgba(3,7,18,.38) 0%, rgba(3,7,18,.10) 18%, rgba(3,7,18,0) 42%, rgba(3,7,18,.02) 70%, rgba(3,7,18,.34) 100%)",
       }}/>
       {first && <div style={{
-        position: "absolute", top: 66, left: 72,
-        color: "rgba(236,246,255,.94)", fontFamily: "Arial, sans-serif",
-        fontSize: 20, fontWeight: 800, letterSpacing: 2.8,
+        position: "absolute", top: 62, left: 72,
+        display: "flex", alignItems: "center", gap: 12,
+        color: "rgba(236,246,255,.96)", fontFamily: "Arial, sans-serif",
+        fontSize: 19, fontWeight: 800, letterSpacing: 2.6,
         textShadow: "0 2px 12px rgba(0,0,0,.8)",
       }}>
-        BEYOND TOMORROW
+        {brandLogo && <Img
+          src={staticFile(brandLogo)}
+          style={{
+            width: 44, height: 44, objectFit: "contain",
+            borderRadius: 8, backgroundColor: "rgba(255,255,255,.96)",
+            padding: 2, boxSizing: "border-box",
+          }}
+        />}
+        <span>BEYOND TOMORROW</span>
       </div>}
       <div style={{
         position: "absolute", top: 112, left: 72, right: 72, height: 2,
@@ -187,7 +196,7 @@ const SceneOverlay = ({scene, sceneIndex, totalScenes, totalFrames, globalStart,
   );
 };
 
-const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, globalStart}) => {
+const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, globalStart, brandLogo}) => {
   const duration = scene.duration_in_frames;
   const split = Math.max(1, Math.floor(duration / 2));
   const fade = Math.min(18, Math.max(1, Math.floor(duration / 5)));
@@ -206,7 +215,7 @@ const SceneTimeline = ({scene, sceneIndex, scenes, title, hook, totalFrames, glo
           motionDirection={-direction}/>
       </Sequence>
       <SceneOverlay scene={scene} sceneIndex={sceneIndex} totalScenes={scenes.length}
-        totalFrames={totalFrames} globalStart={globalStart} title={title} hook={hook}/>
+        totalFrames={totalFrames} globalStart={globalStart} title={title} hook={hook} brandLogo={brandLogo}/>
     </AbsoluteFill>
   );
 };
@@ -225,7 +234,7 @@ const MusicBed = ({music, targetVolume = 0.085}) => {
   return <Audio src={staticFile(music)} volume={Math.min(fadeIn, fadeOut)} loop/>;
 };
 
-export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) => {
+export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music, brandLogo}) => {
   if (!Array.isArray(scenes) || scenes.length === 0) {
     return <AbsoluteFill style={{backgroundColor: navy}}/>;
   }
@@ -242,7 +251,7 @@ export const BeyondTomorrow = ({title, hook, durationInFrames, scenes, music}) =
           <Audio src={staticFile(scene.voice)} volume={1}/>
           {scene.sfx && <Audio src={staticFile(scene.sfx)} volume={0.16}/>}
           <SceneTimeline scene={scene} sceneIndex={index} scenes={scenes}
-            title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]}/>
+            title={title} hook={hook} totalFrames={durationInFrames} globalStart={starts[index]} brandLogo={brandLogo}/>
         </Sequence>
       ))}
       {music && <MusicBed music={music}/>} 
