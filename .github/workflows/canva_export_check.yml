@@ -7,7 +7,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: beyond-tomorrow-canva-export-check
+  # Share the production lock: both workflows rotate the same Canva refresh token.
+  group: beyond-tomorrow-approved-production-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
