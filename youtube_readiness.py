@@ -455,6 +455,7 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     required = [
         "beyond_tomorrow_short.mp4", "script.json", "video_metadata.json",
         "asset_credits.json", "asset_credits.txt", "thumbnail.jpg",
+        "canva_beyond_tomorrow_logo.png", "canva_logo_export_report.json",
         "visual_contact_sheet.jpg", "visual_coverage_report.json", "visual_sourcing_preflight.json",
         "visual_diversity_report.json", "visual_semantic_qa_report.json",
         "remotion_timeline.json",
@@ -637,12 +638,40 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
         brand_profile = json.loads(Path("branding/canva_brand_reference.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         pass
+    logo_export_report = _load_json(output_dir / "canva_logo_export_report.json", errors)
+    canva_logo_path = output_dir / "canva_beyond_tomorrow_logo.png"
+    canva_logo_image_ok = False
+    try:
+        with Image.open(canva_logo_path) as logo_image:
+            logo_image.verify()
+        with Image.open(canva_logo_path) as logo_image:
+            canva_logo_image_ok = (
+                logo_image.format == "PNG"
+                and logo_image.width >= 80
+                and logo_image.height >= 80
+            )
+    except (OSError, ValueError):
+        canva_logo_image_ok = False
+    canva_logo_export_ok = (
+        logo_export_report.get("success") is True
+        and logo_export_report.get("design_id") == brand_profile.get("reference_design", {}).get("design_id")
+        and canva_logo_image_ok
+    )
+    record(
+        "canva_logo_export_from_approved_brand_design",
+        canva_logo_export_ok,
+        "The exact logo tile was exported from the configured Canva design and is available to the thumbnail renderer."
+        if canva_logo_export_ok else
+        "The Canva export report or extracted logo image is missing or invalid.",
+    )
     canva_config = {
         "brand_kit_id": brand_profile.get("brand_kit_id"),
-        "thumbnail_renderer": "local Pillow renderer using stored Beyond Tomorrow palette",
-        "canva_design_export_integrated": False,
+        "thumbnail_renderer": "local Pillow renderer using the Canva palette and logo exported on this run",
+        "canva_export_api_used_for_logo": canva_logo_export_ok,
+        "canva_dynamic_design_or_autofill_integrated": False,
         "exact_logo_bundled_in_repository": bool(brand_profile.get("logo_available_in_repository", False)),
-        "note": "Canva OAuth is reachable, but the current Worker has no confirmed design/export API route. The thumbnail is not rendered/exported by Canva.",
+        "logo_export_report": logo_export_report,
+        "note": "The workflow exports the user's exact logo tile from the approved Canva reference design. GitHub creates the topic-specific thumbnail locally; it does not change the fixed Canva reference design or use Autofill.",
     }
 
     failed = [item["name"] for item in checks if not item["passed"]]
