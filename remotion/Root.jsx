@@ -15,6 +15,7 @@ export const RemotionRoot = () => (
       durationInFrames: 1,
       scenes: [],
       music: "",
+      brandLogo: "",
     }}
     calculateMetadata={({props}) => ({
       durationInFrames: Math.max(1, Number(props.durationInFrames || 1)),
