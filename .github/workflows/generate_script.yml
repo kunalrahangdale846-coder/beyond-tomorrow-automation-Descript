@@ -184,7 +184,7 @@ jobs:
           CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
           AI_QUOTA_EXHAUSTED: 'false'
         run: |
-          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py scripts/export_canva_brand_logo.py
+          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py scripts/export_canva_brand_logo.py scripts/write_canva_brand_handoff.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
