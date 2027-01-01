@@ -69,8 +69,7 @@ jobs:
 
   canva-worker-probe:
     name: Preflight Canva connection and export brand logo
-    needs: select-topic
-    if: ${{ inputs.approve_production == true && needs.select-topic.result == 'success' && needs.select-topic.outputs.topic != '' }}
+    if: ${{ inputs.approve_production == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -132,7 +131,8 @@ jobs:
 
   select-topic:
     name: Select an evidence-backed trending topic
-    if: ${{ inputs.approve_production == true }}
+    needs: canva-worker-probe
+    if: ${{ inputs.approve_production == true && needs.canva-worker-probe.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     outputs:
@@ -187,8 +187,8 @@ jobs:
 
   generate-video:
     name: Generate and QA one explicitly approved production video
-    needs: [select-topic, canva-worker-probe]
-    if: ${{ inputs.approve_production == true && needs.select-topic.result == 'success' && needs.select-topic.outputs.topic != '' && needs.canva-worker-probe.result == 'success' }}
+    needs: [canva-worker-probe, select-topic]
+    if: ${{ inputs.approve_production == true && needs.canva-worker-probe.result == 'success' && needs.select-topic.result == 'success' && needs.select-topic.outputs.topic != '' }}
     uses: ./.github/workflows/generate_script.yml
     with:
       topic: ${{ needs.select-topic.outputs.topic }}
