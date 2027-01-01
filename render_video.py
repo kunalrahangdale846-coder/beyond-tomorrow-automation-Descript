@@ -2109,7 +2109,7 @@ def visual_query_variants(shot: dict) -> list[str]:
         # detail, the other a wide human/workstation composition, not two typing close-ups.
         if any(term in raw_lower for term in ("close up", "typing", "hands")):
             candidates = [
-                "software engineer side profile at dual monitors",
+                "software engineer side profile dual monitors",
                 "wide software developer workstation multiple screens",
                 clean,
             ]
