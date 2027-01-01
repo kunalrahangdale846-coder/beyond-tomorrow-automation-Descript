@@ -158,10 +158,10 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
         self.assertEqual(wide[0], "software engineer side profile dual monitors")
         self.assertNotEqual(detail[0], wide[0])
 
-    def test_ai_security_motion_visual_obeys_shared_35_percent_cap(self) -> None:
+    def test_ai_security_motion_visual_obeys_shared_45_percent_emergency_cap(self) -> None:
         credits = [
             {"source": "Beyond Tomorrow renderer", "type": "Original explanatory science diagram"}
-            for _ in range(5)
+            for _ in range(7)
         ]
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
