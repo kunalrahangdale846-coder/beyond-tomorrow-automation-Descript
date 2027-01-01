@@ -8,6 +8,7 @@ from youtube_readiness import (
     assess_thumbnail_quality,
     assess_visual_mix,
     assess_still_asset_quality,
+    assess_narration_track_integrity,
     validate_script_structure,
 )
 
@@ -33,6 +34,53 @@ def make_script():
             },
         ]
     }
+
+
+class NarrationTrackIntegrityTests(unittest.TestCase):
+    def _build_track(self, root):
+        assets = root / "assets"
+        assets.mkdir(parents=True, exist_ok=True)
+        track = assets / "voice_01.mp3"
+        track.write_bytes(b"complete-scene-audio" * 100)
+        scenes = [{"narration": "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty."}]
+        timeline = [{"voice": "assets/voice_01.mp3"}]
+        return track, scenes, timeline
+
+    def test_complete_scene_track_with_plausible_duration_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, scenes, timeline = self._build_track(root)
+            with unittest.mock.patch("youtube_readiness._probe_audio_duration", return_value=8.0):
+                passed, report = assess_narration_track_integrity(scenes, timeline, root)
+        self.assertTrue(passed, report["detail"])
+        self.assertEqual(report["checked_tracks"], 1)
+
+    def test_short_fragment_for_long_narration_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, scenes, timeline = self._build_track(root)
+            with unittest.mock.patch("youtube_readiness._probe_audio_duration", return_value=1.5):
+                passed, report = assess_narration_track_integrity(scenes, timeline, root)
+        self.assertFalse(passed)
+        self.assertIn("Possible truncated", report["detail"])
+
+    def test_missing_scene_voice_track_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes = [{"narration": "A complete sentence with enough spoken words."}]
+            timeline = [{"voice": "assets/voice_01.mp3"}]
+            passed, report = assess_narration_track_integrity(scenes, timeline, root)
+        self.assertFalse(passed)
+        self.assertIn("missing or undersized", report["detail"])
+
+    def test_voice_track_path_traversal_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scenes = [{"narration": "A complete sentence with enough spoken words."}]
+            timeline = [{"voice": "assets/../../outside.mp3"}]
+            passed, report = assess_narration_track_integrity(scenes, timeline, root)
+        self.assertFalse(passed)
+        self.assertIn("unsafe voice-track path", report["detail"])
 
 
 class RendererVisualBudgetTests(unittest.TestCase):
