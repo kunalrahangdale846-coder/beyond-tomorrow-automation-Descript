@@ -3,6 +3,7 @@ import unittest
 
 from visual_semantic_qa import (
     commons_hbm_metadata_allowed,
+    pixabay_asset_metadata_contradicts,
     pixabay_hbm_candidate_allowed,
     pixabay_semiconductor_context_candidate_allowed,
     validate_visual_semantic_delivery,
@@ -393,6 +394,74 @@ class VisualSemanticQATests(unittest.TestCase):
         report=validate_visual_semantic_delivery(timeline,credits,topic="HBM4E memory")
         self.assertTrue(report["passed"], report["errors"])
         self.assertEqual(report["checked_pixabay_assets"],2)
+
+
+    def test_green_screen_stock_video_is_rejected_for_documentary_use(self):
+        self.assertTrue(pixabay_asset_metadata_contradicts(
+            "cybersecurity analysts monitoring network dashboard",
+            "surveillance, control room, security, green-screen, chroma-key, monitor",
+            "https://pixabay.com/videos/id-99048/",
+            kind="video",
+        ))
+        self.assertFalse(pixabay_asset_metadata_contradicts(
+            "green screen chroma key tutorial",
+            "green-screen, chroma-key, monitor",
+            "https://pixabay.com/videos/id-99049/",
+            kind="video",
+        ))
+
+    def test_smart_home_stock_image_is_rejected_for_enterprise_incident_response(self):
+        self.assertTrue(pixabay_asset_metadata_contradicts(
+            "incident response team monitoring network security screens",
+            "smart home, house, wifi, wireless, network, security, monitoring",
+            "https://pixabay.com/photos/smart-home-house-3317438/",
+            kind="image",
+        ))
+        self.assertFalse(pixabay_asset_metadata_contradicts(
+            "employee access badge reader office security",
+            "door, lock, access control, credential, security",
+            "https://pixabay.com/photos/door-lock-security-4905021/",
+            kind="image",
+        ))
+
+    def test_final_semantic_qa_rejects_green_screen_clip_even_when_tags_overlap(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [shot(
+                "green-screen.mp4",
+                "cybersecurity analysts monitoring network security dashboard",
+            )],
+        }]
+        credits = [credit(
+            "green-screen.mp4", "creator",
+            "https://pixabay.com/videos/id-99048/",
+            "surveillance, control room, security, green-screen, chroma-key, monitor",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="Google Gemini code security incident",
+        )
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("green-screen/chroma-key" in error for error in report["errors"]))
+
+    def test_final_semantic_qa_rejects_smart_home_still_for_incident_response(self):
+        timeline = [{
+            "scene_no": 1,
+            "shots": [shot(
+                "smart-home.jpg",
+                "incident response team monitoring network security screens",
+            )],
+        }]
+        credits = [credit(
+            "smart-home.jpg", "creator",
+            "https://pixabay.com/photos/smart-home-house-3317438/",
+            "smart home, house, wifi, wireless, network, security, monitoring",
+            kind="image",
+        )]
+        report = validate_visual_semantic_delivery(
+            timeline, credits, topic="Google Gemini code security incident",
+        )
+        self.assertFalse(report["passed"])
+        self.assertTrue(any("unrelated residential image" in error for error in report["errors"]))
 
 
 if __name__=="__main__":
