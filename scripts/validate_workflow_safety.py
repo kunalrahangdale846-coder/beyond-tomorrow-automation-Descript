@@ -58,6 +58,9 @@ def validate() -> list[str]:
         errors.append("A manual Canva export smoke workflow must exist without triggering a production render.")
     if "push:" in canva_smoke or "schedule:" in canva_smoke:
         errors.append("Canva export smoke checks must be manual and must not run on every push or schedule.")
+    shared_canva_lock = "beyond-tomorrow-approved-production-${{ github.repository }}"
+    if shared_canva_lock not in canva_smoke or shared_canva_lock not in production:
+        errors.append("Canva export and production must share one concurrency lock to protect rotating refresh tokens.")
     if "publish-approved-video:" in reusable:
         errors.append("Rendering must not upload to YouTube automatically.")
     if "push:" not in ci or "pull_request:" not in ci or "GEMINI_API_KEY: ''" not in ci:
