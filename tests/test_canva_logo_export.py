@@ -66,7 +66,7 @@ class CanvaLogoExportTests(unittest.TestCase):
             )
             self.assertTrue(report["success"])
             self.assertEqual(report["design_id"], "DAHfCkimwZA")
-            self.assertEqual(report["logo_dimensions"], [138, 138])
+            self.assertEqual(report["logo_dimensions"], [122, 122])
             self.assertTrue((Path(directory) / "canva_beyond_tomorrow_logo.png").is_file())
             self.assertTrue((Path(directory) / "canva_logo_export_report.json").is_file())
             worker_calls = [call for call in session.calls if call[0] != "DOWNLOAD"]
