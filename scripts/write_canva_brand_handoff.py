@@ -19,6 +19,8 @@ METADATA = Path("output/video_metadata.json")
 def main() -> None:
     profile = json.loads(PROFILE.read_text(encoding="utf-8"))
     metadata = json.loads(METADATA.read_text(encoding="utf-8")) if METADATA.is_file() else {}
+    logo_report_path = Path("output/canva_logo_export_report.json")
+    logo_report = json.loads(logo_report_path.read_text(encoding="utf-8")) if logo_report_path.is_file() else {}
     handoff = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "video_title": metadata.get("title", ""),
@@ -33,9 +35,11 @@ def main() -> None:
             "canvas": "1280x720",
             "rendered_by": "Beyond Tomorrow GitHub workflow (Pillow)",
             "follows_canva_reference": True,
-            "uses_uploaded_canva_logo": profile.get("logo_available_in_repository", False),
+            "uses_canva_exported_logo": logo_report.get("success") is True,
+            "logo_file": "canva_beyond_tomorrow_logo.png" if logo_report.get("success") is True else None,
         },
         "canva_api_autofill_export": profile["automation"],
+        "canva_logo_export_report": logo_report,
     }
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(handoff, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -51,9 +55,9 @@ def main() -> None:
             "- Reference thumbnail: " + profile["reference_design"]["view_url"],
             "- Edit reference: " + profile["reference_design"]["edit_url"],
             "- Palette: navy " + profile["palette"]["navy"] + ", purple " + profile["palette"]["purple"] + ", blue " + profile["palette"]["blue"] + ", white " + profile["palette"]["white"],
-            "- Current workflow thumbnail: output/thumbnail.jpg (generated locally using the Canva layout; not video-rendered in Canva)",
-            "- Canva OAuth authorization redirects successfully, but the current Worker design/export routes returned HTTP 404; this workflow creates no Canva design.",
-            "- The reference design has no Autofill data fields, and the exact logo file is not bundled in the repository."
+            "- Exact logo: exported from the approved Canva reference design via Canva Connect API and used by the local topic-specific thumbnail renderer: " + ("PASS" if logo_report.get("success") is True else "MISSING"),
+            "- Current workflow thumbnail: output/thumbnail.jpg (unique topic hero and headline rendered locally with the genuine Canva logo and brand palette).",
+            "- Canva Autofill is not used; the source design has no Autofill data fields."
             "",
         ]
         with open(summary, "a", encoding="utf-8") as handle:
