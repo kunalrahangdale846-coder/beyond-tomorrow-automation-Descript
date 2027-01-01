@@ -25,6 +25,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from visual_semantic_qa import (
+    pixabay_asset_metadata_contradicts,
     pixabay_hbm_candidate_allowed,
     pixabay_query_tags_contradict,
     pixabay_semiconductor_context_candidate_allowed,
@@ -718,6 +719,12 @@ def pixabay_video(
                 continue
             tags = str(item.get("tags") or "").strip()
             page_url = str(item.get("pageURL") or f"https://pixabay.com/videos/id-{video_id}/").strip()
+            if pixabay_asset_metadata_contradicts(query, tags, page_url, kind="video"):
+                print(
+                    f"Pixabay video candidate {video_id} rejected: green-screen/chroma-key footage is not finished B-roll.",
+                    flush=True,
+                )
+                continue
             if pixabay_query_tags_contradict(query, tags):
                 print(
                     f"Pixabay video candidate {video_id} rejected: provider tags contradict "
@@ -912,6 +919,12 @@ def pixabay_image(
                 continue
             tags = str(item.get("tags", ""))
             page_url = str(item.get("pageURL") or "").strip()
+            if pixabay_asset_metadata_contradicts(query, tags, page_url, kind="image"):
+                print(
+                    f"Pixabay image candidate {image_id} rejected: item title conflicts with the requested enterprise security scene.",
+                    flush=True,
+                )
+                continue
             if pixabay_query_tags_contradict(query, tags):
                 print(
                     f"Pixabay image candidate {image_id} rejected: provider tags contradict "
@@ -2089,6 +2102,23 @@ def visual_query_variants(shot: dict) -> list[str]:
                 "cloud security infrastructure network protection",
                 "cybersecurity operations center analysts",
             ])
+    if is_gemini_model_code_theft_topic() and any(
+        term in raw_lower for term in ("code", "developer", "programmer", "software", "terminal")
+    ):
+        # Deliberately separate the two code-story beats: one is a monitor/code
+        # detail, the other a wide human/workstation composition, not two typing close-ups.
+        if any(term in raw_lower for term in ("close up", "typing", "hands")):
+            candidates = [
+                "software engineer side profile at dual monitors",
+                "wide software developer workstation multiple screens",
+                clean,
+            ]
+        else:
+            candidates = [
+                "macro source code editor on computer monitor",
+                "close up abstract programming code on display",
+                clean,
+            ]
     if (
         any(term in raw_lower for term in (
             "gravitational", "lensing", "photon", "starlight",
@@ -5158,6 +5188,12 @@ def gemini_security_visual_variant(shot: dict[str, Any]) -> str:
             "narration", "caption",
         )).lower()
 
+    if any(term in description for term in ("biometric", "facial recognition", "face scan")):
+        return "biometric_identity"
+    if any(term in description for term in ("multifactor", "multi-factor", "two factor", "two-factor", "authenticator app")):
+        return "credential_login"
+    if "keycard" in description and "server room" in description:
+        return "secure_server_entry"
     if any(term in description for term in (
         "badge", "keycard", "credential", "access", "login", "entry", "swipe",
         "authentication", "security key",
@@ -5218,6 +5254,9 @@ def create_gemini_security_motion_visual(
     variant = gemini_security_visual_variant(shot)
     accent_sets = {
         "access_control": ((80, 214, 231), (113, 162, 255), (107, 224, 186)),
+        "credential_login": ((255, 188, 94), (94, 184, 255), (107, 224, 186)),
+        "biometric_identity": ((177, 133, 255), (88, 205, 235), (255, 190, 112)),
+        "secure_server_entry": ((87, 205, 255), (113, 162, 255), (255, 188, 94)),
         "code_workstation": ((87, 194, 255), (168, 135, 255), (99, 225, 194)),
         "digital_forensics": ((104, 203, 242), (157, 166, 255), (255, 199, 120)),
         "security_operations": ((81, 221, 201), (117, 159, 255), (255, 194, 111)),
@@ -5254,6 +5293,60 @@ def create_gemini_security_motion_visual(
         for i in range(6):
             yy = 470 + i * 44
             bg.line((300, yy, 625, yy), fill=(19, 51, 79), width=2)
+    elif variant == "credential_login":
+        # A laptop plus a separate authenticator device; clearly different
+        # from a door/card-reader graphic and contains no real credentials.
+        bg.rounded_rectangle((100, 470, 820, 1120), radius=34,
+                             fill=(5, 19, 36), outline=primary, width=7)
+        bg.rounded_rectangle((145, 520, 775, 1030), radius=20,
+                             fill=(7, 31, 55), outline=(42, 91, 132), width=3)
+        for row in range(5):
+            yy = 610 + row * 58
+            bg.rounded_rectangle((205, yy, 690 - row * 18, yy + 12), radius=5,
+                                 fill=(primary, secondary, green)[row % 3])
+        bg.polygon([(65, 1145), (855, 1145), (970, 1285), (0, 1285)],
+                   fill=(10, 30, 50), outline=secondary)
+        bg.rounded_rectangle((700, 850, 985, 1390), radius=42,
+                             fill=(7, 24, 43), outline=green, width=7)
+        bg.ellipse((785, 930, 900, 1045), outline=primary, width=7)
+        for dot in range(6):
+            x = 770 + (dot % 3) * 52
+            y = 1110 + (dot // 3) * 48
+            bg.ellipse((x, y, x + 18, y + 18), fill=secondary)
+    elif variant == "biometric_identity":
+        # Abstract identity-verification portrait scan; not a real person's face.
+        bg.ellipse((180, 300, 900, 1580), fill=(6, 22, 40), outline=primary, width=7)
+        bg.ellipse((330, 450, 750, 1170), fill=(9, 34, 57), outline=secondary, width=5)
+        bg.arc((405, 520, 675, 940), 190, 350, fill=green, width=12)
+        bg.arc((405, 760, 675, 1110), 20, 160, fill=primary, width=10)
+        bg.line((470, 760, 470, 800), fill=(215, 235, 250), width=8)
+        bg.line((610, 760, 610, 800), fill=(215, 235, 250), width=8)
+        for radius in (235, 290, 345):
+            bg.arc((540-radius, 800-radius, 540+radius, 800+radius),
+                   205, 335, fill=(40, 100, 150), width=5)
+        for x, y in ((390, 650), (690, 650), (430, 1010), (650, 1010)):
+            bg.ellipse((x-12, y-12, x+12, y+12), fill=green)
+        bg.rounded_rectangle((300, 1450, 780, 1530), radius=24,
+                             fill=(7, 28, 49), outline=secondary, width=4)
+    elif variant == "secure_server_entry":
+        # Secure-room corridor perspective with a server rack and a badge point.
+        bg.polygon([(80, 330), (430, 520), (430, 1660), (80, 1510)],
+                   fill=(7, 23, 42), outline=primary)
+        bg.polygon([(1000, 330), (650, 520), (650, 1660), (1000, 1510)],
+                   fill=(6, 19, 36), outline=secondary)
+        bg.polygon([(430, 520), (650, 520), (650, 1660), (430, 1660)],
+                   fill=(8, 30, 51), outline=(44, 94, 135))
+        for row in range(6):
+            yy = 600 + row * 160
+            bg.rounded_rectangle((460, yy, 620, yy + 105), radius=10,
+                                 fill=(5, 19, 35), outline=primary, width=3)
+            for led in range(4):
+                bg.ellipse((480 + led * 32, yy + 28, 492 + led * 32, yy + 40),
+                           fill=(green, secondary, primary, green)[led])
+        bg.rounded_rectangle((700, 850, 820, 1120), radius=20,
+                             fill=(7, 35, 56), outline=green, width=6)
+        bg.ellipse((745, 915, 775, 945), fill=primary)
+        bg.line((760, 990, 760, 1060), fill=secondary, width=8)
     elif variant == "code_workstation":
         # Abstract developer workstation: unreadable code-like strokes, not
         # Google's source code or an actual product interface.
