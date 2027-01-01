@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -50,7 +51,7 @@ class NarrationTrackIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             _, scenes, timeline = self._build_track(root)
-            with unittest.mock.patch("youtube_readiness._probe_audio_duration", return_value=8.0):
+            with patch("youtube_readiness._probe_audio_duration", return_value=8.0):
                 passed, report = assess_narration_track_integrity(scenes, timeline, root)
         self.assertTrue(passed, report["detail"])
         self.assertEqual(report["checked_tracks"], 1)
@@ -59,7 +60,7 @@ class NarrationTrackIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             _, scenes, timeline = self._build_track(root)
-            with unittest.mock.patch("youtube_readiness._probe_audio_duration", return_value=1.5):
+            with patch("youtube_readiness._probe_audio_duration", return_value=1.5):
                 passed, report = assess_narration_track_integrity(scenes, timeline, root)
         self.assertFalse(passed)
         self.assertIn("Possible truncated", report["detail"])
