@@ -31,7 +31,7 @@ on:
       allow_nano_banana:
         required: false
         type: boolean
-        default: true
+        default: false
       enable_cloudflare_flux:
         required: false
         type: boolean
@@ -39,7 +39,7 @@ on:
       enable_gemini_video:
         required: false
         type: boolean
-        default: true
+        default: false
 permissions:
   actions: read
   contents: read
