@@ -26,7 +26,7 @@ class GeminiSecurityVisualVariantTests(unittest.TestCase):
             "visual_prompt": "Show a person using a security badge reader at a secure room.",
             "narration": "The investigation continues.",
         }
-        self.assertEqual(render_video.gemini_security_visual_variant(shot), "access_control")
+        self.assertEqual(render_video.gemini_security_visual_variant(shot), "secure_server_entry")
 
     def test_server_network_search_selects_distinct_network_topology_visual(self) -> None:
         shot = {
