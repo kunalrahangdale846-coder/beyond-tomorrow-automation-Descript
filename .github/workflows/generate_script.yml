@@ -153,6 +153,28 @@ jobs:
           name: beyond-tomorrow-topic-selection-${{ github.run_id }}
           path: output/topic-selection
 
+      - name: Download Canva logo verified before production research
+        if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@v7
+        with:
+          name: beyond-tomorrow-canva-logo-${{ github.run_id }}
+          path: output
+
+      - name: Validate preflight Canva logo artifact
+        if: github.event_name != 'pull_request'
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          report = json.loads(Path("output/canva_logo_export_report.json").read_text(encoding="utf-8"))
+          if report.get("success") is not True or report.get("design_id") != "DAHfCkimwZA":
+              raise SystemExit("Canva preflight artifact is not the approved Beyond Tomorrow logo export.")
+          with Image.open("output/canva_beyond_tomorrow_logo.png") as image:
+              image.verify()
+          print("Preflight Canva logo artifact verified; no second OAuth token rotation is needed.")
+          PY
+
       - name: Restore recent topic history
         if: github.event_name != 'pull_request'
         uses: actions/cache/restore@v6
@@ -311,15 +333,6 @@ jobs:
           SCRIPT_MODEL: gemini-3.5-flash-lite
           TOPIC_SELECTION_FILE: output/topic-selection/topic_selection.json
         run: python -u main.py
-
-      - name: Export the approved Beyond Tomorrow logo from Canva
-        if: github.event_name != 'pull_request'
-        timeout-minutes: 4
-        env:
-          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
-          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
-          CANVA_LOGO_OUTPUT_DIR: output
-        run: python -u scripts/export_canva_brand_logo.py
 
       - name: Render source-led Short with adaptive duration
         if: github.event_name != 'pull_request'
