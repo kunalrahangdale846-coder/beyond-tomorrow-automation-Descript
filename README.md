@@ -39,7 +39,7 @@ The voice speaker can be changed through `CLOUDFLARE_TTS_SPEAKER`. Review the ac
 
 ## Automated trending-topic selection
 
-The **Beyond Tomorrow - Approved Production Pipeline** is currently a manual `workflow_dispatch` entry point; no daily schedule is enabled yet. In one GitHub Actions run, it selects an evidence-backed topic, performs the actual Canva logo export preflight, uploads the topic/evidence and logo handoffs as internal artifacts, and calls the reusable production job only when both preflights succeed. The production job then researches the topic, writes the script/storyboard, creates narration, renders the MP4 and runs release QA. If no topic qualifies or Canva export fails, the run stops before the main research/script, narration and render stages. It never uploads or publishes to YouTube.
+The **Beyond Tomorrow - Approved Production Pipeline** is currently a manual `workflow_dispatch` entry point; no daily schedule is enabled yet. In one GitHub Actions run, it first performs the actual Canva logo export preflight, then selects an evidence-backed topic, uploads the topic/evidence and logo handoffs as internal artifacts, and calls the reusable production job only when both stages succeed. The production job then researches the topic, writes the script/storyboard, creates narration, renders the MP4 and runs release QA. If Canva export fails, no Gemini topic-selection or research/script calls start. If no topic qualifies, the run stops before the main research/script, narration and render stages. It never uploads or publishes to YouTube.
 
 The selector (and downstream video handoff):
 - Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, and supplements them with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds.
@@ -95,7 +95,7 @@ The production artifact now includes `youtube_readiness_report.json`. In additio
 3. Choose **Run workflow** and set `approve_production` to true. Leave the topic blank for evidence-backed automatic selection.
 4. Keep `allow_gemini_api`, `enable_gemini_visual_review`, `enable_cloudflare_tts` and `enable_cloudflare_flux` enabled for the normal bounded quality path, subject to the API account's billing tier and quotas.
 5. Leave `allow_nano_banana` and `enable_gemini_video` false for the free-first smoke test; those two Gemini media-generation options may incur separate API charges.
-6. The pipeline selects a topic, exports the Canva logo first, then renders and uploads a review artifact. If the topic or Canva preflight fails, the video stage does not start.
+6. The pipeline exports the Canva logo first, selects an evidence-backed topic, then renders and uploads a review artifact. If the topic or Canva preflight fails, the video stage does not start.
 
 Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests. A successful production run creates the **beyond-tomorrow-review-RUN_ID** artifact containing the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
 
