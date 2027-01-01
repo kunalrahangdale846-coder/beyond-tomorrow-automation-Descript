@@ -110,6 +110,29 @@ def export_canva_logo(
     )
     if not isinstance(formats, dict):
         raise RuntimeError("Canva export-format discovery returned an invalid response.")
+    available_formats = formats.get("formats")
+    if not isinstance(available_formats, dict):
+        # Accept the original Worker wrapper field while preferring Canva's
+        # documented Connect API response shape: {"formats": {"png": ...}}.
+        available_formats = formats.get("export_formats")
+    png_options = (
+        available_formats.get("png")
+        if isinstance(available_formats, dict)
+        else None
+    )
+    if png_options is None and isinstance(available_formats, list):
+        png_options = next(
+            (
+                item for item in available_formats
+                if isinstance(item, dict) and item.get("type") == "png"
+            ),
+            None,
+        )
+    if not isinstance(png_options, dict):
+        raise RuntimeError("The approved Canva design does not report PNG export support.")
+    page_numbers = png_options.get("page_numbers")
+    if isinstance(page_numbers, list) and page_numbers and 1 not in page_numbers:
+        raise RuntimeError("Canva does not allow the reference design's first page to be exported as PNG.")
 
     created = _worker_request(
         client, base_url, worker_secret, "POST", "/api/export",
