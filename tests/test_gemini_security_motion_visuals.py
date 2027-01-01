@@ -155,7 +155,7 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
                 "search_query": "computer programmer typing code close up",
             })
         self.assertEqual(detail[0], "macro source code editor on computer")
-        self.assertEqual(wide[0], "software engineer side profile at dual monitors")
+        self.assertEqual(wide[0], "software engineer side profile dual monitors")
         self.assertNotEqual(detail[0], wide[0])
 
     def test_ai_security_motion_visual_obeys_shared_35_percent_cap(self) -> None:
