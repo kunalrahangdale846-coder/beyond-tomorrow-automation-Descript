@@ -14,12 +14,12 @@ on:
         type: string
         default: ""
       allow_gemini_api:
-        description: Allow up to 1 Gemini topic-selection request and 2 research/script requests for this approved render.
+        description: Allow up to 1 Gemini topic-selection request and 2 research/script requests. Google API billing may apply if this project is on a paid tier.
         required: true
         type: boolean
         default: true
       enable_gemini_visual_review:
-        description: Allow up to 4 Gemini visual-relevance/quality review calls. Quota errors stop further Gemini calls.
+        description: Allow up to 4 Gemini visual-relevance/quality review calls. Google API billing may apply if this project is on a paid tier.
         required: true
         type: boolean
         default: true
@@ -29,20 +29,20 @@ on:
         type: boolean
         default: true
       allow_nano_banana:
-        description: Allow up to 1 Nano Banana Pro 2K cinematic image when source media cannot provide a suitable hero visual.
+        description: Potentially billable Gemini image generation. Leave false for the free-first smoke test; opt in only if API charges are acceptable.
         required: true
         type: boolean
-        default: true
+        default: false
       enable_cloudflare_flux:
         description: Allow up to 1 Cloudflare FLUX image as a rescue visual when stronger source options fail.
         required: true
         type: boolean
         default: true
       enable_gemini_video:
-        description: Allow up to 1 Gemini-generated short motion clip when a suitable source clip is unavailable.
+        description: Potentially billable Gemini video generation. Leave false for the free-first smoke test; opt in only if API charges are acceptable.
         required: true
         type: boolean
-        default: true
+        default: false
 
 permissions:
   actions: write
@@ -68,14 +68,22 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   canva-worker-probe:
-    name: Inspect Canva OAuth worker configuration
-    if: ${{ inputs.approve_production == true }}
+    name: Preflight Canva connection and export brand logo
+    needs: [select-topic, canva-worker-probe]
+    if: ${{ inputs.approve_production == true && needs.select-topic.result == 'success' && needs.select-topic.outputs.topic != '' && needs.canva-worker-probe.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    continue-on-error: true
+    timeout-minutes: 8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+      - name: Set up Python for Canva export
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Canva export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir Pillow requests
       - name: Probe Canva Worker and Cloudflare deployment
         env:
           CANVA_CLIENT_ID: ${{ secrets.CANVA_CLIENT_ID }}
@@ -85,6 +93,34 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python -u scripts/probe_canva_worker.py
+      - name: Export and validate the approved Canva logo before AI research
+        env:
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+          CANVA_LOGO_OUTPUT_DIR: output
+        run: |
+          set -euo pipefail
+          python -u scripts/export_canva_brand_logo.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from PIL import Image
+          report = json.loads(Path("output/canva_logo_export_report.json").read_text(encoding="utf-8"))
+          assert report.get("success") is True
+          assert report.get("design_id") == "DAHfCkimwZA"
+          with Image.open("output/canva_beyond_tomorrow_logo.png") as image:
+              image.verify()
+          print("Canva logo export preflight: PASS")
+          PY
+      - name: Upload verified Canva logo for production render
+        uses: actions/upload-artifact@v7
+        with:
+          name: beyond-tomorrow-canva-logo-${{ github.run_id }}
+          path: |
+            output/canva_beyond_tomorrow_logo.png
+            output/canva_logo_export_report.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload Canva Worker diagnostic
         if: always()
         uses: actions/upload-artifact@v7
@@ -147,6 +183,7 @@ jobs:
             echo ""
             echo "No science or technology topic met the evidence and freshness requirements. The pipeline stopped before research, visual sourcing, narration and rendering."
           } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   generate-video:
     name: Generate and QA one explicitly approved production video
