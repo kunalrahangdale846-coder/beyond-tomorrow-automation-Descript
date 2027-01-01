@@ -22,6 +22,12 @@ def validate() -> list[str]:
         errors.append("Production must not start on push or on a schedule.")
     if "production_approved" not in reusable or "inputs.production_approved == true" not in reusable:
         errors.append("Reusable production renderer must enforce a second approval guard.")
+    remotion_check = reusable.find("Verify Remotion project bundle and composition before production")
+    research_script = reusable.find("Research topic and generate script/storyboard")
+    if remotion_check < 0 or research_script < 0 or remotion_check > research_script:
+        errors.append("The Remotion bundle/composition must be checked before production research and API calls.")
+    elif "if: github.event_name == 'pull_request'" in reusable[remotion_check:research_script]:
+        errors.append("The Remotion composition preflight must also run for manual production runs.")
     canva_job = production.split("  canva-worker-probe:", 1)[1].split("  select-topic:", 1)[0] if "  canva-worker-probe:" in production and "  select-topic:" in production else ""
     if "needs: select-topic" not in canva_job:
         errors.append("Canva export preflight must run only after the topic has been selected.")
