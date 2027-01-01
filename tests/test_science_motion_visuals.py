@@ -39,8 +39,8 @@ class GeminiSecurityVisualVariantTests(unittest.TestCase):
         )
 
     def test_renderer_visual_limit_rounds_up_to_a_whole_storyboard_beat(self) -> None:
-        self.assertEqual(render_video.local_renderer_visual_limit(14), 5)
-        self.assertEqual(render_video.local_renderer_visual_limit(8), 3)
+        self.assertEqual(render_video.local_renderer_visual_limit(14), 7)
+        self.assertEqual(render_video.local_renderer_visual_limit(8), 4)
 
 
 class DarkMatterLensingFallbackTests(unittest.TestCase):
