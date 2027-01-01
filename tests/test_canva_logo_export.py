@@ -24,14 +24,15 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, png_bytes):
+    def __init__(self, png_bytes, formats_payload=None):
         self.png_bytes = png_bytes
+        self.formats_payload = formats_payload or {"formats": {"png": {"page_numbers": [1]}}}
         self.calls = []
 
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
         if url.endswith("/export-formats"):
-            return FakeResponse({"export_formats": [{"type": "png"}]})
+            return FakeResponse(self.formats_payload)
         if url.endswith("/api/export"):
             return FakeResponse({"job": {"id": "export-job-12345678", "status": "in_progress"}}, status_code=202)
         if "/api/export/" in url:
@@ -76,6 +77,41 @@ class CanvaLogoExportTests(unittest.TestCase):
     def test_rejects_download_url_outside_canva_domain(self):
         with self.assertRaisesRegex(RuntimeError, "outside the trusted"):
             exporter._extract_download_url({"urls": ["https://example.com/file.png"]})
+
+    def test_requires_png_format_on_first_page_before_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(
+                sample_png(),
+                formats_payload={"formats": {"png": {"page_numbers": [2]}}},
+            )
+            with self.assertRaisesRegex(RuntimeError, "first page"):
+                exporter.export_canva_logo(
+                    worker_url="https://worker.example.workers.dev",
+                    worker_secret="test-shared-secret",
+                    output_dir=Path(directory),
+                    session=session,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual(
+                [call[0] for call in session.calls if call[0] != "DOWNLOAD"],
+                ["GET"],
+            )
+
+    def test_rejects_design_without_png_export_support(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(sample_png(), formats_payload={"formats": {"jpg": {}}})
+            with self.assertRaisesRegex(RuntimeError, "does not report PNG"):
+                exporter.export_canva_logo(
+                    worker_url="https://worker.example.workers.dev",
+                    worker_secret="test-shared-secret",
+                    output_dir=Path(directory),
+                    session=session,
+                    sleep=lambda _: None,
+                )
+            self.assertEqual(
+                [call[0] for call in session.calls if call[0] != "DOWNLOAD"],
+                ["GET"],
+            )
 
     def test_requires_https_worker_url(self):
         with self.assertRaisesRegex(RuntimeError, "HTTPS"):
