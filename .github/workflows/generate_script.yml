@@ -295,7 +295,7 @@ jobs:
       - name: Report quota-resilient production mode
         if: github.event_name != 'pull_request'
         run: |
-          echo "::notice title=Budgeted AI production::AI providers are optional accelerators, not quality dependencies. Quota failures select a clearly labelled medium visual tier that requires high-clarity licensed source stills plus real sourced/AI motion. Narration falls back to full-scene Edge TTS, then local Piper Amy medium if Edge is unavailable."
+          echo "::notice title=High-quality production gate::AI providers remain enabled within the approved per-run budgets. If quota or sourcing limits prevent the high visual quality floor, the render is rejected rather than downgraded to a medium slideshow. Narration uses full-scene Aura-2, then full-scene Edge TTS, then local Piper Amy medium if Edge is unavailable."
 
 
       - name: Research topic and generate script/storyboard
