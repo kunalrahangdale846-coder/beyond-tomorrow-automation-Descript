@@ -1,0 +1,61 @@
+name: Beyond Tomorrow - Verify Canva Export Bridge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beyond-tomorrow-canva-export-check
+  cancel-in-progress: false
+
+jobs:
+  canva-export-check:
+    name: Export approved Canva logo (no AI render)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Canva export-check dependencies
+        run: python -m pip install --upgrade pip Pillow requests
+
+      - name: Test Canva authorization, export formats and actual image export
+        env:
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+          CANVA_LOGO_OUTPUT_DIR: output
+        run: |
+          set -euo pipefail
+          test -n "$CANVA_WORKER_URL" || { echo "::error::CANVA_WORKER_URL secret is missing"; exit 1; }
+          test -n "$CANVA_WORKER_SHARED_SECRET" || { echo "::error::CANVA_WORKER_SHARED_SECRET secret is missing"; exit 1; }
+          python -u scripts/export_canva_brand_logo.py
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import json
+          report = json.loads(Path('output/canva_logo_export_report.json').read_text())
+          assert report.get('success') is True
+          assert report.get('design_id') == 'DAHfCkimwZA'
+          with Image.open('output/canva_beyond_tomorrow_logo.png') as image:
+              image.verify()
+          print('Canva export bridge: PASS — authentic logo tile exported.')
+          PY
+
+      - name: Upload exported Canva logo for visual verification
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: beyond-tomorrow-canva-logo-export-${{ github.run_id }}
+          path: |
+            output/canva_beyond_tomorrow_logo.png
+            output/canva_logo_export_report.json
+          if-no-files-found: warn
+          retention-days: 14
