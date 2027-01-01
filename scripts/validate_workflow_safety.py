@@ -14,6 +14,7 @@ def validate() -> list[str]:
     upload = (ROOT / ".github/workflows/upload_youtube.yml").read_text(encoding="utf-8")
     renderer = (ROOT / "render_video.py").read_text(encoding="utf-8")
     readiness = (ROOT / "youtube_readiness.py").read_text(encoding="utf-8")
+    canva_smoke = (ROOT / ".github/workflows/canva_export_check.yml").read_text(encoding="utf-8")
 
     if "workflow_dispatch:" not in production or "approve_production" not in production:
         errors.append("Production must be manual and require approve_production.")
@@ -43,6 +44,20 @@ def validate() -> list[str]:
         errors.append("Approved production must not silently downgrade to the medium visual tier.")
     if '"high_quality_release_tier"' not in readiness or '"complete_scene_voice_track_integrity"' not in readiness:
         errors.append("The independent readiness report must enforce high-tier visuals and verify full-scene audio tracks.")
+    canva_export_step = reusable.find("Export the approved Beyond Tomorrow logo from Canva")
+    render_step = reusable.find("Render source-led Short with adaptive duration")
+    if canva_export_step < 0 or render_step < 0 or canva_export_step > render_step:
+        errors.append("The exact Canva logo must be exported before video rendering starts.")
+    if "CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}" not in reusable:
+        errors.append("Production Canva export must use the configured Worker URL secret.")
+    if "CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}" not in reusable:
+        errors.append("Production Canva export must authenticate using the Worker shared secret.")
+    if "canva_beyond_tomorrow_logo.png" not in readiness or "canva_logo_export_report.json" not in readiness:
+        errors.append("YouTube readiness must require the exported Canva logo and its export report.")
+    if "workflow_dispatch:" not in canva_smoke or "scripts/export_canva_brand_logo.py" not in canva_smoke:
+        errors.append("A manual Canva export smoke workflow must exist without triggering a production render.")
+    if "push:" in canva_smoke or "schedule:" in canva_smoke:
+        errors.append("Canva export smoke checks must be manual and must not run on every push or schedule.")
     if "publish-approved-video:" in reusable:
         errors.append("Rendering must not upload to YouTube automatically.")
     if "push:" not in ci or "pull_request:" not in ci or "GEMINI_API_KEY: ''" not in ci:
