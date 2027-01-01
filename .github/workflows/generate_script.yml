@@ -184,7 +184,7 @@ jobs:
           CLOUDFLARE_IMAGE_MAX_PER_RUN: '0'
           AI_QUOTA_EXHAUSTED: 'false'
         run: |
-          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py
+          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py scripts/export_canva_brand_logo.py
           python -m unittest discover -s tests -v
           python - <<'PY'
           from main import MAX_WORDS, MIN_WORDS, build_fallback_script
@@ -312,6 +312,15 @@ jobs:
           TOPIC_SELECTION_FILE: output/topic-selection/topic_selection.json
         run: python -u main.py
 
+      - name: Export the approved Beyond Tomorrow logo from Canva
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 4
+        env:
+          CANVA_WORKER_URL: ${{ secrets.CANVA_WORKER_URL }}
+          CANVA_WORKER_SHARED_SECRET: ${{ secrets.CANVA_WORKER_SHARED_SECRET }}
+          CANVA_LOGO_OUTPUT_DIR: output
+        run: python -u scripts/export_canva_brand_logo.py
+
       - name: Render source-led Short with adaptive duration
         if: github.event_name != 'pull_request'
         timeout-minutes: 35
@@ -341,7 +350,7 @@ jobs:
           ALLOW_MEDIUM_QUALITY_FALLBACK: 'false'
         run: python -u render_video.py
 
-      - name: Write Canva brand-reference metadata (not a Canva design export)
+      - name: Write Canva logo export and brand handoff metadata
         if: success() && github.event_name != 'pull_request'
         run: python -u scripts/write_canva_brand_handoff.py
 
@@ -373,6 +382,8 @@ jobs:
               'output/asset_credits.txt',
               'output/asset_credits.json',
               'output/thumbnail.jpg',
+              'output/canva_beyond_tomorrow_logo.png',
+              'output/canva_logo_export_report.json',
               'output/visual_contact_sheet.jpg',
               'output/visual_coverage_report.json',
           ]
@@ -807,6 +818,8 @@ jobs:
             output/script.json
             output/video_metadata.json
             output/canva_branding_handoff.json
+            output/canva_beyond_tomorrow_logo.png
+            output/canva_logo_export_report.json
             output/implementation_checkpoints.json
             output/youtube_readiness_report.json
             output/visual_sourcing_preflight.json
