@@ -154,7 +154,7 @@ def assess_narration_track_integrity(
             continue
 
         narration = str(scene.get("narration", "")).strip()
-        words = len(re.findall(r"\\b[\\w’'-]+\\b", narration))
+        words = len(re.findall(r"\b[\w’'-]+\b", narration))
         if words < 1:
             errors.append(f"Scene {index}: narration text is empty.")
             continue
