@@ -13,6 +13,7 @@ def validate() -> list[str]:
     ci = (ROOT / ".github/workflows/offline_ci.yml").read_text(encoding="utf-8")
     upload = (ROOT / ".github/workflows/upload_youtube.yml").read_text(encoding="utf-8")
     renderer = (ROOT / "render_video.py").read_text(encoding="utf-8")
+    readiness = (ROOT / "youtube_readiness.py").read_text(encoding="utf-8")
 
     if "workflow_dispatch:" not in production or "approve_production" not in production:
         errors.append("Production must be manual and require approve_production.")
@@ -38,6 +39,10 @@ def validate() -> list[str]:
         errors.append("Gemini visual review must remain linked to its bounded production input.")
     if "CLOUDFLARE_TTS_MAX_SCENES_PER_RUN: ${{ inputs.enable_cloudflare_tts && '7' || '0' }}" not in reusable:
         errors.append("Aura-2 narration must retain its seven-scene hard cap.")
+    if "ALLOW_MEDIUM_QUALITY_FALLBACK: 'false'" not in reusable:
+        errors.append("Approved production must not silently downgrade to the medium visual tier.")
+    if '"high_quality_release_tier"' not in readiness or '"complete_scene_voice_track_integrity"' not in readiness:
+        errors.append("The independent readiness report must enforce high-tier visuals and verify full-scene audio tracks.")
     if "publish-approved-video:" in reusable:
         errors.append("Rendering must not upload to YouTube automatically.")
     if "push:" not in ci or "pull_request:" not in ci or "GEMINI_API_KEY: ''" not in ci:
