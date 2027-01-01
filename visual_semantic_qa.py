@@ -135,6 +135,37 @@ def _slug_tokens(source_url: str) -> set[str]:
     return _tokens(slug.replace("-", " "))
 
 
+def pixabay_asset_metadata_contradicts(
+    query: str, tags: str, source_url: str = "", *, kind: str = "video"
+) -> bool:
+    """Reject stock assets whose metadata exposes an obvious production mismatch.
+
+    Green-screen/chroma-key clips are not finished documentary footage. For
+    cybersecurity response searches, smart-home/residential stills are not
+    acceptable substitutes for an enterprise security operations scene.
+    """
+    query_terms = _tokens(query)
+    normalized_tags = re.sub(r"[_-]+", " ", str(tags).lower())
+    asks_for_keying = bool(re.search(r"\b(?:green\s+screen|chroma\s+key|chromakey)\b", query.lower()))
+    if kind == "video" and not asks_for_keying and re.search(
+        r"\b(?:green\s+screen|chroma\s+key|chromakey)\b", normalized_tags
+    ):
+        return True
+
+    security_intent = bool(query_terms.intersection({
+        "cybersecurity", "cyber", "incident", "forensics", "monitoring",
+        "response", "network", "security", "soc",
+    }))
+    explicit_residential_intent = bool(query_terms.intersection({
+        "home", "house", "residential", "smart",
+    }))
+    if kind == "image" and security_intent and not explicit_residential_intent:
+        slug_terms = _slug_tokens(source_url)
+        if slug_terms.intersection({"home", "house", "residential", "smart"}):
+            return True
+    return False
+
+
 def pixabay_semiconductor_context_candidate_allowed(
     query: str, tags: str, source_url: str = ""
 ) -> bool:
@@ -311,6 +342,12 @@ def validate_visual_semantic_delivery(
             matched = sorted((query_terms - GENERIC_VISUAL_STOP_TERMS) & tag_terms)
             matched_groups = _matched_semantic_groups(query, tags_text)
             errors = []
+            if pixabay_asset_metadata_contradicts(
+                query, tags_text, str(credit.get("source_url", "")), kind=asset_kind
+            ):
+                errors.append(
+                    "provider metadata identifies green-screen/chroma-key footage or an unrelated residential image"
+                )
             if pixabay_query_tags_contradict(query, tags_text):
                 contradictions = sorted(_tokens(tags_text) & SERVER_ROOM_CONTRADICTORY_TAGS)
                 errors.append(
