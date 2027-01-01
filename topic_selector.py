@@ -24,7 +24,8 @@ GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 LOOKBACK_DAYS = 7
 TOPIC_COOLDOWN_DAYS = 21
 TOPIC_SELECTOR_VERSION = "3.3"
-MAX_SUPPORTING_HEADLINE_AGE_HOURS = 72.0
+# Allow up to four days of well-corroborated coverage so low-volume weekends/holidays do not block production.
+MAX_SUPPORTING_HEADLINE_AGE_HOURS = 96.0
 MAX_HEADLINES = 150
 MAX_HISTORY_ITEMS = 40
 
