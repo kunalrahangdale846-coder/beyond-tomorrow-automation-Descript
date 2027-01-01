@@ -35,12 +35,12 @@
     "canva_api_logo_export": true
   },
   "logo_crop": {
-    "source": "The approved Canva thumbnail reference design; white logo tile at the upper-left of its 1280x720 page",
+    "source": "The exact Canva logo image element (122x122) positioned over the white rounded tile at the upper-left of the 1280x720 reference page.",
     "box_1280x720": [
-      77,
-      77,
-      215,
-      215
+      85,
+      85,
+      207,
+      207
     ]
   }
 }
