@@ -126,7 +126,7 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
 
     def test_local_motion_composition_varies_by_the_actual_shot_subject(self) -> None:
         cases = [
-            ({"search_query": "employee keycard entry secure server room"}, "access_control"),
+            ({"search_query": "employee keycard entry secure server room"}, "secure_server_entry"),
             ({"search_query": "software developer source code terminal"}, "code_workstation"),
             ({"search_query": "digital forensics analyst reviewing system logs"}, "digital_forensics"),
             ({"search_query": "cybersecurity analysts monitoring network dashboard"}, "security_operations"),
@@ -154,7 +154,7 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
             wide = render_video.visual_query_variants({
                 "search_query": "computer programmer typing code close up",
             })
-        self.assertEqual(detail[0], "macro source code editor on computer monitor")
+        self.assertEqual(detail[0], "macro source code editor on computer")
         self.assertEqual(wide[0], "software engineer side profile at dual monitors")
         self.assertNotEqual(detail[0], wide[0])
 
