@@ -110,6 +110,91 @@ def _measure_loudness(path: Path) -> tuple[dict[str, float], str | None]:
         return {}, f"Audio loudness analysis failed: {exc}"
 
 
+def _probe_audio_duration(path: Path) -> float:
+    """Read the real encoded voice-track duration without calling an AI service."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+        ],
+        capture_output=True, text=True, check=True, timeout=20,
+    )
+    duration = float(result.stdout.strip())
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("audio duration is not finite and positive")
+    return duration
+
+
+def assess_narration_track_integrity(
+    scenes: list[dict[str, Any]],
+    timeline_scenes: list[dict[str, Any]],
+    output_dir: Path,
+) -> tuple[bool, dict[str, Any]]:
+    """Check every complete-scene voice file exists and is not implausibly short for its script."""
+    errors: list[str] = []
+    checked: list[dict[str, Any]] = []
+    if not scenes or len(scenes) != len(timeline_scenes):
+        return False, {
+            "passed": False,
+            "checked_tracks": 0,
+            "errors": [f"Scene/voice timeline mismatch: {len(scenes)} script scenes, "
+                       f"{len(timeline_scenes)} rendered scenes."],
+            "detail": "Every narration scene must have one corresponding voice track.",
+        }
+
+    for index, (scene, timeline_scene) in enumerate(zip(scenes, timeline_scenes), start=1):
+        voice_ref = str(timeline_scene.get("voice") or f"assets/voice_{index:02}.mp3").strip()
+        relative = Path(voice_ref)
+        if relative.is_absolute() or ".." in relative.parts:
+            errors.append(f"Scene {index}: unsafe voice-track path {voice_ref!r}.")
+            continue
+        path = output_dir / relative
+        if not path.is_file() or path.stat().st_size < 1000:
+            errors.append(f"Scene {index}: missing or undersized complete-scene narration file {voice_ref}.")
+            continue
+
+        narration = str(scene.get("narration", "")).strip()
+        words = len(re.findall(r"\\b[\\w’'-]+\\b", narration))
+        if words < 1:
+            errors.append(f"Scene {index}: narration text is empty.")
+            continue
+        try:
+            duration = _probe_audio_duration(path)
+        except (subprocess.SubprocessError, OSError, ValueError) as exc:
+            errors.append(f"Scene {index}: ffprobe could not verify narration duration ({exc}).")
+            continue
+
+        words_per_second = words / duration
+        # A generous 0.35–4.0 words/second range avoids false failures for
+        # expressive pauses while catching the old short-fragment/truncated-track bug.
+        plausible = 0.35 <= words_per_second <= 4.0
+        checked.append({
+            "scene": index,
+            "file": voice_ref,
+            "script_words": words,
+            "duration_seconds": round(duration, 2),
+            "script_words_per_second": round(words_per_second, 2),
+            "passed": plausible,
+        })
+        if not plausible:
+            errors.append(
+                f"Scene {index}: {words} narration words in {duration:.2f}s "
+                f"({words_per_second:.2f} words/second); expected 0.35–4.0. "
+                "Possible truncated or unusably paced narration."
+            )
+
+    return not errors, {
+        "passed": not errors,
+        "checked_tracks": len(checked),
+        "tracks": checked,
+        "errors": errors,
+        "detail": (
+            f"{len(checked)}/{len(scenes)} complete-scene narration tracks verified against script length."
+            if not errors else "; ".join(errors)
+        ),
+    }
+
+
 def validate_script_structure(script: dict[str, Any]) -> tuple[bool, str]:
     scenes = script.get("scenes")
     if not isinstance(scenes, list) or len(scenes) not in {2, 4, 7}:
@@ -532,6 +617,20 @@ def build_readiness_report(output_dir: Path = ROOT) -> dict[str, Any]:
     narration_ok = len(voice_sources) == len(scenes) and voice_provider != "unknown or mixed"
     record("consistent_narration_provider", narration_ok,
            f"{len(voice_sources)} tracks; {voice_provider}.")
+
+    voice_integrity_ok, voice_integrity = assess_narration_track_integrity(
+        scenes, timeline_scenes, output_dir
+    )
+    record("complete_scene_voice_track_integrity", voice_integrity_ok, voice_integrity["detail"])
+
+    high_quality_release = quality_tier == "high"
+    record(
+        "high_quality_release_tier",
+        high_quality_release,
+        "High visual quality tier confirmed."
+        if high_quality_release else
+        "Medium-tier quota fallback is not publishable; obtain the required source/AI motion and still quality before release.",
+    )
 
     brand_profile = {}
     try:
