@@ -338,7 +338,7 @@ jobs:
           GEMINI_SCRIPT_MAX_CALLS: ${{ inputs.allow_gemini_api && inputs.gemini_quota_exhausted != true && '2' || '0' }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PIPER_VOICE_MODEL: models/piper/en_US-amy-medium.onnx
-          ALLOW_MEDIUM_QUALITY_FALLBACK: 'true'
+          ALLOW_MEDIUM_QUALITY_FALLBACK: 'false'
         run: python -u render_video.py
 
       - name: Write Canva brand-reference metadata (not a Canva design export)
