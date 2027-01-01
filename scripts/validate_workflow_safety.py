@@ -43,8 +43,8 @@ def validate() -> list[str]:
     if "beyond-tomorrow-canva-logo-${{ github.run_id }}" not in canva_job:
         errors.append("The preflight job must upload the verified Canva logo artifact for the renderer.")
     generate_job = production.split("  generate-video:", 1)[1] if "  generate-video:" in production else ""
-    if "needs: [select-topic, canva-worker-probe]" not in generate_job:
-        errors.append("Video generation must depend on both topic selection and successful Canva export preflight.")
+    if "needs: [canva-worker-probe, select-topic]" not in generate_job:
+        errors.append("Video generation must depend on both the successful Canva preflight and topic selection.")
     if "needs.canva-worker-probe.result == 'success'" not in generate_job:
         errors.append("Video generation must fail closed when Canva export preflight did not pass.")
     if "exit 1" not in production.split("Report when no qualifying topic is available", 1)[-1].split("  generate-video:", 1)[0]:
