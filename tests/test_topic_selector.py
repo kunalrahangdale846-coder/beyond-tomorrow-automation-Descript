@@ -122,7 +122,7 @@ class TopicScoringTests(unittest.TestCase):
         self.assertEqual(ranked[0]["publisher_count"], 3)
         self.assertEqual(ranked[0]["trusted_publisher_count"], 3)
 
-    def test_supporting_coverage_older_than_72_hours_is_rejected(self) -> None:
+    def test_supporting_coverage_older_than_96_hours_is_rejected(self) -> None:
         headlines = [
             article(0, "NASA Webb telescope spots massive black hole in tiny red galaxy", "Reuters", 110),
             article(1, "James Webb finds black hole inside a little red dot galaxy", "BBC", 124),
@@ -133,6 +133,20 @@ class TopicScoringTests(unittest.TestCase):
             "headline_ids": [0, 1, 2],
         }], headlines, [], now=NOW)
         self.assertEqual(ranked, [])
+
+    def test_well_corroborated_coverage_within_96_hours_is_eligible(self) -> None:
+        headlines = [
+            article(0, "NASA Webb telescope spots massive black hole in tiny red galaxy", "Reuters", 78),
+            article(1, "James Webb finds black hole inside a little red dot galaxy", "BBC", 84),
+            article(2, "Astronomers explain how Webb measured a black hole in a red galaxy", "Nature News", 90, "general_science"),
+        ]
+        ranked = score_topic_candidates([{
+            "topic": "Webb telescope black hole in a red galaxy",
+            "headline_ids": [0, 1, 2],
+        }], headlines, [], now=NOW)
+        self.assertEqual(len(ranked), 1)
+        self.assertEqual(ranked[0]["publisher_count"], 3)
+        self.assertEqual(ranked[0]["trusted_publisher_count"], 3)
 
     def test_single_publisher_candidate_is_rejected(self) -> None:
         headlines = [
