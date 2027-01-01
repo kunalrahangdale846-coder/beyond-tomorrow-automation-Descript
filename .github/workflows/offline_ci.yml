@@ -31,7 +31,7 @@ jobs:
           python -m pip install --no-cache-dir -r requirements.txt
       - name: Run static syntax checks
         run: |
-          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py scripts/export_canva_brand_logo.py
+          python -m compileall -q main.py render_video.py research_relevance.py upload_youtube.py authorize_youtube.py topic_selector.py select_trending_topic.py visual_diversity.py visual_semantic_qa.py youtube_readiness.py scripts/write_implementation_checkpoints.py scripts/validate_workflow_safety.py scripts/export_canva_brand_logo.py scripts/write_canva_brand_handoff.py
       - name: Run deterministic/offline unit tests
         env:
           GEMINI_API_KEY: ''
