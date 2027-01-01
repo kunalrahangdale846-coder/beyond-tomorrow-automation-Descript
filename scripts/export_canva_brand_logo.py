@@ -138,8 +138,13 @@ def export_canva_logo(
         client, base_url, worker_secret, "POST", "/api/export",
         body={
             "design_id": design_id,
-            "format": {"type": "png", "width": 1280, "height": 720, "export_quality": "regular"},
-            "pages": [1],
+            "format": {
+                "type": "png",
+                "width": 1280,
+                "height": 720,
+                "export_quality": "regular",
+                "pages": [1],
+            },
         },
     )
     job = created.get("job")
