@@ -136,6 +136,28 @@ class GeminiSecurityMotionVisualTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(render_video.gemini_security_visual_variant(shot), expected)
 
+    def test_incident_visual_fallbacks_use_distinct_identity_and_entry_compositions(self) -> None:
+        cases = [
+            ({"search_query": "employee types secure login with multifactor authentication"}, "credential_login"),
+            ({"search_query": "biometric identity verification facial recognition security"}, "biometric_identity"),
+            ({"search_query": "employee keycard entry secure server room"}, "secure_server_entry"),
+        ]
+        for shot, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(render_video.gemini_security_visual_variant(shot), expected)
+
+    def test_code_story_visual_queries_separate_monitor_detail_from_wide_workstation(self) -> None:
+        with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
+            detail = render_video.visual_query_variants({
+                "search_query": "software developer source code terminal",
+            })
+            wide = render_video.visual_query_variants({
+                "search_query": "computer programmer typing code close up",
+            })
+        self.assertEqual(detail[0], "macro source code editor on computer monitor")
+        self.assertEqual(wide[0], "software engineer side profile at dual monitors")
+        self.assertNotEqual(detail[0], wide[0])
+
     def test_ai_security_motion_visual_obeys_shared_35_percent_cap(self) -> None:
         credits = [
             {"source": "Beyond Tomorrow renderer", "type": "Original explanatory science diagram"}
