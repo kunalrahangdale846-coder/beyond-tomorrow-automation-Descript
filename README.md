@@ -9,7 +9,7 @@ A review-first production pipeline for original science and technology explainer
 - Quota-safe narrator fallback: if Cloudflare TTS is rate-limited or its daily neuron allocation is exhausted, the renderer switches to Microsoft Edge TTS for the current and remaining scenes.
 - Timed subtitles: Whisper word/segment timing via Cloudflare when available; if Whisper is rate-limited, local sentence-level timing is generated from the exact narration. Edge TTS provides phrase-duration timing directly.
 - Cinematic still imagery: high-resolution Pixabay images, NASA images and eligible Wikimedia Commons images are searched using scene-specific terms; FLUX.1 Schnell and Gemini image generation provide illustrative fallbacks. Candidate visuals are checked against the exact narration before use, and every external asset receives a source/creator/licence credit.
-- Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Stills receive gentle camera movement in the edit. Paid Gemini video generation is disabled in the free configuration. If no relevant visual passes checks, the render fails instead of inserting a generic slide.
+- Real motion footage: NASA/agency video and frame-reviewed Pixabay video are prioritized. Stills receive gentle camera movement in the edit. Gemini video generation is disabled by default; it is an optional potentially chargeable API feature. If no relevant visual passes checks, the render fails instead of inserting a generic slide.
 - Editorial visuals: full-screen portrait documentary imagery, original-ratio source-frame preservation, gentle camera movement, smooth cross-dissolves, restrained explanatory graphics, clean typography, timed captions and mastered sound. Avoid oversized dark panels and blurred duplicate backgrounds. A topic-specific photographic or clearly disclosed AI visual mix is required; original diagrams are supporting visuals, not a substitute for all cinematic imagery.
 - Music: original ambient bed or tracks manually selected from the YouTube Audio Library. Check individual attribution requirements before upload.
 - Quality checks: source/scene relevance, optional Gemini vision review when quota is available, frame-level composition diversity, narration transcript comparison, item-level credits, vertical format, caption timing, complete audio, clipping and loudness checks. AI vision is not guaranteed to be available on every run; human review is mandatory before upload.
@@ -39,7 +39,7 @@ The voice speaker can be changed through `CLOUDFLARE_TTS_SPEAKER`. Review the ac
 
 ## Automated trending-topic selection
 
-The **Beyond Tomorrow - Trend-to-Video Pipeline** is the single production entry point. It runs daily at 08:00 India time and can also be started manually from the Actions tab. In one GitHub Actions run, it selects an evidence-backed topic, uploads the topic/evidence handoff as an internal artifact, and calls the reusable production job directly. That production job researches the selected topic, writes the script/storyboard, creates narration, renders the MP4 and runs release QA. There is no second manual video-generation trigger. If no topic qualifies, the pipeline fails visibly before rendering. It never uploads or publishes to YouTube.
+The **Beyond Tomorrow - Approved Production Pipeline** is currently a manual `workflow_dispatch` entry point; no daily schedule is enabled yet. In one GitHub Actions run, it selects an evidence-backed topic, performs the actual Canva logo export preflight, uploads the topic/evidence and logo handoffs as internal artifacts, and calls the reusable production job only when both preflights succeed. The production job then researches the topic, writes the script/storyboard, creates narration, renders the MP4 and runs release QA. If no topic qualifies or Canva export fails, the run stops before the main research/script, narration and render stages. It never uploads or publishes to YouTube.
 
 The selector (and downstream video handoff):
 - Scans six Google News RSS science feeds across space/astronomy, physics, climate/energy, life sciences, frontier technology and general science, and supplements them with direct BBC, Nature, Phys.org, New Scientist, WIRED, ScienceDaily and NASA RSS feeds.
@@ -84,23 +84,24 @@ The Analytics permission enables an evidence-based feedback loop; it does not it
 
 ## Canva integration status
 
-The repository recognises the Beyond Tomorrow Brand Kit and its navy/purple/blue palette. However, **the GitHub production workflow does not yet create or export designs through Canva**. The OAuth Worker root and authorization route responded successfully, but the probed design/export routes returned HTTP 404 on 2026-12-29. The reference design also has no Autofill fields, and the exact logo file is not bundled in this repository. Until the Worker exposes authenticated Canva design and export routes and the logo asset is available to the workflow, the thumbnail is rendered locally with Pillow using the stored brand layout. Do not describe this as a Canva-generated thumbnail.
+The repository uses the Beyond Tomorrow Brand Kit identity (navy/purple/blue palette) and the existing approved reference design `DAHfCkimwZA`. The design has no Autofill data fields, so the pipeline does not use Canva Autofill and does not reuse the static AI-chip thumbnail as every episode's thumbnail. Instead, the production preflight calls the authenticated Worker to export the approved reference design, validates the returned PNG, and extracts the existing logo tile. That logo is handed to the Remotion/Pillow renderer, which builds a fresh topic-specific thumbnail with a new hero visual and headline. The live export has not yet been confirmed by a completed production run; the first end-to-end smoke test must pass the preflight before Gemini research, narration or video rendering can start. A successful OAuth callback alone is not proof that Canva export works.
 
 The production artifact now includes `youtube_readiness_report.json`. In addition to technical, research, audio, caption and thumbnail checks, it requires a minimum proportion of externally sourced or AI-generated visual beats across different scenes, including at least one source/AI motion clip on standard/adaptive cuts. Locally rendered line-art diagrams alone do not pass. It records the Canva integration status and a mandatory human-review checklist, and explicitly marks YouTube Partner Program suitability as not assessed.
 
-## Generate a review video
+## Run the end-to-end production smoke test
 
 1. Open the repository's Actions tab.
-2. Select **Beyond Tomorrow - Trend-to-Video Pipeline**.
-3. Choose **Run workflow**.
-4. The pipeline automatically selects a recent qualifying science topic and continues directly into production.
-5. Download the **beyond-tomorrow-review-RUN_ID** artifact after the same run completes.
+2. Select **Beyond Tomorrow - Approved Production Pipeline**.
+3. Choose **Run workflow** and set `approve_production` to true. Leave the topic blank for evidence-backed automatic selection.
+4. Keep `allow_gemini_api`, `enable_gemini_visual_review`, `enable_cloudflare_tts` and `enable_cloudflare_flux` enabled for the normal bounded quality path, subject to the API account's billing tier and quotas.
+5. Leave `allow_nano_banana` and `enable_gemini_video` false for the free-first smoke test; those two Gemini media-generation options may incur separate API charges.
+6. The pipeline selects a topic, exports the Canva logo first, then renders and uploads a review artifact. If the topic or Canva preflight fails, the video stage does not start.
 
-Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests. A manual run of the Trend-to-Video Pipeline always starts with automatic trend selection. The artifact includes the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
+Pull-request QA deliberately uses a fixed QSO1 topic for repeatable tests. A successful production run creates the **beyond-tomorrow-review-RUN_ID** artifact containing the MP4, thumbnail, contact sheet, script, metadata, topic-selection evidence, source credits, narration tracks, timed SRT subtitles and source media.
 
 ## Free-tier and licensing safeguards
 
-- No paid AI video-generation API is called by the free workflow.
+- Gemini image/video generation is disabled by default in the free-first production workflow. Research/script/visual-review Gemini API calls remain enabled by default but are only free when the connected Google AI project has free-tier quota; a billed project can incur charges.
 - Cloudflare's free daily neuron allocation is shared across Deepgram narration, Whisper transcription and FLUX image generation. When the TTS allocation is exhausted, the renderer switches to Edge TTS and does not keep retrying Cloudflare for narration. FLUX may still be unavailable until the quota resets.
 - Edge TTS and Cloudflare/Deepgram have separate provider terms. Confirm the applicable commercial-use rights before monetizing videos; do not assume that free access automatically grants commercial rights.
 - NASA and Wikimedia assets can have item-specific attribution or third-party restrictions; verify each source page.
@@ -131,7 +132,7 @@ The separate Beyond Tomorrow - Upload Approved Video to YouTube workflow is manu
 - FFmpeg and ffprobe are required.
 - The project uses authentic footage wherever possible, with AI-generated images and original motion graphics only as supplements.
 
-The production workflow must generate seven consistent narration tracks, seven short timed subtitle files, and a reviewed visual package. The actual narrator provider is checked in artifact QA; all seven scenes must use Deepgram Aura-2 or all seven must use the Edge TTS quota fallback, with seven matching timed subtitle files. The generated artifact remains review-only until a human has watched it end-to-end.
+The production workflow creates two, four or seven consistent narration tracks and matching timed subtitle files, depending on the adaptive cut selected from the available high-quality footage. Artifact QA checks provider consistency and scene-level narration integrity. The generated artifact remains review-only until a human has watched it end-to-end.
 
 
 ## New editing engine
@@ -141,8 +142,8 @@ The main edit now runs in Remotion 4 using a React-based timeline composition. F
 
 ## Production AI provider profile (budget-capped)
 
-The production workflow uses the Gemini Developer API key for grounded research, script/storyboard generation and optional scene-frame review when the project has API quota. Nano Banana image generation is budget-capped at **4 attempts per run** by default; the cap can be changed with `AI_IMAGE_MAX_PER_RUN` (0–4). A 429, timeout or authentication error can disable that provider for the rest of the run, so the renderer retains only visuals that pass the available checks or shortens/fails the film. The variables `ENABLE_NANO_BANANA` and `ENABLE_AI_IMAGES` can disable image generation. A consumer Gemini subscription alone does not provide Gemini Developer API quota.
+The production workflow uses the Gemini Developer API key for grounded research, script/storyboard generation and optional scene-frame review when the project has API quota. Nano Banana image generation is limited to **one attempt per run** and is disabled by default in the free-first workflow because it can incur separate Gemini API charges. A consumer Gemini subscription alone does not provide Gemini Developer API quota.
 
-When both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets are present, Cloudflare Deepgram Aura-2 narration and Whisper subtitle timing are enabled, with Microsoft Edge TTS and local sentence timing as fallbacks. If the Workers AI quota is exhausted, the provider breaker switches to fallback instead of repeatedly retrying. Cloudflare FLUX image generation remains opt-in using `ENABLE_CLOUDFLARE_IMAGES=true`, because FLUX, Aura-2 and Whisper share the account's Workers AI allocation. Gemini Omni video generation also remains opt-in using `ENABLE_AI_VIDEO=true` and is limited by `AI_VIDEO_MAX_CLIPS` (default 1).
+When both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` secrets are present, Cloudflare Deepgram Aura-2 narration is enabled by default for up to seven scene requests, with Microsoft Edge TTS and local Piper Amy medium as consistent-provider fallbacks. Whisper is currently disabled; subtitles are timed locally against the full narration. If Workers AI quota is exhausted, the provider breaker switches to fallback instead of repeatedly retrying. Cloudflare FLUX image generation is bounded to one rescue attempt and is enabled by default; it shares the account's daily Workers AI allocation with Aura-2. Gemini Omni video generation is disabled by default and may be enabled manually using `enable_gemini_video=true` only when API charges are acceptable.
 
 The upload workflow accepts only **Private** or **Unlisted** and now requires two explicit manual attestations: complete editorial review and rights/licence review. Review the MP4, contact sheet, readiness report, sources, title/description and thumbnail; change visibility to Public manually in YouTube Studio only after that review. These engineering gates improve reliability but cannot guarantee YPP eligibility, acceptance, views or earnings.
