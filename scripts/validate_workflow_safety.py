@@ -31,8 +31,11 @@ def validate() -> list[str]:
     elif "if: github.event_name == 'pull_request'" in reusable[remotion_check:research_script]:
         errors.append("The Remotion composition preflight must also run for manual production runs.")
     canva_job = production.split("  canva-worker-probe:", 1)[1].split("  select-topic:", 1)[0] if "  canva-worker-probe:" in production and "  select-topic:" in production else ""
-    if "needs: select-topic" not in canva_job:
-        errors.append("Canva export preflight must run only after the topic has been selected.")
+    if "needs:" in canva_job:
+        errors.append("Canva export preflight must run before topic selection and without a dependency on Gemini.")
+    topic_job = production.split("  select-topic:", 1)[1].split("  generate-video:", 1)[0] if "  select-topic:" in production and "  generate-video:" in production else ""
+    if "needs: canva-worker-probe" not in topic_job or "needs.canva-worker-probe.result == 'success'" not in topic_job:
+        errors.append("Gemini topic selection must wait until the live Canva export preflight succeeds.")
     if "continue-on-error: true" in canva_job:
         errors.append("Canva logo export is a required production preflight and must fail the workflow if unavailable.")
     if "scripts/export_canva_brand_logo.py" not in canva_job:
