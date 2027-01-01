@@ -24,13 +24,23 @@
     "divider": "short purple horizontal rule",
     "subtitle": "concise blue uppercase text"
   },
-  "logo_file": "branding/beyond_tomorrow_logo.png",
+  "logo_file": "output/canva_beyond_tomorrow_logo.png",
   "logo_available_in_repository": false,
   "automation": {
     "local_brand_renderer": true,
     "canva_api_autofill_export": false,
-    "oauth_authorize_route": "HTTP 302 redirect to Canva (observed 2026-12-29)",
-    "design_and_export_routes": "HTTP 404 for /api/design, /api/export, /api/thumbnail, /api/create-design and /api/create-thumbnail (observed 2026-12-29)",
-    "reason": "OAuth authorization is reachable, but the current Worker does not expose a verified design-creation or export API. The reference design has no Autofill fields. GitHub therefore renders a local brand-aligned thumbnail; it does not create or export a Canva design. The exact logo file is not bundled in this repository."
+    "oauth_authorize_route": "Authorization completed by user on 2027-01-02; callback confirms design:content:read and stores encrypted refresh token.",
+    "design_and_export_routes": "Worker routes implemented for design metadata, export formats, export job creation and export job status. Verify live functionality with the manual Canva Export Bridge workflow.",
+    "reason": "The production workflow exports the exact logo tile from the user's approved Canva thumbnail through the Canva Connect export API, then renders a fresh topic-specific thumbnail locally. The Canva reference design itself is not reused as a static topic thumbnail and its empty Autofill dataset is not used.",
+    "canva_api_logo_export": true
+  },
+  "logo_crop": {
+    "source": "The approved Canva thumbnail reference design; white logo tile at the upper-left of its 1280x720 page",
+    "box_1280x720": [
+      77,
+      77,
+      215,
+      215
+    ]
   }
 }
