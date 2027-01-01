@@ -7307,6 +7307,12 @@ def render_with_remotion(script: dict, music: Path) -> Path:
             raise FileNotFoundError(f"Remotion input asset is missing: {source}")
         shutil.copy2(source, public_assets / Path(relative).name)
     shutil.copy2(music, public_assets / "music_bed.mp3")
+    # The exact user-approved Canva logo is part of the mandatory production
+    # preflight. Include it in the opening brand header, not only the thumbnail.
+    brand_logo = OUT / "canva_beyond_tomorrow_logo.png"
+    if not brand_logo.is_file() or brand_logo.stat().st_size < 1_000:
+        raise RuntimeError("The verified Canva logo is missing; refusing to render an unbranded release.")
+    shutil.copy2(brand_logo, public_assets / brand_logo.name)
 
     props_scenes: list[dict[str, Any]] = []
     for scene in REMOTION_SCENES:
@@ -7330,6 +7336,7 @@ def render_with_remotion(script: dict, music: Path) -> Path:
         "durationInFrames": duration_frames,
         "scenes": props_scenes,
         "music": "assets/music_bed.mp3",
+        "brandLogo": "assets/canva_beyond_tomorrow_logo.png",
     }
     props_path = OUT / "remotion_timeline.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
