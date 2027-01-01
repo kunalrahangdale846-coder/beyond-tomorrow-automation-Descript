@@ -13,6 +13,8 @@ def validate() -> list[str]:
     ci = (ROOT / ".github/workflows/offline_ci.yml").read_text(encoding="utf-8")
     upload = (ROOT / ".github/workflows/upload_youtube.yml").read_text(encoding="utf-8")
     renderer = (ROOT / "render_video.py").read_text(encoding="utf-8")
+    remotion = (ROOT / "remotion/BeyondTomorrow.jsx").read_text(encoding="utf-8")
+    remotion_root = (ROOT / "remotion/Root.jsx").read_text(encoding="utf-8")
     readiness = (ROOT / "youtube_readiness.py").read_text(encoding="utf-8")
     canva_smoke = (ROOT / ".github/workflows/canva_export_check.yml").read_text(encoding="utf-8")
 
@@ -83,6 +85,10 @@ def validate() -> list[str]:
         errors.append("The independent readiness report must enforce high-tier visuals and verify full-scene audio tracks.")
     if "canva_beyond_tomorrow_logo.png" not in reusable or "canva_logo_export_report.json" not in reusable:
         errors.append("The reusable renderer must validate and consume the Canva preflight logo artifact.")
+    if 'brand_logo = OUT / "canva_beyond_tomorrow_logo.png"' not in renderer or '"brandLogo": "assets/canva_beyond_tomorrow_logo.png"' not in renderer:
+        errors.append("The renderer must copy the authenticated Canva logo into the final Remotion composition.")
+    if "brandLogo" not in remotion or "staticFile(brandLogo)" not in remotion or "brandLogo" not in remotion_root:
+        errors.append("The Remotion opening header must render the approved Canva logo asset.")
     if "canva_beyond_tomorrow_logo.png" not in readiness or "canva_logo_export_report.json" not in readiness:
         errors.append("YouTube readiness must require the exported Canva logo and its export report.")
     if "workflow_dispatch:" not in canva_smoke or "scripts/export_canva_brand_logo.py" not in canva_smoke:
