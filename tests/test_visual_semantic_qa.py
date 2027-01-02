@@ -466,3 +466,24 @@ class VisualSemanticQATests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+    def test_security_scene_rejects_residential_smart_lock_by_provider_tags(self):
+        from visual_semantic_qa import pixabay_asset_metadata_contradicts
+
+        self.assertTrue(pixabay_asset_metadata_contradicts(
+            "employee access badge reader office security",
+            "smart-lock, digital-lock, home-security, card-reader, door",
+            "https://pixabay.com/photos/smart-home-door-security-control-4905021/",
+            kind="image",
+        ))
+
+    def test_incident_response_screen_synonyms_provide_two_semantic_concepts(self):
+        from visual_semantic_qa import _matched_semantic_groups
+
+        groups = _matched_semantic_groups(
+            "incident response team monitoring network security screens",
+            "video, recording, monitoring, monitor, internet, computer, screen, digital",
+        )
+        self.assertIn("monitoring", groups)
+        self.assertIn("computing_device", groups)
+        self.assertGreaterEqual(len(groups), 2)
