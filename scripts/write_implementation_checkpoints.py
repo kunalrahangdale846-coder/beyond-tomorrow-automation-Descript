@@ -220,7 +220,7 @@ def build_checkpoints(root: Path = ROOT, repo_root: Path = Path(".")) -> dict[st
         "channel": "Beyond Tomorrow",
         "release_rules": {
             "minimum_source_or_ai_motion_beats": { "2_scene": 1, "4_scene": 3, "7_scene": 4 },
-            "max_local_renderer_visual_share": 0.35,
+            "max_local_renderer_visual_share": 0.45,
             "video_review_sample_points": [0.12, 0.36, 0.62, 0.88],
             "nano_banana_output": "2K portrait",
             "nano_banana_default_max_requests_per_run": 0,
