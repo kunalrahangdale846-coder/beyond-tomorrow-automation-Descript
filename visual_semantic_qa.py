@@ -54,9 +54,9 @@ SEMANTIC_CONCEPT_ALIASES = {
     "computer": "computing_device", "pc": "computing_device",
     "desktop": "computing_device", "workstation": "computing_device",
     "terminal": "computing_device", "monitor": "computing_device",
-    "screen": "computing_device", "keyboard": "computing_device", "laptop": "computing_device",
+    "screen": "computing_device", "screens": "computing_device", "keyboard": "computing_device", "laptop": "computing_device",
     "coding": "code", "programming": "code", "script": "code", "source": "code",
-    "secure": "security", "cyber": "cybersecurity",
+    "secure": "security", "cyber": "cybersecurity", "monitoring": "monitoring",
     "breach": "incident", "intrusion": "incident",
     "forensics": "investigation", "logs": "investigation",
 }
@@ -161,7 +161,12 @@ def pixabay_asset_metadata_contradicts(
     }))
     if kind == "image" and security_intent and not explicit_residential_intent:
         slug_terms = _slug_tokens(source_url)
-        if slug_terms.intersection({"home", "house", "residential", "smart"}):
+        tag_terms = _tokens(tags)
+        residential_terms = {
+            "home", "house", "residential", "smart", "smart-home",
+            "home-security", "door-lock", "smart-lock", "keyless",
+        }
+        if slug_terms.intersection(residential_terms) or tag_terms.intersection(residential_terms):
             return True
     return False
 
