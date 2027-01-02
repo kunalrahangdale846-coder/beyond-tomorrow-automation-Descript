@@ -70,10 +70,10 @@ class DarkMatterLensingFallbackTests(unittest.TestCase):
         self.assertIn("Hubble gravitational lensing galaxy arcs", variants)
         self.assertEqual(variants[0], "photon trajectories warping transparent gravitational field")
 
-    def test_lensing_animation_obeys_shared_35_percent_renderer_cap(self) -> None:
+    def test_lensing_animation_obeys_shared_45_percent_emergency_cap(self) -> None:
         credits = [
             {"source": "Beyond Tomorrow renderer", "type": "Original explanatory science diagram"}
-            for _ in range(5)
+            for _ in range(7)
         ]
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(render_video, "_CURRENT_TOPIC", self.topic):
