@@ -85,11 +85,11 @@ class NarrationTrackIntegrityTests(unittest.TestCase):
 
 
 class RendererVisualBudgetTests(unittest.TestCase):
-    def test_35_percent_renderer_budget_is_rounded_to_whole_visual_beats(self):
+    def test_45_percent_emergency_renderer_budget_is_rounded_to_whole_visual_beats(self):
         from youtube_readiness import renderer_visual_limit
 
-        self.assertEqual(renderer_visual_limit(14), 5)
-        self.assertEqual(renderer_visual_limit(8), 3)
+        self.assertEqual(renderer_visual_limit(14), 7)
+        self.assertEqual(renderer_visual_limit(8), 4)
         self.assertEqual(renderer_visual_limit(0), 1)
 
 
